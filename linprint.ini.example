@@ -1,0 +1,31 @@
+[logging]
+level = INFO
+retention_days = 7
+
+[printers]
+document =
+label =
+
+[general]
+rootdir = /opt/linprint
+UI_LANGUAGE = de
+
+[network]
+bind = 0.0.0.0
+http_enabled = true
+https_enabled = true
+api_port_http = 33598
+web_port_http = 33600
+api_port_https = 33599
+web_port_https = 33601
+network_timeout = 5
+
+[security]
+# Erlaubte Browser-Origins (CORS), kommagetrennt. "*" = alle.
+# Produktiv besser auf die Adresse des Befundportals einschränken, z.B. https://befundportal.example.ch
+cors_origins = *
+# Login für die Weboberfläche – setzen mit:  linprint passwd
+web_user =
+web_password_hash =
+# Optionales API-Token (Header X-Api-Key oder ?api_key=...). Leer = aus.
+api_key =

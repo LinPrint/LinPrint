@@ -1,0 +1,20 @@
+{
+  "defaults": "Default printers",
+  "docprinter": "Document printer (PDF)",
+  "labelprinter": "Label printer (ZPL/SVG)",
+  "save": "Save",
+  "service": "Service",
+  "system": "System Printer (CUPS)",
+  "manual": "Configured Printers (Manual) – network / Zebra RAW",
+  "add": "Add",
+  "jobs": "Recent print jobs",
+  "reload": "Reload",
+  "none": "– none –",
+  "test": "Test",
+  "asdoc": "as document",
+  "aslabel": "as label",
+  "del": "Delete",
+  "empty": "No entries",
+  "saved": "Saved",
+  "confirm": "Delete printer?"
+}

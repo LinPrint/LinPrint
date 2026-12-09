@@ -1,0 +1,20 @@
+{
+  "defaults": "Stampanti predefinite",
+  "docprinter": "Stampante documenti (PDF)",
+  "labelprinter": "Stampante etichette (ZPL/SVG)",
+  "save": "Salva",
+  "service": "Servizio",
+  "system": "Stampanti di sistema (CUPS)",
+  "manual": "Stampanti configurate (manuale) – rete / Zebra RAW",
+  "add": "Aggiungi",
+  "jobs": "Ultimi lavori di stampa",
+  "reload": "Ricarica",
+  "none": "– nessuna –",
+  "test": "Test",
+  "asdoc": "per documenti",
+  "aslabel": "per etichette",
+  "del": "Elimina",
+  "empty": "Nessuna voce",
+  "saved": "Salvato",
+  "confirm": "Eliminare la stampante?"
+}

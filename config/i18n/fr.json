@@ -1,0 +1,20 @@
+{
+  "defaults": "Imprimantes par défaut",
+  "docprinter": "Imprimante documents (PDF)",
+  "labelprinter": "Imprimante étiquettes (ZPL/SVG)",
+  "save": "Enregistrer",
+  "service": "Service",
+  "system": "Imprimantes système (CUPS)",
+  "manual": "Imprimantes configurées (manuel) – réseau / Zebra RAW",
+  "add": "Ajouter",
+  "jobs": "Derniers travaux d'impression",
+  "reload": "Recharger",
+  "none": "– aucune –",
+  "test": "Test",
+  "asdoc": "pour documents",
+  "aslabel": "pour étiquettes",
+  "del": "Supprimer",
+  "empty": "Aucune entrée",
+  "saved": "Enregistré",
+  "confirm": "Supprimer l'imprimante ?"
+}
