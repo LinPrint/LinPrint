@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
-# linprint – Update (Konfiguration bleibt erhalten)
+# LinPrint – Update (Konfiguration, Drucker, Konto und Zertifikat bleiben erhalten)   by adrithekid
 set -euo pipefail
 TARGET="${1:-/opt/linprint}"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[[ $EUID -eq 0 ]] || { echo "Bitte als root ausführen: sudo $0" >&2; exit 1; }
-systemctl stop linprint
+if [[ -t 1 ]]; then O=$'\e[38;5;208m'; D=$'\e[2m'; N=$'\e[0m'; else O= D= N=; fi
+echo "${O}LinPrint Update${N} ${D}· by adrithekid${N}"
+[[ $EUID -eq 0 ]] || { echo "Bitte mit sudo starten: sudo $0" >&2; exit 1; }
+[[ -f "$TARGET/linprint.py" ]] || { echo "Keine Installation in $TARGET gefunden – zuerst sudo ./install.sh" >&2; exit 1; }
+
+OLD=$(python3 "$TARGET/linprint.py" version 2>/dev/null || echo "?")
+NEW=$(python3 "$SRC/linprint.py" version)
+echo "  $OLD  →  $NEW"
+systemctl stop linprint 2>/dev/null || true
+cp "$TARGET/linprint.py" "$TARGET/linprint.py.bak"
 install -m 755 "$SRC/linprint.py" "$TARGET/linprint.py"
-cp -n "$SRC/config/i18n/"*.json "$TARGET/config/i18n/" 2>/dev/null || true
-id linprint >/dev/null 2>&1 && chown -R linprint:linprint "$TARGET"
-systemctl start linprint
-systemctl --no-pager --lines=5 status linprint
+[[ -f "$SRC/README.md" ]] && install -m 644 "$SRC/README.md" "$TARGET/README.md"
+cp -f "$SRC/config/i18n/"*.json "$TARGET/config/i18n/" 2>/dev/null || true
+LINPRINT_ROOT="$TARGET" python3 "$TARGET/linprint.py" service install
+echo
+LINPRINT_ROOT="$TARGET" python3 "$TARGET/linprint.py" doctor || true
+echo "  Zurück zur alten Version:  sudo cp $TARGET/linprint.py.bak $TARGET/linprint.py && sudo systemctl restart linprint"

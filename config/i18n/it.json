@@ -16,5 +16,13 @@
   "del": "Elimina",
   "empty": "Nessuna voce",
   "saved": "Salvato",
-  "confirm": "Eliminare la stampante?"
+  "confirm": "Eliminare la stampante?",
+  "search": "Cerca stampanti",
+  "subnets": "Rete/i",
+  "scan": "Scansiona rete",
+  "probe": "Verifica singolo IP",
+  "check": "Verifica",
+  "manualadd": "Aggiungi manualmente…",
+  "diag": "Diagnostica",
+  "run": "Verifica"
 }

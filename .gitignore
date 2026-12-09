@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.bak
+# lokale Laufzeitdaten – niemals einchecken (Passwort-Hash, Schlüssel, Logs)
+linprint.ini
+config/printer.conf
+config/https/
+logs/

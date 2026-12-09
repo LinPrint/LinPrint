@@ -16,5 +16,13 @@
   "del": "Delete",
   "empty": "No entries",
   "saved": "Saved",
-  "confirm": "Delete printer?"
+  "confirm": "Delete printer?",
+  "search": "Find printers",
+  "subnets": "Network(s)",
+  "scan": "Scan network",
+  "probe": "Check single IP",
+  "check": "Check",
+  "manualadd": "Add manually…",
+  "diag": "Diagnostics",
+  "run": "Check"
 }

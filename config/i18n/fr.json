@@ -16,5 +16,13 @@
   "del": "Supprimer",
   "empty": "Aucune entrée",
   "saved": "Enregistré",
-  "confirm": "Supprimer l'imprimante ?"
+  "confirm": "Supprimer l'imprimante ?",
+  "search": "Rechercher des imprimantes",
+  "subnets": "Réseau(x)",
+  "scan": "Analyser le réseau",
+  "probe": "Vérifier une IP",
+  "check": "Vérifier",
+  "manualadd": "Ajouter manuellement…",
+  "diag": "Diagnostic",
+  "run": "Vérifier"
 }
