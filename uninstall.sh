@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # LinPrint – Deinstallation   by adrithekid
 set -euo pipefail
-TARGET="${1:-/opt/linprint}"
+TARGET=/opt/linprint
+[[ "${1:-}" == /* ]] && { TARGET="$1"; shift; }
 [[ $EUID -eq 0 ]] || { echo "Bitte als root ausführen: sudo $0" >&2; exit 1; }
+
+# Ab 1.8: Deinstallation mit Warnung, Sicherung und Fortschrittsbalken über die LinPrint-Konsole
+# (Optionen: --keep-data, --purge, --yes)
+if [[ -f "$TARGET/linprint.py" ]] && grep -q '^def cmd_uninstall' "$TARGET/linprint.py"; then
+  exec env LINPRINT_ROOT="$TARGET" python3 "$TARGET/linprint.py" -q uninstall "$@"
+fi
 
 echo "LinPrint Deinstallation · by adrithekid"
 echo "Wichtig: Stellen Sie sicher, dass kein Druckjob aktiv ist."

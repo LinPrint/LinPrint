@@ -76,19 +76,59 @@ EOF
   fi
 }
 
+# ------------------------------------------------------------------- Fortschrittsbalken (unterste Zeile)
+# Wie bei docker pull:  Installation [=================>          ]  58%  (8/14)
+# Die letzte Terminalzeile wird reserviert (Scroll-Bereich), alle Ausgaben laufen darüber.
+PB_ON=0; PB_TOTAL=1; PB_DONE=0; PB_FILE=""; PB_ROWS=0
+pb_line() {  # pb_line PROZENT
+  local pct=${1:-0} w=40 cols; cols=$(tput cols 2>/dev/null || echo 80)
+  [[ "$pct" =~ ^[0-9]+$ ]] || pct=0; (( pct > 100 )) && pct=100
+  (( cols < 70 )) && w=$(( cols - 30 )); (( w < 10 )) && w=10
+  local fill=$(( pct * w / 100 )) bar
+  bar=$(printf '%*s' "$fill" '' | tr ' ' '='); (( fill < w )) && bar+=">" && bar+=$(printf '%*s' $(( w - fill - 1 )) '')
+  printf ' %sInstallation%s [%s%s%s] %3d%%  %s(%d/%d)%s' "$BD" "$CL" "$OR" "$bar" "$CL" "$pct" "$DM" "$PB_DONE" "$PB_TOTAL" "$CL"
+}
+pb_draw() {  # pb_draw PROZENT – zeichnet nur, wenn kein Spinner läuft (der Spinner zeichnet selbst)
+  [[ $PB_ON -eq 1 ]] || return 0
+  echo "$1" >"$PB_FILE.tmp" && mv -f "$PB_FILE.tmp" "$PB_FILE"   # atomar: der Spinner liest mit
+  [[ -n "$SPIN_PID" ]] && return 0
+  printf '\e7\e[%d;1H\e[2K%s\e8' "$PB_ROWS" "$(pb_line "$1")"
+}
+pb_pct() { local sub=${1:-0}; echo $(( (PB_DONE * 100 + sub) / PB_TOTAL > 100 ? 100 : (PB_DONE * 100 + sub) / PB_TOTAL )); }
+pb_init() {  # pb_init SCHRITTE
+  PB_TOTAL=$1; PB_DONE=0
+  [[ $TTY -eq 1 ]] || return 0
+  PB_ROWS=$(tput lines 2>/dev/null || echo 0); (( PB_ROWS >= 10 )) || return 0
+  PB_FILE=$(mktemp); PB_ON=1
+  printf '\n\e7\e[1;%dr\e8\e[1A' $(( PB_ROWS - 1 ))   # Platz schaffen, Scroll-Bereich ohne letzte Zeile
+  pb_draw 0
+}
+pb_step() { (( PB_DONE < PB_TOTAL )) && PB_DONE=$(( PB_DONE + 1 )); pb_draw "$(pb_pct)"; }
+pb_end() {
+  [[ $PB_ON -eq 1 ]] || return 0
+  PB_ON=0
+  printf '\e7\e[r\e[%d;1H\e[2K\e8' "$PB_ROWS"   # Scroll-Bereich zurücksetzen, Balken löschen
+  rm -f "$PB_FILE" "$PB_FILE.tmp"
+}
+
 spinner() {
+  trap - ERR INT EXIT; set +e; exec 2>/dev/null   # Hintergrundprozess: keine Fehlerbehandlung/Meldungen beim Beenden
   local frames='/-\|' i=0
-  while :; do printf '\r %s%s%s %s%s' "$YW" "${frames:i++%4:1}" "$CL" "${YW}$1${CL}" "$EL"; sleep 0.12; done
+  while :; do
+    printf '\r %s%s%s %s%s' "$YW" "${frames:i++%4:1}" "$CL" "${YW}$1${CL}" "$EL"
+    [[ $PB_ON -eq 1 ]] && printf '\e7\e[%d;1H\e[2K%s\e8' "$PB_ROWS" "$(pb_line "$(cat "$PB_FILE" 2>/dev/null || echo 0)")"
+    sleep 0.12
+  done
 }
 msg_info() {
   CUR_STEP="$1"; echo "=== $1" >>"$LOG"
   if [[ $TTY -eq 1 && $VERBOSE -eq 0 ]]; then spinner "$1" & SPIN_PID=$!; disown; else echo " … $1"; fi
 }
-stop_spinner() { if [[ -n "$SPIN_PID" ]]; then kill "$SPIN_PID" 2>/dev/null || true; SPIN_PID=""; printf '\r%s' "$EL"; fi; }
+stop_spinner() { if [[ -n "$SPIN_PID" ]]; then kill "$SPIN_PID" 2>/dev/null || true; wait "$SPIN_PID" 2>/dev/null || true; SPIN_PID=""; printf '\r%s' "$EL"; fi; }
 keep() { [[ -n "$CL" ]] && echo "${1//$CL/$CL$2}" || echo "$1"; }   # Farbe nach Hervorhebungen fortsetzen
-msg_ok()   { stop_spinner; printf '\r %s %s%s%s%s\n' "$CM" "$GN" "$(keep "$1" "$GN")" "$CL" "$EL"; CUR_STEP=""; }
-msg_warn() { stop_spinner; printf '\r %s %s%s%s%s\n' "$WARN" "$YW" "$1" "$CL" "$EL"; CUR_STEP=""; }
-msg_fail() { stop_spinner; printf '\r %s %s%s%s%s\n' "$CROSS" "$RD" "$1" "$CL" "$EL"; CUR_STEP=""; }
+msg_ok()   { stop_spinner; printf '\r %s %s%s%s%s\n' "$CM" "$GN" "$(keep "$1" "$GN")" "$CL" "$EL"; CUR_STEP=""; pb_step; }
+msg_warn() { stop_spinner; printf '\r %s %s%s%s%s\n' "$WARN" "$YW" "$1" "$CL" "$EL"; CUR_STEP=""; pb_step; }
+msg_fail() { stop_spinner; printf '\r %s %s%s%s%s\n' "$CROSS" "$RD" "$1" "$CL" "$EL"; CUR_STEP=""; pb_step; }
 
 # Befehl ausführen – Ausgabe ins Protokoll (bei --verbose zusätzlich auf den Bildschirm)
 LAST_CMD=""
@@ -99,7 +139,7 @@ lp()  { LAST_CMD="linprint $*"; LINPRINT_ROOT="$TARGET" python3 "$TARGET/linprin
 on_error() {
   local code=$? line=$1 cmd=$2
   [[ "$cmd" == *'"$@"'* && -n "$LAST_CMD" ]] && cmd="$LAST_CMD"
-  stop_spinner
+  stop_spinner; pb_end
   [[ -n "$CUR_STEP" ]] && printf '\r %s %s%s%s%s\n' "$CROSS" "$RD" "$CUR_STEP" "$CL" "$EL"
   echo
   echo " ${RD}[FEHLER]${CL} Zeile $line, Exit-Code $code: ${BD}${cmd}${CL}"
@@ -115,7 +155,8 @@ on_error() {
 }
 exec 3>&1
 trap 'on_error $LINENO "$BASH_COMMAND" >&3 2>&3' ERR
-trap 'stop_spinner; echo; echo " ${YW}Abgebrochen.${CL}"; exit 130' INT
+trap 'stop_spinner; pb_end; echo; echo " ${YW}Abgebrochen.${CL}"; exit 130' INT
+trap 'pb_end' EXIT
 
 # ------------------------------------------------------------------- Eingaben
 ask() {  # ask VAR "Frage" Standard [validator]
@@ -185,7 +226,7 @@ if [[ "$MODE" == advanced ]]; then
   ask TARGET "Installationsordner" "$TARGET" is_path
   [[ -z "$CUPS_ARG" ]] && ask_yn CUPS "CUPS für Büro-/Dokumentdrucker installieren? (j/n)" nein
   ask_yn HTTPS "HTTPS aktivieren (empfohlen)? (j/n)" ja
-  ask API_HTTP "Druck-API Port (HTTP, mednet/med2print: 33598)" "$API_HTTP" is_port
+  ask API_HTTP "Druck-API Port (HTTP, Befundportal: 33598)" "$API_HTTP" is_port
   [[ $HTTPS == ja ]] && ask API_HTTPS "Druck-API Port (HTTPS)" "$API_HTTPS" is_port
   [[ $HTTPS == ja ]] && ask_yn TLS_AUTO "HTTP und HTTPS auf demselben Port erkennen (wie med2print)? (j/n)" ja
   ask WEB_HTTP "Weboberfläche Port (HTTP)" "$WEB_HTTP" is_port
@@ -214,7 +255,7 @@ fi
 show() { local l="${1:+$1:}"; printf ' %s%s%*s%s %s%s%s%s\n' "$LB" "$l" $((28 - ${#l})) "" "$CL" "$BD$OR" "" "$2" "$CL"; }
 show "Installationsart"        "$([[ $MODE == advanced ]] && echo Erweitert || echo Standard)"
 show "Installationsordner"     "$TARGET"
-show "Druck-API (mednet)"      "$API_HTTP$([[ $TLS_AUTO == ja && $HTTPS == ja ]] && echo ' (HTTP + HTTPS)')"
+show "Druck-API (Befundportal)"      "$API_HTTP$([[ $TLS_AUTO == ja && $HTTPS == ja ]] && echo ' (HTTP + HTTPS)')"
 [[ $HTTPS == ja ]] && show "Druck-API HTTPS" "$API_HTTPS"
 show "Weboberfläche"           "$([[ $HTTPS == ja ]] && echo "https :$WEB_HTTPS · http :$WEB_HTTP" || echo "http :$WEB_HTTP")"
 show "HTTPS"                   "$HTTPS"
@@ -235,6 +276,9 @@ else
 fi
 
 # ------------------------------------------------------------------- Installation
+STEPS=12   # feste Schritte; optionale kommen dazu
+for opt in "$CUPS" "$HTTPS" "$FIREWALL" "$SDPROT" "$MOTD"; do [[ $opt == ja ]] && STEPS=$((STEPS + 1)); done
+pb_init "$STEPS"
 msg_info "System wird geprüft"
 msg_ok "System geprüft: ${SYS}"
 
@@ -257,6 +301,7 @@ fi
 apt_busy() { pgrep -x apt-get >/dev/null || pgrep -x apt >/dev/null || pgrep -x dpkg >/dev/null || pgrep -x aptitude >/dev/null \
              || pgrep -f '/usr/bin/unattended-upgrad[e]( |$)' >/dev/null || pgrep -f 'apt[.]systemd[.]dail[y]' >/dev/null; }  # [x]: findet sich nicht selbst
 if apt_busy; then
+  PB_TOTAL=$((PB_TOTAL + 1))
   msg_info "Warte auf eine andere Paketinstallation (z.B. automatische Updates)"
   WAITED=0
   while apt_busy && [[ $WAITED -lt 600 ]]; do sleep 5; WAITED=$((WAITED + 5)); done
@@ -273,7 +318,22 @@ msg_ok "Paketlisten aktualisiert"
 PKGS=(python3 openssl poppler-utils librsvg2-bin avahi-daemon avahi-utils curl)
 HINT="Eine andere Paketinstallation läuft evtl. noch (unattended-upgrades) – kurz warten und erneut starten."
 msg_info "Abhängigkeiten werden installiert"
-run apt-get "${APT_LOCK[@]}" install -y "${PKGS[@]}"
+apt_progress() {  # liest "pmstatus:paket:prozent:text" / "dlstatus:…" von apt und schiebt den Balken innerhalb des Schritts
+  trap - ERR INT EXIT; set +e
+  local kind _p pct _rest
+  while IFS=: read -r kind _p pct _rest; do
+    [[ "$kind" == pmstatus || "$kind" == dlstatus ]] || continue
+    pct=${pct%%.*}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
+    [[ "$kind" == dlstatus ]] && pct=$(( pct / 2 )) || pct=$(( 50 + pct / 2 ))
+    pb_draw "$(pb_pct "$pct")"
+  done
+}
+LAST_CMD="apt-get install -y ${PKGS[*]}"
+if [[ $VERBOSE -eq 1 ]]; then
+  apt-get "${APT_LOCK[@]}" -o APT::Status-Fd=4 install -y "${PKGS[@]}" 4> >(apt_progress) 2>&1 | tee -a "$LOG"
+else
+  apt-get "${APT_LOCK[@]}" -o APT::Status-Fd=4 install -y "${PKGS[@]}" 4> >(apt_progress) >>"$LOG" 2>&1
+fi
 run systemctl enable --now avahi-daemon || true
 msg_ok "Abhängigkeiten installiert ${DM}(python3, poppler, librsvg, avahi)${CL}"
 if [[ $CUPS == ja ]]; then
@@ -370,6 +430,8 @@ if [[ $MOTD == ja ]]; then
   msg_ok "Schriftzug und Status beim SSH-Login aktiviert"
 fi
 
+pb_draw 100; sleep 0.3; pb_end
+
 # ------------------------------------------------------------------- Drucker
 if [[ $SEARCH == ja ]]; then
   echo
@@ -388,7 +450,7 @@ show "Weboberfläche" "${PROTO}://${HOST}.local:${PORT}"
 show "" "${PROTO}://${IP:-<IP>}:${PORT}"
 show "Benutzer" "$ADMIN_USER"
 [[ -n "$GENERATED" ]] && show "Passwort" "$ADMIN_PW" && echo "   ${DM}(bitte notieren – ändern mit: sudo linprint passwd)${CL}"
-show "Druck-API für mednet" "http://${IP:-<IP>}:${API_HTTP}/"
+show "Druck-API für das Befundportal" "http://${IP:-<IP>}:${API_HTTP}/"
 echo
 echo "  ${DM}Status: linprint status · Hilfe: linprint --help · Diagnose: linprint doctor${CL}"
 echo "  ${DM}Protokoll der Installation: ${LOG}${CL}"

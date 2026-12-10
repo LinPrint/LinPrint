@@ -442,5 +442,161 @@ class BannerTests(unittest.TestCase):
             self.assertEqual(len({len(r) for r in rows}), 1, ch)
 
 
+class SupportConsole18(unittest.TestCase):
+    """Neu in 1.8: Endpunkt-Statistik, Browser, TLS, Updates/Downgrade, Netzwerk, Parser."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = lp.Config(self.tmp.name)
+        lp.ensure_layout(self.cfg)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_ua_info(self):
+        self.assertEqual(lp.ua_info("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                                    "Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.70"), "Edge 131 · Windows")
+        self.assertEqual(lp.ua_info("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"),
+                         "Firefox 133 · Windows")
+        self.assertEqual(lp.ua_info("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                                    "Version/18.1 Safari/605.1.15"), "Safari 18 · macOS")
+        self.assertEqual(lp.ua_info("curl/8.5.0"), "curl/8.5.0")
+        self.assertEqual(lp.ua_info(""), "")
+
+    def test_stats_per_endpoint(self):
+        st = lp.Stats()
+        edge = "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36 Edg/131.0"
+        st.add("Empfang", 3, client={"ip": "192.168.1.23", "agent": edge, "user": "mpa1", "origin": "https://portal.example"})
+        st.add("Labor", 2, client={"ip": "192.168.1.23", "agent": edge})
+        st.add("Labor", 5, client={"ip": "192.168.1.40", "agent": "curl/8.5.0"})
+        st.add("Labor", 1, client={"source": "cli"})
+        rows = st.clients_summary(days=30)
+        self.assertEqual([r["key"] for r in rows], ["192.168.1.23", "192.168.1.40", "(cli)"])
+        a = rows[0]
+        self.assertEqual((a["today"], a["total"], a["labels_period"]), (5, 5, 5))
+        self.assertEqual(a["printers"], {"Empfang": 3, "Labor": 2})
+        self.assertEqual((a["user"], a["origin"], a["browser"]), ("mpa1", "https://portal.example", "Edge 131 · Windows"))
+        self.assertEqual(a["browsers"], {"Edge · Windows": 5})
+        only = st.clients_summary(printer="Empfang", days=30)
+        self.assertEqual([(r["key"], r["labels_period"]) for r in only], [("192.168.1.23", 3)])
+        act = st.hours_summary(30)
+        self.assertEqual(sum(act["hours"]), 11)
+        self.assertEqual(sum(act["weekdays"]), 11)
+        # Speichern und laden
+        st.path = os.path.join(self.tmp.name, "stats.json")
+        st.dirty = True
+        st.flush()
+        again = lp.Stats().load(self.cfg)
+        self.assertEqual(again.clients_summary(days=30)[0]["total"], 5)
+
+    def test_tls_tracking(self):
+        lp.TLS_SEEN.clear()
+        lp.note_tls("::ffff:192.168.1.50", False, error="[SSL: SSLV3_ALERT_CERTIFICATE_UNKNOWN] sslv3 alert certificate unknown")
+        lp.note_tls("192.168.1.50", True, "Mozilla/5.0 (Windows NT 10.0; rv:133.0) Gecko/20100101 Firefox/133.0")
+        lp.note_tls("192.168.1.51", False, error="[SSL: WRONG_VERSION_NUMBER] wrong version number")  # kein Zertifikatsproblem
+        lp.note_tls("127.0.0.1", False, error="UNKNOWN_CA")  # eigene Tests
+        c = lp.tls_clients()
+        self.assertEqual(len(c), 1)
+        self.assertEqual((c[0]["ip"], c[0]["state"], c[0]["reason"]), ("192.168.1.50", "accepted_after_warning", "Zertifikat unbekannt"))
+        lp.note_tls("192.168.1.50", False, error="TLSV1_ALERT_UNKNOWN_CA")
+        self.assertEqual(lp.tls_clients()[0]["state"], "rejected")
+        lp.TLS_SEEN.clear()
+
+    def _src(self, version):
+        return f'#!/usr/bin/env python3\nVERSION = "{version}"\nprint("ok")\n'.encode()
+
+    def test_install_release_and_checks(self):
+        target = os.path.join(self.tmp.name, "linprint.py")
+        with open(target, "wb") as f:
+            f.write(self._src("1.8.0"))
+        files = {"u/1.7.0": self._src("1.7.0"), "u/sha": hashlib.sha256(self._src("1.7.0")).hexdigest().encode() + b"  linprint.py\n",
+                 "u/bad": b"0" * 64}
+        orig = lp._http_get
+        lp._http_get = lambda url, limit=0, accept="": files[url]
+        try:
+            with self.assertRaises(lp.PrintError):  # Prüfsumme falsch
+                lp.install_release(self.cfg, {"tag": "1.7.0", "url": "u/1.7.0", "sha_url": "u/bad"})
+            with self.assertRaises(lp.PrintError):  # Version passt nicht zum Tag
+                lp.install_release(self.cfg, {"tag": "1.6.0", "url": "u/1.7.0", "sha_url": ""})
+            self.assertEqual(lp.install_release(self.cfg, {"tag": "1.7.0", "url": "u/1.7.0", "sha_url": "u/sha"}), "1.7.0")
+        finally:
+            lp._http_get = orig
+        self.assertEqual(lp.file_version(target), "1.7.0")
+        self.assertEqual(lp.file_version(target + ".bak"), "1.8.0")
+
+    def test_fetch_releases(self):
+        rel = lambda tag, asset=True, draft=False: {"tag_name": tag, "draft": draft, "published_at": "2026-12-01T10:00:00Z",
+                                                     "assets": [{"name": "linprint.py", "browser_download_url": "x"}] if asset else []}
+        data = json.dumps([rel("v1.7.0"), rel("v1.10.0"), rel("v1.9.0", asset=False), rel("v2.0.0", draft=True), rel("1.8.0")]).encode()
+        orig = lp._http_get
+        lp._http_get = lambda url, limit=0, accept="": data
+        try:
+            tags = [r["tag"] for r in lp.fetch_releases(self.cfg)]
+        finally:
+            lp._http_get = orig
+        self.assertEqual(tags, ["1.10.0", "1.8.0", "1.7.0"])
+
+    def test_network_helpers(self):
+        self.assertEqual(str(lp.parse_ip_arg("192.168.1.50")), "192.168.1.50/24")
+        self.assertEqual(str(lp.parse_ip_arg("10.0.0.5", "255.255.0.0")), "10.0.0.5/16")
+        for bad in ("192.168.1.0/24", "300.1.1.1", "fe80::1/64"):
+            with self.assertRaises(SystemExit):
+                lp.parse_ip_arg(bad)
+        self.assertEqual(lp._split_dns("192.168.1.1, 1.1.1.1"), ["192.168.1.1", "1.1.1.1"])
+        conf = os.path.join(self.tmp.name, "dhcpcd.conf")
+        with open(conf, "w") as f:
+            f.write("hostname\nclientid\n")
+        old = lp.DHCPCD_CONF
+        lp.DHCPCD_CONF = conf
+        try:
+            lp._dhcpcd_write("eth0", {"ip_address": "192.168.1.50/24", "routers": "192.168.1.1"})
+            rest, vals = lp._dhcpcd_block(lp._read(conf))
+            self.assertEqual(vals, {"interface": "eth0", "ip_address": "192.168.1.50/24", "routers": "192.168.1.1"})
+            self.assertIn("clientid", rest)
+            lp._dhcpcd_write("eth0", {})  # zurück auf DHCP: Block entfernt
+            self.assertNotIn("LinPrint", lp._read(conf))
+            self.assertIn("clientid", lp._read(conf))
+        finally:
+            lp.DHCPCD_CONF = old
+
+    def test_parser_new_commands(self):
+        ap, sub = lp.build_parser()
+        a = ap.parse_args(["net", "set", "ip", "192.168.1.50/24", "--gateway", "192.168.1.1"])
+        self.assertEqual((a.action, a.values, a.gateway, a.timeout), ("set", ["ip", "192.168.1.50/24"], "192.168.1.1", 120))
+        self.assertEqual(ap.parse_args(["cert"]).action, None)
+        self.assertEqual(ap.parse_args(["test", "api"]).what, "api")
+        self.assertEqual(ap.parse_args(["test", "--printer", "X", "--type", "zpl"]).what, "print")
+        a = ap.parse_args(["show", "printer", "Empfang"])
+        self.assertEqual((a.what, a.rest), ("printer", ["Empfang"]))
+        self.assertEqual(ap.parse_args(["update", "--version", "1.7.0"]).version, "1.7.0")
+        self.assertIsNone(ap.parse_args(["uninstall"]).purge)
+        self.assertFalse(ap.parse_args(["uninstall", "--keep-data"]).purge)
+        for cmd in (["ifconfig"], ["ipconfig"], ["port", "set", "web-https", "8443"], ["ping", "Empfang"], ["last", "-n", "5"],
+                    ["top", "--days", "7"], ["most"], ["printer", "info", "Empfang"], ["rollback"], ["downgrade", "1.7.0"]):
+            ap.parse_args(cmd)
+
+    def test_check_url_local(self):
+        import http.server
+        srv = http.server.HTTPServer(("127.0.0.1", 0), type("H", (http.server.BaseHTTPRequestHandler,), {
+            "do_GET": lambda self: (self.send_response(204), self.end_headers()), "log_message": lambda *a: None}))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            res = lp.check_url(f"http://127.0.0.1:{srv.server_address[1]}/")
+        finally:
+            srv.shutdown()
+        self.assertEqual([r[1] for r in res], ["DNS", "Verbindung", "HTTP"])
+        self.assertTrue(all(r[0] == "ok" for r in res), res)
+        self.assertEqual(lp.check_url("http://127.0.0.1:1/")[-1][0], "error")
+
+    def test_cert_missing_names(self):
+        if not lp.shutil.which("openssl"):
+            self.skipTest("openssl fehlt")
+        lp.generate_cert(self.cfg, days=30)
+        self.assertEqual(lp.cert_missing_names(self.cfg), [])
+        d = lp.cert_details(self.cfg.cert_file)
+        self.assertTrue(d["self_signed"])
+        self.assertEqual(len(d["fingerprint"].split(":")), 32)
+
+
 if __name__ == "__main__":
     unittest.main()

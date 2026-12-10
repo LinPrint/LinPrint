@@ -59,7 +59,7 @@ from email.policy import HTTP as HTTP_POLICY
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 APP = "linprint"
 NAME = "LinPrint"
 AUTHOR = "adrithekid"
@@ -235,6 +235,7 @@ DEFAULTS = {
     "queue": {"enabled": "true", "max_age_minutes": "30", "retry_seconds": "10", "hold_on_problem": "false"},
     "update": {"repo": "LinPrint/LinPrint", "check": "true"},
     "stats": {"head_warn_km": "0"},
+    "diagnose": {"targets": ""},
     "system": {"sd_protect": "false"},
     "network": {
         "bind": "::",
@@ -291,6 +292,7 @@ CONFIG_DOCS = {
     "update.repo": ("GitHub-Repository für Updates (Standard LinPrint/LinPrint, leer = keine Updates)", "str", False),
     "update.check": ("Täglich nach Updates suchen (true/false)", "bool", False),
     "stats.head_warn_km": ("Warnung, wenn der Druckkopf so viele km gedruckt hat (0 = aus; Wert aus dem Datenblatt)", "int", False),
+    "diagnose.targets": ("Online-Befundportal(e) und weitere Dienste für „linprint test portal“, kommagetrennt (z.B. https://portal.example.ch)", "str", False),
     "network.bind": ("Lausch-Adresse: '::' = alle (IPv4+IPv6), '127.0.0.1' = nur lokal", "str", True),
     "network.http_enabled": ("HTTP-Ports aktivieren (true/false)", "bool", True),
     "network.https_enabled": ("HTTPS-Ports aktivieren (true/false)", "bool", True),
@@ -1213,7 +1215,8 @@ def _deliver(cfg, printer, data, kind, copies, title):
 # --------------------------------------------------------------------------
 
 _HOST_CACHE = {}
-CLIENTS = {}  # IP -> {"last", "count", "agent"} – zuletzt gesehene Arbeitsplätze
+CLIENTS = {}  # IP -> {"last", "count", "agent", "origin"} – zuletzt gesehene Arbeitsplätze
+ORIGINS = {}  # Origin (Portal-Adresse) -> {"last", "ip"}
 CLIENTS_LOCK = threading.Lock()
 
 
@@ -1303,12 +1306,15 @@ def remove_station(cfg, name):
     log.info("Arbeitsplatz entfernt: %s", name)
 
 
-def note_client(ip, agent=""):
+def note_client(ip, agent="", origin=""):
     if not ip:
         return
     with CLIENTS_LOCK:
         c = CLIENTS.setdefault(ip, {"count": 0})
-        c.update(last=time.time(), agent=(agent or "")[:80])
+        c.update(last=time.time(), agent=(agent or "")[:160])
+        if origin and origin != "null":
+            c["origin"] = origin[:120]
+            ORIGINS[origin[:120]] = {"last": time.time(), "ip": ip}
         c["count"] += 1
         if len(CLIENTS) > 500:
             for old in sorted(CLIENTS, key=lambda k: CLIENTS[k]["last"])[:100]:
@@ -1322,7 +1328,129 @@ def recent_clients(cfg):
     for ip, c in items:
         st = match_station(cfg, ip)
         out.append({"ip": ip, "last": datetime.datetime.fromtimestamp(c["last"]).isoformat(timespec="seconds"),
-                    "count": c["count"], "agent": c.get("agent", ""), "station": st["name"] if st else ""})
+                    "count": c["count"], "agent": c.get("agent", ""), "browser": ua_info(c.get("agent", "")),
+                    "origin": c.get("origin", ""), "host": ptr_name(ip), "station": st["name"] if st else ""})
+    return out
+
+
+def recent_origins():
+    """Herkunft (Origin) der Druckanfragen – zeigt, welches Portal zuletzt gedruckt hat."""
+    with CLIENTS_LOCK:
+        items = sorted(ORIGINS.items(), key=lambda kv: -kv[1]["last"])[:20]
+    return [{"origin": o, "ip": v["ip"], "last": datetime.datetime.fromtimestamp(v["last"]).isoformat(timespec="seconds")}
+            for o, v in items]
+
+
+# --------------------------------------------------------------------------
+# Endpunkte: DNS-Name und Browser der druckenden PCs
+# --------------------------------------------------------------------------
+
+_PTR = {}  # IP -> (Name, Zeitpunkt)
+_PTR_LOCK = threading.Lock()
+
+
+def _ptr_lookup(ip):
+    try:
+        name = socket.gethostbyaddr(ip)[0]
+    except (OSError, UnicodeError):
+        name = ""
+    with _PTR_LOCK:
+        _PTR[ip] = (name, time.time())
+
+
+def ptr_name(ip, wait=0.0):
+    """DNS-Name einer IP (Reverse-Lookup im Hintergrund, 1 Std. zwischengespeichert). wait > 0: so lange warten."""
+    if not ip or not re.match(r"^[0-9a-fA-F:.]+$", ip):
+        return ""
+    with _PTR_LOCK:
+        hit = _PTR.get(ip)
+        if hit and time.time() - hit[1] < 3600:
+            return hit[0]
+        if hit is None or time.time() - hit[1] >= 3600:
+            _PTR[ip] = (hit[0] if hit else "", time.time() - 3600 + 30)  # Doppelabfragen 30 s unterdrücken
+    t = threading.Thread(target=_ptr_lookup, args=(ip,), daemon=True)
+    t.start()
+    if wait:
+        t.join(wait)
+    with _PTR_LOCK:
+        return _PTR.get(ip, ("", 0))[0]
+
+
+def ua_info(agent):
+    """Browser bzw. Programm und Betriebssystem aus dem User-Agent, z.B. „Edge 131 · Windows“."""
+    a = agent or ""
+    if not a:
+        return ""
+    m = None
+    for rx, name in ((r"Edg[A-Z]*/(\d+)", "Edge"), (r"OPR/(\d+)", "Opera"), (r"Firefox/(\d+)", "Firefox"),
+                     (r"SamsungBrowser/(\d+)", "Samsung Internet"), (r"Chrome/(\d+)", "Chrome"),
+                     (r"Version/(\d+)[.\d]* .*Safari/", "Safari"), (r"Trident/.*rv:(\d+)", "Internet Explorer")):
+        m = re.search(rx, a)
+        if m:
+            browser = f"{name} {m.group(1)}"
+            break
+    else:
+        browser = re.split(r"[ ;(]", a, maxsplit=1)[0][:40]  # Programme: curl/8.5, Java/17, python-requests/2.31 …
+    os_name = next((n for k, n in (("Windows", "Windows"), ("iPhone", "iOS"), ("iPad", "iPadOS"), ("Android", "Android"),
+                                   ("Mac OS X", "macOS"), ("Macintosh", "macOS"), ("CrOS", "ChromeOS"), ("Linux", "Linux"))
+                    if k in a), "")
+    if "Citrix" in a or "ICA" in a:
+        os_name = (os_name + " (Citrix)").strip()
+    return f"{browser} · {os_name}" if os_name else browser
+
+
+# --------------------------------------------------------------------------
+# HTTPS: welche PCs/Browser vertrauen dem Zertifikat?
+# --------------------------------------------------------------------------
+
+TLS_SEEN = {}  # IP -> {"ok", "ok_agent", "ok_count", "fail", "fail_reason", "fail_count"}
+TLS_LOCK = threading.Lock()
+_TLS_REJECT = {"CERTIFICATE_UNKNOWN": "Zertifikat unbekannt", "UNKNOWN_CA": "Aussteller unbekannt",
+               "BAD_CERTIFICATE": "Zertifikat abgelehnt", "CERTIFICATE_EXPIRED": "Zertifikat abgelaufen",
+               "UNSUPPORTED_CERTIFICATE": "Zertifikat nicht unterstützt"}
+
+
+def note_tls(ip, ok, agent="", error=None):
+    """Merkt sich erfolgreiche HTTPS-Anfragen und vom Browser abgelehnte Zertifikate (nur im Arbeitsspeicher)."""
+    if not ip:
+        return
+    ip = ip[7:] if ip.startswith("::ffff:") else ip
+    if ip in ("127.0.0.1", "::1"):
+        return  # eigene Tests (linprint test api, cert) nicht mitzählen
+    if not ok:
+        txt = str(error or "").upper()
+        reason = next((v for k, v in _TLS_REJECT.items() if k in txt), None)
+        if not reason:
+            return  # Port-Scan, HTTP auf HTTPS-Port … – kein Zertifikatsproblem
+    with TLS_LOCK:
+        e = TLS_SEEN.setdefault(ip, {"ok": 0, "ok_count": 0, "fail": 0, "fail_count": 0})
+        if ok:
+            e.update(ok=time.time(), ok_agent=(agent or "")[:160])
+            e["ok_count"] += 1
+        else:
+            e.update(fail=time.time(), fail_reason=reason)
+            e["fail_count"] += 1
+        if len(TLS_SEEN) > 500:
+            for old in sorted(TLS_SEEN, key=lambda k: max(TLS_SEEN[k]["ok"], TLS_SEEN[k]["fail"]))[:100]:
+                TLS_SEEN.pop(old, None)
+
+
+def tls_clients(cfg=None):
+    with TLS_LOCK:
+        items = sorted(TLS_SEEN.items(), key=lambda kv: -max(kv[1]["ok"], kv[1]["fail"]))[:50]
+    fmt = lambda t: datetime.datetime.fromtimestamp(t).isoformat(timespec="seconds") if t else ""
+    out = []
+    for ip, e in items:
+        if e["fail"] and e["fail"] > e["ok"]:
+            state = "rejected"
+        elif e["fail"]:
+            state = "accepted_after_warning"
+        else:
+            state = "trusted"
+        st = match_station(cfg, ip) if cfg else None
+        out.append({"ip": ip, "host": ptr_name(ip), "station": st["name"] if st else "", "state": state,
+                    "browser": ua_info(e.get("ok_agent", "")), "ok": fmt(e["ok"]), "ok_count": e["ok_count"],
+                    "fail": fmt(e["fail"]), "fail_count": e["fail_count"], "reason": e.get("fail_reason", "")})
     return out
 
 
@@ -1373,14 +1501,37 @@ class Stats:
         self.path = p if writable else None
         return self
 
-    def add(self, printer, labels, jobs=1):
-        day = datetime.date.today().isoformat()
+    def add(self, printer, labels, jobs=1, client=None):
+        """client: {"ip", "station", "agent", "origin", "user", "source"} – Endpunkt, der gedruckt hat."""
+        now = datetime.datetime.now()
+        day = now.date().isoformat()
         with self.lock:
             e = self.data["days"].setdefault(day, {}).setdefault(printer, {"jobs": 0, "labels": 0})
             e["jobs"] += jobs
             e["labels"] += labels
             self.data.setdefault("since", day)
+            hours = self.data.setdefault("hours", {}).setdefault(day, [0] * 24)
+            hours[now.hour] += labels
+            if client is not None:
+                key = client.get("ip") or f"({client.get('source') or 'lokal'})"
+                c = self.data.setdefault("cdays", {}).setdefault(day, {}).setdefault(key, {}).setdefault(printer, [0, 0])
+                c[0] += jobs
+                c[1] += labels
+                meta = self.data.setdefault("clients", {}).setdefault(key, {"first": now.isoformat(timespec="seconds")})
+                meta.update({k: str(v)[:160] for k, v in client.items() if v and k != "ip"})
+                fam = re.sub(r" \d+", "", ua_info(client.get("agent", ""))) if client.get("agent") else ""
+                if fam:  # Etiketten pro Browser/Programm (ein PC kann mehrere nutzen)
+                    b = meta.setdefault("browsers", {})
+                    b[fam] = b.get(fam, 0) + labels
+                meta.update(last=now.isoformat(timespec="seconds"), last_printer=printer)
             self.dirty = True
+
+    def set_host(self, key, host):
+        with self.lock:
+            m = self.data.get("clients", {}).get(key)
+            if m is not None and host and m.get("host") != host:
+                m["host"] = host
+                self.dirty = True
 
     def flush(self):
         if not (self.path and self.dirty):
@@ -1389,6 +1540,14 @@ class Stats:
             days = self.data["days"]
             for d in sorted(days)[:-800]:
                 days.pop(d, None)
+            for key, keep in (("cdays", 400), ("hours", 90)):
+                part = self.data.get(key, {})
+                for d in sorted(part)[:-keep]:
+                    part.pop(d, None)
+            clients = self.data.get("clients", {})
+            if len(clients) > 1000:  # selten gesehene Endpunkte zuerst entfernen
+                for k in sorted(clients, key=lambda k: clients[k].get("last", ""))[:-1000]:
+                    clients.pop(k, None)
             blob = json.dumps(self.data, ensure_ascii=False)
             self.dirty = False
         try:
@@ -1417,6 +1576,65 @@ class Stats:
             out.append({"name": name, "today": total(1), "week": total(7), "month": total(30),
                         "total": sum(v.get(name, {}).get("labels", 0) for v in days.values()), "series": series})
         return {"since": self.data.get("since"), "printers": out}
+
+    def clients_summary(self, printer=None, days=None, cfg=None):
+        """Etiketten pro Endpunkt (PC/IP): heute, 7/30 Tage, gesamt, je Drucker. printer: nur dieser Drucker."""
+        today = datetime.date.today()
+        with self.lock:
+            cdays = json.loads(json.dumps(self.data.get("cdays", {})))
+            meta = json.loads(json.dumps(self.data.get("clients", {})))
+        def window(n):
+            return {(today - datetime.timedelta(days=i)).isoformat() for i in range(n)}
+        win = {1: window(1), 7: window(7), 30: window(30)}
+        out = {}
+        for d, per in cdays.items():
+            for key, prn in per.items():
+                for name, (jobs, labels) in prn.items():
+                    if printer and name != printer:
+                        continue
+                    e = out.setdefault(key, {"key": key, "today": 0, "week": 0, "month": 0, "total": 0, "jobs": 0,
+                                             "jobs_period": 0, "labels_period": 0, "printers": {}})
+                    e["total"] += labels
+                    e["jobs"] += jobs
+                    for n, k in ((1, "today"), (7, "week"), (30, "month")):
+                        if d in win[n]:
+                            e[k] += labels
+                    if days is None or d in win.get(days, window(days)):
+                        e["labels_period"] += labels
+                        e["jobs_period"] += jobs
+                        e["printers"][name] = e["printers"].get(name, 0) + labels
+        rows = []
+        for key, e in out.items():
+            m = meta.get(key, {})
+            ip = key if not key.startswith("(") else ""
+            st = match_station(cfg, ip) if (cfg and ip) else None
+            e.update(ip=ip, host=m.get("host", "") or (ptr_name(ip) if ip else ""), browser=ua_info(m.get("agent", "")),
+                     agent=m.get("agent", ""), origin=m.get("origin", ""), user=m.get("user", ""),
+                     station=(st["name"] if st else m.get("station", "")), source=m.get("source", ""),
+                     first=m.get("first", ""), last=m.get("last", ""), last_printer=m.get("last_printer", ""),
+                     browsers=m.get("browsers", {}))
+            if days is None or e["labels_period"] or e["jobs_period"]:
+                rows.append(e)
+        rows.sort(key=lambda r: (-(r["labels_period"] if days else r["total"]), r["key"]))
+        return rows
+
+    def hours_summary(self, days=30):
+        """Etiketten pro Stunde (0–23) und pro Wochentag (Mo–So) der letzten n Tage."""
+        today = datetime.date.today()
+        keep = {(today - datetime.timedelta(days=i)).isoformat() for i in range(days)}
+        hours, weekdays = [0] * 24, [0] * 7
+        with self.lock:
+            for d, h in self.data.get("hours", {}).items():
+                if d in keep and isinstance(h, list):
+                    for i, v in enumerate(h[:24]):
+                        hours[i] += v
+            for d, per in self.data.get("days", {}).items():
+                if d in keep:
+                    try:
+                        weekdays[datetime.date.fromisoformat(d).weekday()] += sum(v.get("labels", 0) for v in per.values())
+                    except ValueError:
+                        pass
+        return {"hours": hours, "weekdays": weekdays, "days": days}
 
     def today_total(self):
         day = datetime.date.today().isoformat()
@@ -1693,15 +1911,31 @@ def read_audit(cfg, category=None, limit=100):
 def _print_audit(cfg, job, user, status, error=""):
     log_audit(cfg, user or f"{job.get('source', 'api')}@{job.get('client') or 'lokal'}", "PRINT", "PRINT_JOB",
               {"job": job.get("id"), "printer": job.get("printer"), "format": job.get("type"),
-               "copies": job.get("copies"), "station": job.get("station"), "state": job.get("status"),
+               "copies": job.get("copies"), "labels": job.get("labels"), "station": job.get("station"),
+               "client": job.get("client"), "user": job.get("user"), "state": job.get("status"),
                "warning": job.get("warning"), "error": error}, status)
 
 
+def endpoint_info(ip, station=None, source="api", user=None):
+    """Angaben zum druckenden Endpunkt für die Statistik (keine Druckinhalte)."""
+    with CLIENTS_LOCK:
+        c = dict(CLIENTS.get(ip or "", {}))
+    host = ptr_name(ip) if ip else ""
+    if ip and not host:  # Name kommt im Hintergrund – später nachtragen
+        def later():
+            time.sleep(3)
+            STATS.set_host(ip, ptr_name(ip))
+        threading.Thread(target=later, daemon=True).start()
+    return {"ip": ip or "", "station": station["name"] if station else "", "agent": c.get("agent", ""),
+            "origin": c.get("origin", ""), "user": user or "", "source": source, "host": host}
+
+
 def print_document(cfg, data, kind=None, printer=None, copies=1, title=None, source="api", role=None,
-                   client_ip=None, user=None):
-    """Druckauftrag mit Eintrag im Audit-Log (Erfolg, Warteschlange und Fehler)."""
+                   client_ip=None, user=None, client_user=None):
+    """Druckauftrag mit Eintrag im Audit-Log (Erfolg, Warteschlange und Fehler).
+    client_user: vom druckenden Programm mitgeschickter Benutzer (optional, z.B. Parameter user)."""
     try:
-        job = _print_document(cfg, data, kind, printer, copies, title, source, role, client_ip)
+        job = _print_document(cfg, data, kind, printer, copies, title, source, role, client_ip, client_user or user)
     except PrintError as e:
         with JOBS_LOCK:
             last = JOBS[0] if JOBS and JOBS[0].get("status") == "error" and JOBS[0].get("message") == str(e) else None
@@ -1713,7 +1947,7 @@ def print_document(cfg, data, kind=None, printer=None, copies=1, title=None, sou
 
 
 def _print_document(cfg, data, kind=None, printer=None, copies=1, title=None, source="api", role=None,
-                    client_ip=None):
+                    client_ip=None, client_user=None):
     if not data:
         raise PrintError("Leeres Dokument")
     kind = (kind or detect_kind(data) or "").lower()
@@ -1730,7 +1964,7 @@ def _print_document(cfg, data, kind=None, printer=None, copies=1, title=None, so
     job = {"id": uuid.uuid4().hex[:12], "time": datetime.datetime.now().isoformat(timespec="seconds"),
            "printer": printer, "type": kind, "copies": copies, "bytes": len(data), "source": source,
            "client": client_ip or "", "station": station["name"] if station else "", "route": route,
-           "status": "pending", "message": ""}
+           "user": (client_user or "")[:60], "status": "pending", "message": ""}
     with JOBS_LOCK:
         JOBS.appendleft(job)
     if QUEUE.enabled(cfg) and QUEUE.pending_for(printer):
@@ -1754,7 +1988,8 @@ def _print_document(cfg, data, kind=None, printer=None, copies=1, title=None, so
         log.error("Druckjob %s fehlgeschlagen: %s", job["id"], job["message"])
         raise PrintError(job["message"])
     job.update(status="ok", message=msg, warning=warning)
-    STATS.add(printer, labels)
+    job["labels"] = labels
+    STATS.add(printer, labels, client=endpoint_info(client_ip, station, source, client_user))
     REPRINT.put(cfg, job, data, kind, copies, title)
     log.info("Druckjob %s: %s -> %s (%d Bytes, %dx%s)", job["id"], kind, printer, len(data), copies,
              f", {route}" if route else "")
@@ -2976,7 +3211,7 @@ def parse_multipart(body, content_type):
 
 
 # --------------------------------------------------------------------------
-# Mitschnitt-Modus: unbekannte Anfragen (z.B. von mednet) analysieren,
+# Mitschnitt-Modus: unbekannte Anfragen (z.B. von einem Befundportal) analysieren,
 # ohne Patientendaten ins Log zu schreiben
 # --------------------------------------------------------------------------
 
@@ -3141,7 +3376,10 @@ class BaseHandler(BaseHTTPRequestHandler):
         # Keep-Alive: Zustand der vorherigen Anfrage auf derselben Verbindung verwerfen
         self.__dict__.pop("_body", None)
         self.__dict__.pop("_status", None)
-        return super().parse_request()
+        ok = super().parse_request()
+        if ok and self.tls:
+            note_tls(self.client_address[0], True, self.headers.get("User-Agent", ""))
+        return ok
 
     @property
     def tls(self):
@@ -3162,7 +3400,7 @@ class BaseHandler(BaseHTTPRequestHandler):
         self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers",
-                         "Content-Type, Authorization, X-Api-Key, X-Printer, X-Type, X-Copies, X-Title")
+                         "Content-Type, Authorization, X-Api-Key, X-Printer, X-Type, X-Copies, X-Title, X-User")
         self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Max-Age", "600")
 
@@ -3286,7 +3524,7 @@ class ApiHandler(BaseHandler):
                                    "endpoints": ["/getPrinters", "/status", "/jobs", "/print",
                                                  "/printPDF", "/printSVG", "/printZPL", "/printRaw"]})
         if lp in ("/getprinters", "/printers"):
-            note_client(self.client_ip, self.headers.get("User-Agent", ""))
+            note_client(self.client_ip, self.headers.get("User-Agent", ""), self.headers.get("Origin", ""))
             return self.send_json(self.printers_payload())
         if lp.startswith("/internal/") and self.client_ip in ("127.0.0.1", "::1"):
             if lp == "/internal/summary":
@@ -3295,6 +3533,13 @@ class ApiHandler(BaseHandler):
                 return self.send_json({"queue": QUEUE.snapshot()})
             if lp == "/internal/clients":
                 return self.send_json({"clients": recent_clients(self.cfg)})
+            if lp == "/internal/tls":
+                return self.send_json({"clients": tls_clients(self.cfg)})
+            if lp == "/internal/origins":
+                return self.send_json({"origins": recent_origins(), "clients": recent_clients(self.cfg)})
+            if lp == "/internal/stats":
+                STATS.flush()
+                return self.send_json({"ok": True})
             if lp == "/internal/jobs":
                 with JOBS_LOCK:
                     jobs = list(JOBS)[:50]
@@ -3387,11 +3632,13 @@ class ApiHandler(BaseHandler):
             detected = detect_kind(data or b"")
             if detected in ("pdf", "svg") and kind != detected:
                 kind = detected
-            note_client(self.client_ip, self.headers.get("User-Agent", ""))
+            note_client(self.client_ip, self.headers.get("User-Agent", ""), self.headers.get("Origin", ""))
+            cuser = (params.get("user") or params.get("username") or self.headers.get("X-User")
+                     or self.headers.get("X-LinPrint-User") or "")
             job = print_document(self.cfg, data or b"", kind=kind,
                                  printer=params.get("printer") or params.get("printerName"),
                                  copies=params.get("copies", 1), title=params.get("title"), role=role,
-                                 client_ip=self.client_ip)
+                                 client_ip=self.client_ip, client_user=str(cuser)[:60] or None)
             self.send_json({"success": True, "status": job["status"], "job": job})
         except (PrintError, ValueError, json.JSONDecodeError) as e:
             self.send_json({"success": False, "status": "error", "error": str(e)}, 400)
@@ -3485,6 +3732,14 @@ class WebHandler(BaseHandler):
         return True
 
     def do_GET(self):
+        if self.route()[0] in ("/linprint.crt", "/cert"):  # öffentliches Zertifikat (ohne Schlüssel) zum Importieren
+            try:
+                with open(self.cfg.cert_file, "rb") as f:
+                    pem = f.read()
+            except OSError:
+                return self.send_body(404, b"Kein Zertifikat vorhanden", "text/plain; charset=utf-8")
+            return self.send_body(200, pem, "application/x-x509-ca-cert",
+                                  {"Content-Disposition": f'attachment; filename="linprint-{socket.gethostname()}.crt"'})
         if self.maybe_redirect_https():
             return
         path, q = self.route()
@@ -3516,7 +3771,14 @@ class WebHandler(BaseHandler):
         if path == "/ui/api/stats":
             names = [p["name"] for p in all_printers(self.cfg, check=False)]
             warn_km = int(self.cfg.get("stats", "head_warn_km", "0") or 0)
-            return self.send_json({**STATS.summary(names), "odometer": ODOMETER, "head_warn_km": warn_km})
+            try:
+                days = int(q.get("days") or 30)
+            except ValueError:
+                days = 30
+            return self.send_json({**STATS.summary(names), "odometer": ODOMETER, "head_warn_km": warn_km,
+                                   "clients": STATS.clients_summary(q.get("printer") or None, None if days <= 0 else days, self.cfg),
+                                   "activity": STATS.hours_summary(30), "tls": tls_clients(self.cfg),
+                                   "origins": recent_origins()})
         if path == "/ui/api/audit":
             cat = {"print": "PRINT", "admin": "ADMIN"}.get(q.get("category", "").lower())
             return self.send_json({"entries": read_audit(self.cfg, cat, 100)})
@@ -3870,6 +4132,20 @@ dialog::backdrop{background:rgba(15,20,25,.5)}dialog h3{margin:0;padding:16px 20
 .meter div{height:100%;background:var(--ok)}.meter div.w{background:var(--warn)}.meter div.b{background:var(--bad)}.notes{white-space:pre-wrap;font-size:12px;color:var(--mute);max-height:160px;overflow:auto;background:var(--soft);padding:8px;border-radius:6px}
 .acts{display:flex;flex-wrap:wrap;gap:6px}h4{margin:6px 0 0;font-size:13px}
 footer{text-align:center;color:var(--mute);font-size:12px;padding:10px 0 24px}
+/* ---- Navigation links (nur erweiterte Ansicht, breite Bildschirme) ---- */
+#side{display:none}
+@media(min-width:1200px){
+ body:not(.simple) #side{display:block;position:fixed;left:14px;top:76px;width:205px;max-height:calc(100vh - 96px);overflow:auto;background:var(--card);
+  border:1px solid var(--line);border-radius:8px;padding:8px 6px;font-size:13px;z-index:5}
+ body:not(.simple) main,body:not(.simple) footer{margin-left:max(240px,calc((100vw - 1150px) / 2));margin-right:auto}
+}
+#side details{margin:2px 0}#side summary{cursor:pointer;list-style:none;padding:6px 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);border-radius:6px;display:flex;align-items:center;gap:6px}
+#side summary::-webkit-details-marker{display:none}#side summary::before{content:"▸";transition:transform .15s;display:inline-block}#side details[open]>summary::before{transform:rotate(90deg)}
+#side summary:hover{background:var(--soft)}#side a{display:block;padding:5px 8px 5px 22px;color:var(--ink);text-decoration:none;border-left:3px solid transparent;border-radius:0 6px 6px 0}
+#side a:hover{background:var(--soft)}#side a.on{border-left-color:var(--acc);color:var(--acc);font-weight:600;background:var(--accbg)}#side a.off{display:none}
+.chips{display:flex;flex-wrap:wrap;gap:4px}.chips .badge{margin:0}
+.hours{display:flex;align-items:flex-end;gap:2px;height:46px;margin-top:6px}.hours i{flex:1;background:var(--acc);opacity:.85;border-radius:2px 2px 0 0;min-height:2px}.hours i.z{background:var(--line);opacity:1}
+.hlab{display:flex;gap:2px;font-size:10px;color:var(--mute)}.hlab span{flex:1;text-align:center}
 /* ---- Einfache Ansicht ---- */
 body.simple .adv{display:none!important}body:not(.simple) .simple-only{display:none!important}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
@@ -3902,8 +4178,9 @@ header .mode{font-weight:600}
 <header><h1>Lin<span>Print</span></h1><span class="chip" id="svc-chip">…</span><span class="chip q" id="q-chip" style="display:none"></span>
  <button class="chip upd" id="upd-chip" style="display:none" onclick="openUpdate()"></button>
  <div class="right"><span id="meta"></span><button class="mode" id="b-mode" onclick="toggleMode()" title="Einfache oder erweiterte Ansicht"></button><select id="b-lang" onchange="setLang(this.value)" title="Sprache"></select><button id="b-theme" onclick="cycleTheme()" title="Darstellung: automatisch / hell / dunkel"></button><button id="b-acc" onclick="openAccount()">Konto</button><button id="b-out" onclick="location='/logout'">Abmelden</button></div></header>
+<nav id="side" aria-label="Navigation"></nav>
 <main>
- <div class="grid2 adv">
+ <div class="grid2 adv" id="top-grid">
   <section class="card"><h2 data-t="defaults">Standarddrucker</h2>
    <div class="row">
     <label><span data-t="labelprinter">Etikettendrucker (ZPL/SVG)</span><select id="d-label"></select></label>
@@ -3916,8 +4193,8 @@ header .mode{font-weight:600}
   <button onclick='qAct({action:"retry"})'>Alle jetzt senden</button><button class="del" onclick='if(confirm("Alle wartenden Aufträge löschen?"))qAct({action:"clear"})'>Alle löschen</button></h2>
   <p class="hint" id="q-hint"></p><div id="queue"></div></section>
  <section class="card simple-only" id="simple-card"><h2><span>Drucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="simple"></div></section>
- <section class="card adv"><h2><span data-t="raw">Zebra- und Etikettendrucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="raw"></div></section>
- <section class="card adv"><h2 data-t="search">Drucker suchen</h2>
+ <section class="card adv" id="raw-card"><h2><span data-t="raw">Zebra- und Etikettendrucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="raw"></div></section>
+ <section class="card adv" id="search-card"><h2 data-t="search">Drucker suchen</h2>
   <div class="row">
    <label><span data-t="subnets">Netzwerk(e)</span><input id="s-net" size="30" placeholder="automatisch"></label>
    <button class="pri" id="s-btn" onclick="startSearch()" data-t="scan">Suchen (Netzwerk + USB)</button>
@@ -3929,23 +4206,31 @@ header .mode{font-weight:600}
   <div class="bar" id="s-bar" style="display:none"><div></div></div>
   <div id="s-res"></div>
  </section>
- <section class="card adv"><h2>Etikett prüfen &amp; drucken</h2>
-  <p class="hint">PDF oder SVG (z.B. eine Vorlage aus mednet) wählen: Die Vorschau zeigt genau das Bild, das nach der Umwandlung an den Zebra geht – in dessen Auflösung, ohne Papier zu verbrauchen.</p>
+ <section class="card adv" id="pv-card"><h2>Etikett prüfen &amp; drucken</h2>
+  <p class="hint">PDF oder SVG (z.B. eine Vorlage aus dem Befundportal) wählen: Die Vorschau zeigt genau das Bild, das nach der Umwandlung an den Zebra geht – in dessen Auflösung, ohne Papier zu verbrauchen.</p>
   <div class="row" style="margin-top:10px"><label>Datei (PDF/SVG)<input type="file" id="pv-file" accept=".pdf,.svg,application/pdf,image/svg+xml"></label>
    <label>Drucker<select id="pv-printer"></select></label><button onclick="previewFile()">Vorschau</button><button class="pri" onclick="printFile()">Drucken</button></div>
   <div id="pv-out"></div></section>
  <section class="card adv" id="sys-card"><h2 data-t="system">Büro-/Dokumentdrucker (CUPS)</h2><div id="sys"></div></section>
- <section class="card adv"><h2><span>Arbeitsplätze</span><span class="sp"></span><button onclick="openStation({})">Arbeitsplatz hinzufügen…</button></h2>
-  <p class="hint">Jeder PC druckt auf „seinen“ Drucker – erkannt an der IP-Adresse. Gilt, wenn mednet keinen oder einen unbekannten Drucker schickt;
+ <section class="card adv" id="st-card"><h2><span>Arbeitsplätze</span><span class="sp"></span><button onclick="openStation({})">Arbeitsplatz hinzufügen…</button></h2>
+  <p class="hint">Jeder PC druckt auf „seinen“ Drucker – erkannt an der IP-Adresse. Gilt, wenn das Befundportal keinen oder einen unbekannten Drucker schickt;
    mit „immer“ auch dann, wenn ein anderer Drucker angefragt wird. Dein PC: <code id="my-ip"></code></p>
   <div id="stations"></div>
   <h4 style="margin-top:14px">Zuletzt gesehene PCs</h4><div id="clients"></div>
   <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="fallback" onchange='act(()=>api("/ui/api/stations/fallback",{on:this.checked}),"Gespeichert")'>
    Unbekannter Druckername → Drucker des Arbeitsplatzes bzw. Standarddrucker verwenden (statt Fehlermeldung)</label></section>
- <section class="card adv"><h2><span>Statistik</span><span class="sp"></span><span class="small" id="st-since"></span><button onclick="loadStats()">↻</button></h2><div id="stats"><p class="empty">–</p></div></section>
- <section class="card"><h2 data-t="jobs">Letzte Druckaufträge</h2><div id="jobs"></div></section>
+ <section class="card adv" id="stats-card"><h2><span>Statistik</span><span class="seg" style="display:inline-flex"><button class="sv pri" data-v="printer">Drucker</button><button class="sv" data-v="client">Arbeitsplätze / PCs</button></span>
+  <span class="sp"></span><span class="small" id="st-since"></span><button onclick="loadStats()">↻</button></h2>
+  <div class="row" id="st-filter" style="display:none;margin-bottom:10px"><label>Drucker<select id="st-printer" onchange="loadStats()"></select></label>
+   <label>Zeitraum<select id="st-days" onchange="loadStats()"><option value="1">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="365">1 Jahr</option><option value="0">Gesamt</option></select></label>
+   <label>Suchen<input id="st-q" placeholder="IP, Name, Browser, Benutzer" oninput="renderStats()"></label></div>
+  <div id="stats"><p class="empty">–</p></div><div id="st-act"></div></section>
+ <section class="card adv" id="tls-card"><h2><span>HTTPS-Zertifikat &amp; Browser</span><span class="sp"></span><a class="small" href="/linprint.crt">Zertifikat herunterladen</a><button onclick="loadStats()">↻</button></h2>
+  <p class="hint">Welche PCs/Browser dem LinPrint-Zertifikat vertrauen (seit Dienststart). „Warnung weggeklickt“ oder „abgelehnt“: Zertifikat auf dem PC importieren – Anleitung in der Konsole: <code>linprint cert</code></p>
+  <div id="tls"></div></section>
+ <section class="card" id="jobs-card"><h2 data-t="jobs">Letzte Druckaufträge</h2><div id="jobs"></div></section>
  <div class="grid2 adv">
-  <section class="card"><h2>Sicherheit &amp; Druckverhalten</h2>
+  <section class="card" id="sec-card"><h2>Sicherheit &amp; Druckverhalten</h2>
    <div class="form" style="padding:0;max-height:none">
     <div class="inl"><label>Druck-API nur für diese PCs/Netze (leer = alle)<input id="sec-allow" placeholder="z.B. 192.168.1.0/24, empfang-pc"></label>
      <button onclick="saveAllow()">Speichern</button></div>
@@ -3956,7 +4241,7 @@ header .mode{font-weight:600}
     <div class="inl"><label>„Erneut drucken“: Inhalte so lange im Arbeitsspeicher halten (Minuten, 0 = aus)<input id="sec-rp" type="number" min="0" max="120"></label>
      <button onclick='secSave({reprint_minutes:$("sec-rp").value})'>Speichern</button></div>
    </div></section>
-  <section class="card"><h2>Benachrichtigungen<span class="sp"></span><button onclick="alertTest()">Test senden</button></h2>
+  <section class="card" id="al-card"><h2>Benachrichtigungen<span class="sp"></span><button onclick="alertTest()">Test senden</button></h2>
    <p class="hint">Meldung an den IT-Support, wenn ein Drucker länger gestört ist, Aufträge verworfen wurden oder der Pi neu gestartet hat. Ohne Patientendaten.</p>
    <div class="form" style="padding:0;max-height:none;margin-top:8px">
     <label>Webhook (Teams, Slack, Discord, ntfy …)<input id="al-webhook_url" placeholder="https://ntfy.sh/meine-praxis-drucker"></label>
@@ -3969,21 +4254,21 @@ header .mode{font-weight:600}
    </div></section>
  </div>
  <div class="grid2 adv">
-  <section class="card"><h2>Sicherung</h2>
+  <section class="card" id="bk-card"><h2>Sicherung</h2>
    <p class="hint">Einstellungen, Drucker, Arbeitsplätze, Statistik und HTTPS-Zertifikat als eine Datei – für Hardwaretausch oder einen neuen Pi. Druckinhalte sind nie enthalten.</p>
    <div class="row" style="margin-top:10px"><label>Passwort (optional, verschlüsselt die Datei)<input id="bk-pw" type="password" autocomplete="new-password"></label>
     <button class="pri" onclick="backup()">Sicherung herunterladen</button></div>
    <h4 style="margin-top:14px">Wiederherstellen</h4>
    <div class="row"><label>Sicherungsdatei<input id="rs-file" type="file" accept=".gz,.enc,.tar.gz"></label>
     <label>Passwort<input id="rs-pw" type="password" autocomplete="off"></label><button class="del" onclick="restore()">Wiederherstellen</button></div></section>
-  <section class="card"><h2>Update<span class="sp"></span><button onclick="checkUpdate()">Jetzt prüfen</button></h2><div id="upd"></div></section>
+  <section class="card" id="upd-card"><h2>Update<span class="sp"></span><button onclick="checkUpdate()">Jetzt prüfen</button></h2><div id="upd"></div></section>
  </div>
- <section class="card adv"><h2><span data-t="diag">Diagnose</span><span class="sp"></span><button onclick="loadDoctor()" data-t="run">Prüfen</button></h2><div id="doc"><p class="empty">–</p></div></section>
+ <section class="card adv" id="doc-card"><h2><span data-t="diag">Diagnose</span><span class="sp"></span><button onclick="loadDoctor()" data-t="run">Prüfen</button></h2><div id="doc"><p class="empty">–</p></div></section>
  <section class="card adv" id="audit-card"><h2><span>Logs</span><span class="sp"></span>
   <span class="seg" style="display:inline-flex"><button class="af pri" data-c="">Alle</button><button class="af" data-c="print">Drucker</button><button class="af" data-c="admin">Admin</button></span>
   <button onclick="loadAudit()">↻</button></h2>
   <p class="hint">Druckaufträge und Admin-Änderungen (letzte 100) – nur Metadaten, nie Druckinhalte oder Passwörter.</p><div id="audit"></div></section>
- <section class="card adv"><h2>Systemlog <span class="sp"></span><button onclick="loadLogs()" data-t="reload">Neu laden</button></h2><pre id="logs"></pre></section>
+ <section class="card adv" id="log-card"><h2>Systemlog <span class="sp"></span><button onclick="loadLogs()" data-t="reload">Neu laden</button></h2><pre id="logs"></pre></section>
 </main>
 <footer>LinPrint <span id="ver"></span> · by adrithekid</footer>
 
@@ -4040,7 +4325,7 @@ header .mode{font-weight:600}
   <div class="two"><label>Name<input id="st-name" placeholder="z.B. Empfang"></label>
   <label>IP-Adresse, Netz oder Hostname<input id="st-match" placeholder="192.168.1.23"></label></div>
   <div class="two"><label>Etikettendrucker<select id="st-label"></select></label><label>Dokumentdrucker<select id="st-doc"></select></label></div>
-  <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="st-over" style="width:auto"> immer diese Drucker verwenden (auch wenn mednet einen anderen Drucker schickt)</label>
+  <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="st-over" style="width:auto"> immer diese Drucker verwenden (auch wenn das Befundportal einen anderen Drucker schickt)</label>
   <p class="hint">Netz-Schreibweise für mehrere PCs: <code>192.168.1.0/24</code>. Die genauere Angabe gewinnt (einzelne IP vor Netz).</p>
  </div>
  <div class="foot"><button type="button" onclick="sdlg.close()">Abbrechen</button><button class="pri" type="button" onclick="saveStation()">Speichern</button></div>
@@ -4209,7 +4494,7 @@ async function printFile(){const f=$("pv-file").files[0];if(!f)return toast("Bit
 // ---- Sicherheit ----
 const secSave=b=>act(async()=>{const r=await api("/ui/api/security",b);if(r.restart)waitRestart()},"Gespeichert");
 const saveAllow=()=>secSave({api_allow:$("sec-allow").value});
-function httpsOnly(cb){const n=S.net;const msg=cb.checked?`HTTP-Ports ${n.api_port_http} und ${n.web_port_http} werden geschlossen.\n\nWICHTIG: Wenn mednet heute http://…:${n.api_port_http} verwendet, muss die Adresse vorher auf https://…:${n.api_port_https} umgestellt werden – sonst wird nicht mehr gedruckt.\n\nDer Dienst startet kurz neu. Fortfahren?`:"HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.";
+function httpsOnly(cb){const n=S.net;const msg=cb.checked?`HTTP-Ports ${n.api_port_http} und ${n.web_port_http} werden geschlossen.\n\nWICHTIG: Wenn das Befundportal heute http://…:${n.api_port_http} verwendet, muss die Adresse vorher auf https://…:${n.api_port_https} umgestellt werden – sonst wird nicht mehr gedruckt.\n\nDer Dienst startet kurz neu. Fortfahren?`:"HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.";
  if(!confirm(msg)){cb.checked=!cb.checked;return}secSave({https_only:cb.checked})}
 function waitRestart(){toast("Dienst startet neu…");setTimeout(function w(){fetch("/ui/api/state").then(x=>x.ok?location.reload():setTimeout(w,2000)).catch(()=>setTimeout(w,2000))},4000)}
 // ---- Benachrichtigungen ----
@@ -4232,7 +4517,7 @@ function pwStrength(){const p=$("a-pw").value;let sc=0;if(p.length>=8)sc++;if(p.
  const b=$("a-str");b.style.width=(p?Math.max(10,i*20):0)+"%";b.style.background=L[i][1];
  $("a-strt").textContent=p?`Stärke: ${L[i][0]}`+($("a-pw2").value&&$("a-pw2").value!==p?" · Wiederholung stimmt nicht überein":""):""}
 function apiAddr(n,host){const h=esc(host);if(n.tls_autodetect==="true"&&n.http_enabled==="true")
-  return `<code>http://${h}:${esc(n.api_port_http)}/</code> <span class="small">(für mednet; nimmt auch https an)</span>`;
+  return `<code>http://${h}:${esc(n.api_port_http)}/</code> <span class="small">(für das Befundportal; nimmt auch https an)</span>`;
  return n.https_enabled==="true"?`<code>https://${h}:${esc(n.api_port_https)}/</code>`:`<code>http://${h}:${esc(n.api_port_http)}/</code>`}
 const qAct=b=>act(async()=>{const r=await api("/ui/api/queue",b);toast(r.message)});
 function openStation(s){$("s-title").textContent=s.name?"Arbeitsplatz bearbeiten":"Arbeitsplatz hinzufügen";$("st-name").value=s.name||"";$("st-match").value=s.match||"";
@@ -4241,16 +4526,68 @@ function openStation(s){$("s-title").textContent=s.name?"Arbeitsplatz bearbeiten
 async function saveStation(){try{await api("/ui/api/stations/save",{name:$("st-name").value,match:$("st-match").value,label:$("st-label").value,document:$("st-doc").value,
  override:$("st-over").checked,old_name:$("st-name").dataset.old});sdlg.close();toast("Arbeitsplatz gespeichert");load()}catch(e){toast(e.message,false)}}
 // ---- Statistik ----
-async function loadStats(){ST=await api("/ui/api/stats");$("st-since").textContent=ST.since?"seit "+new Date(ST.since).toLocaleDateString("de-CH"):"";
- const rows=ST.printers.filter(p=>p.total||ST.odometer[p.name]);if(!rows.length){$("stats").innerHTML='<p class="empty">Noch keine Etiketten gedruckt.</p>';return}
+let SV="printer";
+document.addEventListener("click",e=>{const b=e.target.closest(".sv");if(!b)return;SV=b.dataset.v;
+ document.querySelectorAll(".sv").forEach(x=>x.classList.toggle("pri",x===b));$("st-filter").style.display=SV==="client"?"":"none";renderStats()});
+async function loadStats(){const sel=$("st-printer"),pr=sel.value||"",days=$("st-days").value;
+ ST=await api("/ui/api/stats?days="+encodeURIComponent(days)+"&printer="+encodeURIComponent(pr));
+ $("st-since").textContent=ST.since?"seit "+new Date(ST.since).toLocaleDateString("de-CH"):"";
+ sel.innerHTML='<option value="">Alle Drucker</option>'+ST.printers.map(p=>`<option${p.name===pr?" selected":""}>${esc(p.name)}</option>`).join("");
+ renderStats();renderTls()}
+function renderStats(){if(!ST)return;if(SV==="client")return renderClients();
+ const rows=ST.printers.filter(p=>p.total||ST.odometer[p.name]);
+ if(!rows.length){$("stats").innerHTML='<p class="empty">Noch keine Etiketten gedruckt.</p>';$("st-act").innerHTML="";return}
  $("stats").innerHTML=table(rows,p=>{const mx=Math.max(...p.series,1),o=ST.odometer[p.name];
   const sp=`<div class="spark" title="letzte 14 Tage">${p.series.map((v,i)=>`<i class="${v?"":"z"}" style="height:${v?Math.max(8,100*v/mx):4}%" title="${v}"></i>`).join("")}</div>`;
   let head='<span class="small">–</span>';if(o){const km=(o.head_new_cm||0)/100000,w=ST.head_warn_km,pc=w?Math.min(100,100*km/w):0;
    head=`Druckkopf: <b>${fmtLen(o.head_new_cm)}</b><div class="small">seit Reinigung ${fmtLen(o.head_clean_cm)} · gesamt ${fmtLen(o.total_cm)}${o.labels!=null?" · "+o.labels+" Etiketten":""}</div>
    ${w?`<div class="meter" title="${km.toFixed(1)} von ${w} km"><div class="${pc>=100?"b":pc>=85?"w":""}" style="width:${pc}%"></div></div>`:""}
    <div class="acts" style="margin-top:4px"><button onclick='odo(${J(p.name)},"clean")'>Reinigung erfasst</button><button onclick='odo(${J(p.name)},"head")'>Neuer Druckkopf</button></div>`}
-  return `<tr><td><b>${esc(p.name)}</b></td><td class="num">${p.today}</td><td class="num">${p.week}</td><td class="num">${p.month}</td><td class="num">${p.total}</td><td>${sp}</td><td>${head}</td></tr>`},
-  ["Drucker","Heute","7 Tage","30 Tage","Gesamt","Verlauf","Zähler (Zebra)"])}
+  const ends=ST.clients.filter(c=>c.printers[p.name]).length;
+  return `<tr><td data-label="Drucker"><b>${esc(p.name)}</b>${ends?`<div class="small"><a href="#" onclick='return byPrinter(${J(p.name)})'>${ends} Arbeitsplätze/PCs →</a></div>`:""}</td><td class="num" data-label="Heute">${p.today}</td><td class="num" data-label="7 Tage">${p.week}</td><td class="num" data-label="30 Tage">${p.month}</td><td class="num" data-label="Gesamt">${p.total}</td><td>${sp}</td><td>${head}</td></tr>`},
+  ["Drucker","Heute","7 Tage","30 Tage","Gesamt","Verlauf","Zähler (Zebra)"]);
+ const h=(ST.activity||{}).hours||[],mx=Math.max(...h,1);
+ $("st-act").innerHTML=h.some(v=>v)?`<h4 style="margin-top:14px">Stosszeiten (Etiketten pro Stunde, 30 Tage)</h4>
+  <div class="hours">${h.map((v,i)=>`<i class="${v?"":"z"}" style="height:${v?Math.max(6,100*v/mx):3}%" title="${i}–${i+1} Uhr: ${v}"></i>`).join("")}</div>
+  <div class="hlab">${h.map((v,i)=>`<span>${i%3===0?i:""}</span>`).join("")}</div>`:""}
+function byPrinter(n){SV="client";document.querySelectorAll(".sv").forEach(x=>x.classList.toggle("pri",x.dataset.v==="client"));
+ $("st-filter").style.display="";$("st-printer").value=n;loadStats().catch(e=>toast(e.message,false));return false}
+function renderClients(){$("st-act").innerHTML="";const q=($("st-q").value||"").toLowerCase();
+ const rows=ST.clients.filter(c=>!q||[c.station,c.host,c.ip,c.key,c.browser,c.user,c.origin].join(" ").toLowerCase().includes(q));
+ if(!rows.length){$("stats").innerHTML='<p class="empty">Keine Drucke in diesem Zeitraum'+($("st-printer").value?" auf diesem Drucker":"")+'.</p>';return}
+ const total=rows.reduce((a,c)=>a+c.labels_period,0)||1;
+ const fmt=t=>t?new Date(t).toLocaleString("de-CH",{dateStyle:"short",timeStyle:"short"}):"–";
+ $("stats").innerHTML=`<p class="hint" style="margin-bottom:8px">${rows.length} Endpunkte · ${total} Etiketten im gewählten Zeitraum. Name aus dem DNS (Reverse-Lookup); Benutzer nur, wenn das druckende Programm ihn mitschickt (Parameter <code>user</code>).</p>`+
+ table(rows,c=>{const pc=100*c.labels_period/total,who=c.station||(c.host?c.host.split(".")[0]:"")||c.key;
+  const prn=Object.entries(c.printers).sort((a,b)=>b[1]-a[1]).map(([n,v])=>`<span class="badge lab">${esc(n)} ${v}</span>`).join("");
+  return `<tr><td data-label="Arbeitsplatz / PC"><b>${esc(who)}</b>${c.station?"":`<div class="small">nicht zugeordnet</div>`}</td>
+   <td data-label="IP / DNS-Name"><code>${esc(c.ip||c.key)}</code><div class="small">${esc(c.host||"")}</div></td>
+   <td data-label="Browser / Programm">${esc(c.browser||"–")}<div class="small">${esc(c.origin||"")}</div></td>
+   <td data-label="Benutzer">${esc(c.user||"–")}</td><td data-label="Drucker"><div class="chips">${prn}</div></td>
+   <td class="num" data-label="Etiketten"><b>${c.labels_period}</b><div class="meter" title="${pc.toFixed(0)} %"><div style="width:${pc}%"></div></div></td>
+   <td class="num" data-label="Aufträge">${c.jobs_period}</td><td class="small" data-label="Zuletzt">${fmt(c.last)}</td>
+   <td class="act">${c.ip&&!c.station?`<button onclick='openStation({match:${J(c.ip)}})'>Zuordnen…</button>`:""}</td></tr>`},
+  ["Arbeitsplatz / PC","IP / DNS-Name","Browser / Programm","Benutzer","Drucker","Etiketten","Aufträge","Zuletzt"])}
+function renderTls(){const t=ST.tls||[];const lab={trusted:'<span class="st ok">✓ vertraut</span>',accepted_after_warning:'<span class="st warn">! Warnung weggeklickt</span>',rejected:'<span class="st error">✗ abgelehnt</span>'};
+ $("tls").innerHTML=t.length?table(t,c=>`<tr><td data-label="PC"><b>${esc(c.station||(c.host||"").split(".")[0]||c.ip)}</b><div class="small">${esc(c.ip)}</div></td>
+  <td data-label="Browser">${esc(c.browser||"–")}</td><td data-label="Status">${lab[c.state]||""}${c.reason?`<div class="small">${esc(c.reason)}</div>`:""}</td>
+  <td class="small" data-label="Zuletzt">${esc((c.ok||c.fail||"").replace("T"," "))}</td></tr>`,["PC","Browser","Status","Zuletzt"]):'<p class="empty">Noch keine HTTPS-Verbindungen von anderen PCs seit dem Start des Dienstes.</p>'}
+// ---- Navigation (links, aufklappbare Gruppen) ----
+const NAV=[["Übersicht",[["top-grid","Standarddrucker & Dienst"],["q-card","Warteschlange"],["jobs-card","Letzte Druckaufträge"]]],
+ ["Drucker",[["raw-card","Etikettendrucker"],["search-card","Drucker suchen"],["pv-card","Etikett prüfen"],["sys-card","Büro-/Dokumentdrucker"]]],
+ ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["stats-card","Statistik"]]],
+ ["Einstellungen",[["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["bk-card","Sicherung"],["upd-card","Update"]]],
+ ["Diagnose",[["tls-card","Zertifikat & Browser"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]]];
+function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
+ $("side").innerHTML=NAV.map(([g,items],i)=>`<details data-g="${i}"${closed.includes(i)?"":" open"}><summary>${esc(g)}</summary>${items.map(([id,l])=>`<a href="#${id}" data-id="${id}">${esc(l)}</a>`).join("")}</details>`).join("");
+ $("side").addEventListener("toggle",()=>{const c=[...$("side").querySelectorAll("details")].filter(d=>!d.open).map(d=>+d.dataset.g);try{localStorage.setItem("lp-nav",JSON.stringify(c))}catch(e){}},true);
+ $("side").addEventListener("click",e=>{const a=e.target.closest("a");if(!a)return;e.preventDefault();const el=$(a.dataset.id);if(el){window.scrollTo({top:el.getBoundingClientRect().top+scrollY-12,behavior:"smooth"})}});
+ const obs=new IntersectionObserver(es=>{es.forEach(x=>{if(x.isIntersecting){$("side").querySelectorAll("a").forEach(a=>a.classList.toggle("on",a.dataset.id===x.target.id))}})},{rootMargin:"-10% 0px -75% 0px"});
+ NAV.forEach(([,items])=>items.forEach(([id])=>{const el=$(id);if(el)obs.observe(el)}));
+ const place=()=>{const h=document.querySelector("header").getBoundingClientRect().bottom;$("side").style.top=Math.max(12,h+12)+"px";
+  $("side").querySelectorAll("a").forEach(a=>{const el=$(a.dataset.id);a.classList.toggle("off",!el||getComputedStyle(el).display==="none")})};
+ addEventListener("scroll",place,{passive:true});addEventListener("resize",place);setInterval(place,2000);place()}
+navInit();
 async function odo(n,w){const txt=w==="head"?"Druckkopf-Zähler auf 0 setzen? (nur nach dem Einbau eines neuen Druckkopfs)":"Zähler „seit Reinigung“ auf 0 setzen?";
  if(!confirm(txt))return;try{await api("/ui/api/odometer",{name:n,reset:w});toast("Zähler zurückgesetzt");loadStats()}catch(e){toast(e.message,false)}}
 // ---- Sicherung ----
@@ -4289,7 +4626,7 @@ const testPrint=(n,k)=>act(async()=>{const r=await api("/ui/api/test",{printer:n
 // ---- Mitschnitt ----
 function capText(){const u=S.capture_until*1000;return u>Date.now()?`<b style="color:#d9480f">aktiv</b> bis ${new Date(u).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"})} <button onclick="setCapture(0)">Stoppen</button>`
  :`aus <button onclick="setCapture(60)" title="Protokolliert alle Anfragen an die Druck-API (ohne Patientendaten)">60 Min. starten</button>`}
-const setCapture=m=>act(()=>api("/ui/api/capture",{minutes:m}),m?"Mitschnitt läuft – jetzt in mednet drucken, Ergebnis unten im Log":"Mitschnitt beendet").then(loadLogs);
+const setCapture=m=>act(()=>api("/ui/api/capture",{minutes:m}),m?"Mitschnitt läuft – jetzt im Befundportal drucken, Ergebnis unten im Log":"Mitschnitt beendet").then(loadLogs);
 // ---- Konto ----
 function openAccount(){$("a-user").value=S.user;$("a-cur").value=$("a-pw").value=$("a-pw2").value="";pwStrength();adlg.showModal()}
 async function saveAccount(){try{await api("/ui/api/account",{user:$("a-user").value,current:$("a-cur").value,password:$("a-pw").value,password2:$("a-pw2").value});adlg.close();toast("Konto gespeichert");load()}catch(e){toast(e.message,false)}}
@@ -4406,6 +4743,7 @@ class Server(ThreadingHTTPServer):
                     request = self.ssl_ctx.wrap_socket(request, server_side=True)
                 except (ssl.SSLError, OSError) as e:
                     log.debug("TLS-Handshake mit %s fehlgeschlagen: %s", client_address[0], e)
+                    note_tls(client_address[0], False, error=e)
                     return
             elif not self.allow_plain:
                 msg = b"Bitte HTTPS verwenden (https://)"
@@ -4858,7 +5196,9 @@ def cmd_station(cfg, args):
 
 
 def cmd_stats(cfg, args):
-    st = Stats().load(cfg).summary([p["name"] for p in all_printers(cfg, check=False)])
+    if getattr(args, "by", "printer") == "client" or getattr(args, "printer", None):
+        return print_clients(cfg, getattr(args, "printer", None), max(1, getattr(args, "days", 30) or 30))
+    st = load_stats_live(cfg).summary([p["name"] for p in all_printers(cfg, check=False)])
     print(color("1", f"Gedruckte Etiketten{' seit ' + st['since'] if st.get('since') else ''}\n"))
     print(f"  {'Drucker':<22}{'Heute':>7}{'7 Tage':>9}{'30 Tage':>9}{'Gesamt':>10}   letzte 14 Tage")
     bars = " ▁▂▃▄▅▆▇█"
@@ -4997,30 +5337,6 @@ def cmd_alerts(cfg, args):
             print(f"  alerts.{k:<16} {'********' if k == 'smtp_password' and v else v}")
 
 
-def cmd_update(cfg, args):
-    if not cfg.get("update", "repo"):
-        raise SystemExit("Kein Repository eingetragen. Einmalig: sudo linprint config set update.repo NAME/linprint")
-    info = check_update(cfg)
-    if info.get("error") and not info.get("latest"):
-        raise SystemExit(info["error"])
-    if not info.get("available"):
-        print(f"LinPrint {VERSION} ist aktuell" + (f" (neueste Version: {info['latest']})" if info.get("latest") else "") + ".")
-        return
-    print(f"Neue Version verfügbar: {VERSION} → {color('1', info['latest'])}")
-    if info.get("notes"):
-        print(color("2", textwrap.indent(info["notes"][:1200], "    ")))
-    if args.check:
-        print("Installieren mit: sudo linprint update")
-        return
-    need_root("update")
-    new = apply_update(cfg)
-    own_tree(cfg.root)
-    print(f"{color('32', '✓')} Version {new} installiert (vorherige Version: linprint.py.bak)")
-    if service_state()[1] == "active":
-        systemctl("restart", "linprint")
-        print(f"{color('32', '✓')} Dienst neu gestartet")
-
-
 # ==========================================================================
 # CLI-Befehle
 # ==========================================================================
@@ -5037,21 +5353,6 @@ def configured_ports(cfg):
     if cfg.getbool("network", "https_enabled"):
         ports += [cfg.getint("network", "api_port_https"), cfg.getint("network", "web_port_https")]
     return ports
-
-
-def cmd_cert(cfg, args, quiet=False):
-    ensure_layout(cfg)
-    sans = generate_cert(cfg, getattr(args, "days", 3650), getattr(args, "san", None) or [])
-    if not quiet:
-        print(f"Zertifikat erzeugt: {cfg.cert_file}\n  Adressen: {', '.join(sans)}")
-    if getattr(args, "trust", False):
-        need_root("cert --trust")
-        d = trust_cert(cfg.cert_file)
-        if not quiet:
-            print(f"Im System-Trust-Store eingetragen ({d})." if d else "Kein unterstützter Trust-Store gefunden.")
-    _, ac = service_state()
-    if ac == "active" and is_root():
-        systemctl("restart", "linprint")
 
 
 def firewall_open(cfg):
@@ -5342,7 +5643,7 @@ def cmd_setup(cfg, args):
     if cfg.getbool("network", "http_enabled"):
         auto_tls = https and cfg.getbool("network", "tls_autodetect")
         print(f"  Druck-API:      http://{primary_ip()}:{cfg.get('network', 'api_port_http')}/"
-              + ("   (mednet; nimmt auch https an)" if auto_tls else ""))
+              + ("   (Befundportal; nimmt auch https an)" if auto_tls else ""))
     else:
         print(f"  Druck-API:      https://{primary_ip()}:{cfg.get('network', 'api_port_https')}/")
     print(color("38;5;208", "  ──────────────────────────────────────────────"))
@@ -5615,7 +5916,7 @@ def cmd_capture(cfg, args):
     if args.action == "on":
         until = set_capture(cfg, args.minutes)
         print(f"Mitschnitt aktiv bis {datetime.datetime.fromtimestamp(until):%H:%M} Uhr.")
-        print("Jetzt in mednet: Drucker anzeigen lassen und ein Etikett drucken. Danach:  linprint capture show")
+        print("Jetzt im Befundportal: Drucker anzeigen lassen und ein Etikett drucken. Danach:  linprint capture show")
     elif args.action == "off":
         set_capture(cfg, 0)
         print("Mitschnitt beendet.")
@@ -5634,19 +5935,1626 @@ def cmd_capture(cfg, args):
         print("\n".join(lines[-args.lines:]) if lines else "Noch keine Einträge – zuerst:  linprint capture on")
 
 
+# ==========================================================================
+# Support-Konsole: Fortschrittsbalken, Update/Downgrade/Deinstallation,
+# Netzwerk, Ports, Ping, Drucker-Info, letzte Drucke, Analyse, Zertifikat, Tests
+# ==========================================================================
+
+class Progress:
+    """ASCII-Fortschrittsbalken in einer Zeile, ähnlich wie bei docker pull:  [=========>          ]  45%  Text"""
+
+    def __init__(self, total, width=30, label=""):
+        self.total, self.width, self.label = max(1, total), width, label
+        self.tty = sys.stdout.isatty()
+        self.last_pct = -1
+
+    def update(self, done, text=""):
+        pct = max(0.0, min(1.0, done / self.total))
+        filled = int(self.width * pct)
+        bar = "=" * filled + (">" + " " * (self.width - filled - 1) if filled < self.width else "")
+        if self.tty:
+            room = shutil.get_terminal_size((100, 24)).columns - len(self.label) - self.width - 15
+            text = text if len(text) <= room else text[: max(0, room - 1)] + "…"
+        line = f"  {self.label}[{color('38;5;208', bar)}] {pct * 100:5.1f}%  {text}"
+        if self.tty:
+            print("\r" + line + "\033[K", end="", flush=True)
+        elif int(pct * 4) != self.last_pct or pct >= 1:  # ohne Terminal: nur bei 0/25/50/75/100 %
+            self.last_pct = int(pct * 4)
+            print(re.sub(r"\033\[[0-9;]*m", "", line).rstrip(), flush=True)
+
+    def done(self, text=""):
+        self.update(self.total, text)
+        if self.tty:
+            print()
+
+
+def _bytes(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def _http_get_progress(url, limit=10 * 1024 * 1024, label="Download"):
+    req = urllib.request.Request(url, headers={"User-Agent": f"LinPrint/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        total = int(r.headers.get("Content-Length") or 0)
+        bar = Progress(total or 1, label=f"{label} ")
+        chunks, got = [], 0
+        while True:
+            b = r.read(65536)
+            if not b:
+                break
+            chunks.append(b)
+            got += len(b)
+            if got > limit:
+                raise PrintError("Download zu gross")
+            bar.update(got if total else 0, f"{_bytes(got)}" + (f" / {_bytes(total)}" if total else ""))
+        bar.done(_bytes(got))
+    return b"".join(chunks)
+
+
+def file_version(path):
+    m = re.search(r'^VERSION = "([^"]+)"', _read(path), re.M)
+    return m.group(1) if m else "?"
+
+
+def fetch_releases(cfg):
+    """Alle veröffentlichten Versionen (GitHub-Releases mit linprint.py), neueste zuerst."""
+    repo = cfg.get("update", "repo", "").strip().strip("/")
+    if not repo:
+        raise PrintError("Kein GitHub-Repository eingetragen (sudo linprint config set update.repo LinPrint/LinPrint)")
+    try:
+        data = json.loads(_http_get(f"https://api.github.com/repos/{repo}/releases?per_page=40",
+                                    accept="application/vnd.github+json"))
+    except urllib.error.HTTPError as e:
+        raise PrintError(f"GitHub antwortet mit {e.code} – " + (
+            "Abfragelimit erreicht oder Zugriff gesperrt, später erneut versuchen" if e.code in (403, 429)
+            else f"Repository öffentlich und Name richtig ({repo})?"))
+    except Exception as e:
+        raise PrintError(f"GitHub nicht erreichbar: {e}")
+    out = []
+    for rel in data if isinstance(data, list) else []:
+        assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets", [])}
+        if rel.get("draft") or not assets.get("linprint.py"):
+            continue
+        out.append({"tag": (rel.get("tag_name") or "").lstrip("vV"), "url": assets["linprint.py"],
+                    "sha_url": assets.get("linprint.py.sha256", ""), "notes": (rel.get("body") or "")[:4000],
+                    "date": (rel.get("published_at") or "")[:10], "prerelease": bool(rel.get("prerelease"))})
+    out.sort(key=lambda r: _vtuple(r["tag"]), reverse=True)
+    return out
+
+
+def install_release(cfg, rel, progress=False):
+    """Version aus einem Release installieren (Prüfsumme, Syntax, Versionsnummer); alte Datei → linprint.py.bak."""
+    data = _http_get_progress(rel["url"]) if progress else _http_get(rel["url"])
+    if rel.get("sha_url"):
+        expected = _http_get(rel["sha_url"], limit=4096).decode("ascii", "replace").split()[0].lower()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise PrintError("Prüfsumme stimmt nicht – Installation abgebrochen")
+    src = data.decode("utf-8")
+    compile(src, "linprint.py", "exec")  # Syntaxprüfung
+    m = re.search(r'^VERSION = "([^"]+)"', src, re.M)
+    if not m or m.group(1) != rel["tag"]:
+        raise PrintError("Die heruntergeladene Datei passt nicht zur Release-Version")
+    target = os.path.join(cfg.root, "linprint.py")
+    if not os.path.exists(target):
+        target = SCRIPT_PATH
+    shutil.copy2(target, target + ".bak")
+    tmp = target + ".new"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, target)
+    own(target)
+    log.warning("Version %s installiert (vorherige Version: %s.bak)", m.group(1), target)
+    return m.group(1)
+
+
+def _restart_after_install(cfg, new):
+    own_tree(cfg.root)
+    print(f"  {color('32', '✓')} Version {new} installiert (vorherige Version: linprint.py.bak – zurück mit: sudo linprint rollback)")
+    if service_state()[1] == "active":
+        systemctl("restart", "linprint")
+        for _ in range(20):
+            time.sleep(0.5)
+            if fetch_summary(cfg):
+                break
+        print(f"  {color('32', '✓')} Dienst neu gestartet" if fetch_summary(cfg)
+              else f"  {color('33', '!')} Dienst antwortet noch nicht – linprint service logs")
+
+
+def _downgrade_warning(cur, tag):
+    print(color("33", f"\n  ⚠  Downgrade: {cur} → {tag}"))
+    print("     · Funktionen der neueren Version fallen weg; Einstellungen, Drucker und Statistik bleiben erhalten.")
+    print("     · Einstellungen, die nur die neuere Version kennt, werden ignoriert (nicht gelöscht).")
+    print("     · Die automatische Update-Prüfung meldet danach wieder die neueste Version.\n")
+
+
+def cmd_update(cfg, args):
+    if not cfg.get("update", "repo"):
+        raise SystemExit("Kein Repository eingetragen. Einmalig: sudo linprint config set update.repo LinPrint/LinPrint")
+    want = (getattr(args, "version", None) or "").lstrip("vV")
+    if getattr(args, "list", False) or want:
+        try:
+            rels = fetch_releases(cfg)
+        except PrintError as e:
+            raise SystemExit(str(e))
+        if getattr(args, "list", False):
+            if not rels:
+                print("Auf GitHub ist noch keine Version veröffentlicht.")
+            print(color("1", f"Verfügbare Versionen ({cfg.get('update', 'repo')})\n"))
+            for r in rels:
+                tag = r["tag"]
+                mark = (color("32", "← installiert") if tag == VERSION else
+                        color("38;5;208", "neuer") if _vtuple(tag) > _vtuple(VERSION) else color("2", "älter"))
+                print(f"  {tag:<10} {r['date']:<11} {mark}" + (color("33", "  (Vorabversion)") if r["prerelease"] else ""))
+            print(color("2", "\n  Installieren: sudo linprint update --version X.Y.Z  ·  ältere Version: sudo linprint downgrade"))
+            return
+        rel = next((r for r in rels if r["tag"] == want), None)
+        if not rel:
+            raise SystemExit(f"Version {want} nicht gefunden. Verfügbar: {', '.join(r['tag'] for r in rels) or '–'}")
+        if want == VERSION and not getattr(args, "force", False):
+            print(f"Version {want} ist bereits installiert (neu installieren mit --force).")
+            return
+        need_root(f"update --version {want}")
+        if _vtuple(want) < _vtuple(VERSION):
+            _downgrade_warning(VERSION, want)
+            if not getattr(args, "yes", False) and not ask_yes(f"Wirklich auf {want} zurückgehen?", False):
+                raise SystemExit("Abgebrochen – nichts verändert.")
+        try:
+            new = install_release(cfg, rel, progress=True)
+        except (PrintError, OSError, ValueError, SyntaxError) as e:
+            raise SystemExit(f"Installation fehlgeschlagen: {e}")
+        _restart_after_install(cfg, new)
+        return
+    info = check_update(cfg)
+    if info.get("error") and not info.get("latest"):
+        raise SystemExit(info["error"])
+    if not info.get("available"):
+        print(f"LinPrint {VERSION} ist aktuell" + (f" (neueste Version: {info['latest']})" if info.get("latest") else "") + ".")
+        return
+    print(f"Neue Version verfügbar: {VERSION} → {color('1', info['latest'])}")
+    if info.get("notes"):
+        print(color("2", textwrap.indent(info["notes"][:1200], "    ")))
+    if args.check:
+        print("Installieren mit: sudo linprint update")
+        return
+    need_root("update")
+    try:
+        new = install_release(cfg, {"tag": info["latest"], "url": info["url"], "sha_url": info.get("sha_url", "")}, progress=True)
+    except (PrintError, OSError, ValueError, SyntaxError) as e:
+        raise SystemExit(f"Update fehlgeschlagen: {e}")
+    _restart_after_install(cfg, new)
+
+
+def cmd_downgrade(cfg, args):
+    try:
+        rels = [r for r in fetch_releases(cfg) if _vtuple(r["tag"]) < _vtuple(VERSION)]
+    except PrintError as e:
+        raise SystemExit(str(e))
+    if not rels:
+        raise SystemExit(f"Keine ältere Version als {VERSION} veröffentlicht. Vorherige lokale Version: sudo linprint rollback")
+    if args.version:
+        args.list, args.force = False, False
+        return cmd_update(cfg, args)
+    print(color("1", f"Ältere Versionen (installiert: {VERSION})\n"))
+    for i, r in enumerate(rels[:10], 1):
+        print(f"   {color('38;5;208', str(i))}) {r['tag']:<10} {color('2', r['date'])}")
+    if not sys.stdin.isatty():
+        raise SystemExit("\nVersion angeben: sudo linprint downgrade 1.7.0")
+    a = ask("Welche Version? (Nummer, Enter = 1)", "1")
+    try:
+        rel = rels[int(a) - 1]
+    except (ValueError, IndexError):
+        raise SystemExit("Ungültige Auswahl – abgebrochen.")
+    args.version, args.list, args.force = rel["tag"], False, False
+    cmd_update(cfg, args)
+
+
+def cmd_rollback(cfg, args):
+    need_root("rollback")
+    target = os.path.join(cfg.root, "linprint.py")
+    bak = target + ".bak"
+    if not os.path.exists(bak):
+        raise SystemExit("Keine vorherige Version vorhanden (linprint.py.bak fehlt).")
+    old, cur = file_version(bak), file_version(target)
+    try:
+        compile(_read(bak), "linprint.py.bak", "exec")
+    except SyntaxError as e:
+        raise SystemExit(f"linprint.py.bak ist beschädigt: {e}")
+    print(f"Zurück zur vorherigen Version: {cur} → {color('1', old)}")
+    if _vtuple(old) < _vtuple(cur):
+        _downgrade_warning(cur, old)
+    if not args.yes and not ask_yes("Fortfahren?", True):
+        raise SystemExit("Abgebrochen – nichts verändert.")
+    tmp = target + ".swap"
+    shutil.copy2(target, tmp)
+    shutil.copy2(bak, target)
+    os.replace(tmp, bak)  # erneutes rollback stellt die jetzige Version wieder her
+    own(target)
+    own(bak)
+    log_audit(cfg, "cli", "ADMIN", "UPDATE_INSTALLED", {"rollback": f"{cur} -> {old}"})
+    _restart_after_install(cfg, old)
+
+
+def cmd_uninstall(cfg, args):
+    need_root("uninstall")
+    printers = cfg.manual_printers()
+    stations = load_stations(cfg)
+    st = Stats().load(cfg)
+    total = sum(v.get("labels", 0) for d in st.data["days"].values() for v in d.values())
+    summary = fetch_summary(cfg) or {}
+    red = lambda t: color("1;31", t)
+    w = 74
+    print()
+    print(red("╭" + "─" * w + "╮"))
+    for ln in [f"  ⚠  ACHTUNG: LinPrint wird von {socket.gethostname()} entfernt", "",
+               "  · Der Druckdienst wird gestoppt – Etiketten aus dem Befundportal und",
+               "    allen Arbeitsplätzen können danach NICHT mehr gedruckt werden.",
+               f"  · {len(printers)} Drucker, {len(stations)} Arbeitsplätze, Statistik ({total} Etiketten)",
+               "    und das HTTPS-Zertifikat gehen verloren (ausser mit Sicherung).",
+               "  · Browser verlieren das Vertrauen ins Zertifikat; Firewall-Freigaben werden",
+               "    entfernt. CUPS-Drucker und installierte Pakete bleiben bestehen."]:
+        print(red("│") + ln.ljust(w) + red("│"))
+    print(red("╰" + "─" * w + "╯"))
+    if summary.get("queue"):
+        warn(f"{summary['queue']} Druckaufträge warten noch in der Warteschlange und gehen verloren!")
+    print()
+    purge = args.purge
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise SystemExit("Ohne Terminal nur mit --yes (z.B. für NinjaOne):  sudo linprint uninstall --yes [--purge]")
+        if ask_yes("Vorher eine Sicherung erstellen (empfohlen)?", True):
+            data, name = make_backup(cfg)
+            path = os.path.join(os.path.expanduser("~"), name)
+            with open(path, "wb") as f:
+                f.write(data)
+            os.chmod(path, 0o600)
+            ok(f"Sicherung gespeichert: {path}  (enthält Passwort-Hash und HTTPS-Schlüssel)")
+        if purge is None:
+            purge = ask_yes(f"Auch Einstellungen, Statistik, Zertifikat und Logs in {cfg.root} löschen?", False)
+        a = input(f"  Zum Bestätigen {color('1', 'DEINSTALLIEREN')} eintippen: ").strip()
+        if a != "DEINSTALLIEREN":
+            raise SystemExit("Abgebrochen – nichts verändert.")
+    ports = configured_ports(cfg)
+    steps = [
+        ("Dienst wird gestoppt", lambda: systemctl("disable", "--now", "linprint")),
+        ("systemd-Dienst wird entfernt", lambda: [os.remove(p) for p in (UNIT_PATH,) if os.path.exists(p)] and None),
+        ("Befehl und Anmeldeanzeige werden entfernt",
+         lambda: [os.remove(p) for p in (WRAPPER_PATH, MOTD_PATH) if os.path.exists(p)] and None),
+        ("Protokoll-Einstellungen werden zurückgesetzt",
+         lambda: os.path.exists(JOURNALD_DROPIN) and (os.remove(JOURNALD_DROPIN), systemctl("restart", "systemd-journald"))),
+        ("Zertifikat wird aus dem System entfernt", _untrust_cert),
+        ("Firewall-Freigaben werden entfernt", lambda: _firewall_close(ports)),
+        ("Dateien werden entfernt", lambda: shutil.rmtree(cfg.root, ignore_errors=True) if purge else
+         [os.remove(os.path.join(cfg.root, f)) for f in ("linprint.py", "linprint.py.bak")
+          if os.path.exists(os.path.join(cfg.root, f))] and None),
+        ("Dienst-Benutzer wird entfernt", lambda: _run(["userdel", SERVICE_USER])),
+        ("systemd wird neu geladen", lambda: systemctl("daemon-reload")),
+    ]
+    bar = Progress(len(steps), label="Deinstallation ")
+    problems = []
+    for i, (text, fn) in enumerate(steps):
+        bar.update(i, text)
+        try:
+            fn()
+        except Exception as e:
+            problems.append(f"{text}: {e}")
+    bar.done("fertig")
+    for p in problems:
+        warn(p)
+    print()
+    ok("LinPrint wurde entfernt." + ("" if purge else f" Einstellungen und Statistik liegen noch in {cfg.root}."))
+    print(color("2", "  CUPS-Drucker bleiben bestehen (lpstat -p). Neu installieren: sudo bash install.sh"))
+
+
+def _untrust_cert():
+    for d in ("/usr/local/share/ca-certificates", "/etc/pki/ca-trust/source/anchors", "/etc/ca-certificates/trust-source/anchors"):
+        p = os.path.join(d, "linprint.crt")
+        if os.path.exists(p):
+            os.remove(p)
+    for cmd in (["update-ca-certificates"], ["update-ca-trust", "extract"]):
+        if shutil.which(cmd[0]):
+            _run(cmd, timeout=60)
+
+
+def _firewall_close(ports):
+    if shutil.which("ufw"):
+        for p in ports:
+            _run(["ufw", "delete", "allow", f"{p}/tcp"])
+    elif shutil.which("firewall-cmd"):
+        for p in ports:
+            _run(["firewall-cmd", "--permanent", f"--remove-port={p}/tcp"])
+        _run(["firewall-cmd", "--reload"])
+
+
+# --------------------------------------------------------------------------
+# Netzwerk: anzeigen (ifconfig), ändern (IP, DHCP, DNS, Hostname), testen
+# --------------------------------------------------------------------------
+
+NET_ROLLBACK_UNIT = "linprint-net-rollback"
+NET_STATE = "/run/linprint-net-rollback.json"
+DHCPCD_CONF = "/etc/dhcpcd.conf"
+DHCPCD_BEGIN, DHCPCD_END = "# >>> LinPrint (linprint net set)", "# <<< LinPrint"
+
+
+def default_route():
+    """(Schnittstelle, Gateway) der Standardroute."""
+    for ln in _read("/proc/net/route").splitlines()[1:]:
+        f = ln.split()
+        if len(f) > 2 and f[1] == "00000000":
+            try:
+                return f[0], socket.inet_ntoa(struct.pack("<L", int(f[2], 16)))
+            except (ValueError, struct.error):
+                return f[0], ""
+    return "", ""
+
+
+def dns_servers():
+    return re.findall(r"^nameserver\s+(\S+)", _read("/etc/resolv.conf"), re.M)
+
+
+def net_interfaces():
+    """Schnittstellen mit Zustand, MAC, Adressen (DHCP/fest), Geschwindigkeit und Datenmenge."""
+    out = []
+    data = []
+    if shutil.which("ip"):
+        try:
+            data = json.loads(_run(["ip", "-j", "addr", "show"], timeout=5).stdout.decode() or "[]")
+        except (ValueError, OSError, subprocess.SubprocessError):
+            data = []
+    if not data:
+        for name in sorted(os.listdir("/sys/class/net")) if os.path.isdir("/sys/class/net") else []:
+            data.append({"ifname": name, "operstate": _read(f"/sys/class/net/{name}/operstate").strip().upper(),
+                         "address": _read(f"/sys/class/net/{name}/address").strip(), "addr_info": []})
+    for d in data:
+        name = d.get("ifname", "")
+        if name == "lo":
+            continue
+        sysd = f"/sys/class/net/{name}"
+        speed = _read(f"{sysd}/speed").strip()
+        wifi = os.path.isdir(f"{sysd}/wireless")
+        addrs = []
+        for a in d.get("addr_info", []):
+            addrs.append({"family": a.get("family"), "ip": a.get("local"), "prefix": a.get("prefixlen"),
+                          "dhcp": bool(a.get("dynamic")), "scope": a.get("scope", "")})
+        if not d.get("addr_info"):  # ohne iproute2: IPv4 per ioctl lesen (DHCP unbekannt)
+            try:
+                import fcntl
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    req = struct.pack("256s", name[:15].encode())
+                    addr = socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, req)[20:24])
+                    mask = socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x891B, req)[20:24])
+                addrs.append({"family": "inet", "ip": addr, "prefix": ipaddress.ip_network(f"0.0.0.0/{mask}").prefixlen,
+                              "dhcp": None, "scope": "global"})
+            except (OSError, ValueError, ImportError):
+                pass
+        e = {"name": name, "state": (d.get("operstate") or "").upper(), "mac": d.get("address", ""),
+             "addrs": addrs, "speed": int(speed) if speed.lstrip("-").isdigit() and int(speed) > 0 else None,
+             "wifi": wifi, "rx": int(_read(f"{sysd}/statistics/rx_bytes").strip() or 0),
+             "tx": int(_read(f"{sysd}/statistics/tx_bytes").strip() or 0),
+             "virtual": not os.path.exists(f"{sysd}/device")}
+        if wifi and shutil.which("iwgetid"):
+            try:
+                e["ssid"] = _run(["iwgetid", "-r", name], timeout=3).stdout.decode().strip()
+            except (OSError, subprocess.SubprocessError):
+                pass
+        out.append(e)
+    return out
+
+
+def net_backend():
+    """Wer verwaltet das Netzwerk? networkmanager, dhcpcd, networkd, ifupdown oder ''."""
+    def active(unit):
+        return shutil.which("systemctl") and _run(["systemctl", "is-active", unit], timeout=5).stdout.decode().strip() == "active"
+    if shutil.which("nmcli") and active("NetworkManager"):
+        return "networkmanager"
+    if active("dhcpcd"):
+        return "dhcpcd"
+    if active("systemd-networkd"):
+        return "networkd"
+    if os.path.exists("/etc/network/interfaces"):
+        return "ifupdown"
+    return ""
+
+
+def nm_connection(iface):
+    r = _run(["nmcli", "-t", "-f", "NAME,DEVICE", "connection", "show", "--active"], timeout=10)
+    for ln in _out(r).splitlines():
+        name, _, dev = ln.rpartition(":")
+        if dev == iface:
+            return name.replace("\\:", ":")
+    return ""
+
+
+def nm_get(con):
+    fields = ["ipv4.method", "ipv4.addresses", "ipv4.gateway", "ipv4.dns", "ipv4.ignore-auto-dns"]
+    r = _run(["nmcli", "-g", ",".join(fields), "connection", "show", con], timeout=10)
+    vals = _out(r).splitlines() if r.returncode == 0 else []
+    vals += [""] * (len(fields) - len(vals))
+    return dict(zip(fields, (v.replace("\\:", ":").replace(" | ", ",") for v in vals)))
+
+
+def _nm_args(values):
+    args = []
+    for k, v in values.items():
+        args += [k, v]
+    return args
+
+
+def rollback_pending():
+    try:
+        with open(NET_STATE, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if _run(["systemctl", "is-active", NET_ROLLBACK_UNIT + ".timer"], timeout=5).stdout.decode().strip() != "active":
+        return None
+    st["left"] = max(0, int(st.get("deadline", 0) - time.time()))
+    return st
+
+
+def _schedule_rollback(revert_sh, seconds, state):
+    for u in (".timer", ".service"):
+        _run(["systemctl", "stop", NET_ROLLBACK_UNIT + u], timeout=10)
+    _run(["systemctl", "reset-failed", NET_ROLLBACK_UNIT + ".service"], timeout=10)
+    r = _run(["systemd-run", f"--unit={NET_ROLLBACK_UNIT}", f"--on-active={seconds}s",
+              "--timer-property=AccuracySec=1s", "/bin/sh", "-c", revert_sh + f"; rm -f {NET_STATE}"], timeout=15)
+    if r.returncode != 0:
+        raise PrintError("Sicherheits-Rückkehr konnte nicht geplant werden: " + _out(r))
+    state["deadline"] = time.time() + seconds
+    with open(NET_STATE, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+
+
+def _detached(cmd):
+    """Befehl ausserhalb dieser Sitzung ausführen – läuft weiter, auch wenn die SSH-Verbindung abbricht."""
+    if shutil.which("systemd-run"):
+        return _run(["systemd-run", f"--unit=linprint-net-apply-{int(time.time())}", "--collect"] + cmd, timeout=20)
+    return _run(cmd, timeout=60)
+
+
+def _dhcpcd_block(conf_text):
+    m = re.search(re.escape(DHCPCD_BEGIN) + r"\n(.*?)" + re.escape(DHCPCD_END) + r"\n?", conf_text, re.S)
+    vals = {}
+    if m:
+        for ln in m.group(1).splitlines():
+            ln = ln.strip()
+            if ln.startswith("interface "):
+                vals["interface"] = ln.split(None, 1)[1]
+            elif ln.startswith("static ") and "=" in ln:
+                k, _, v = ln[7:].partition("=")
+                vals[k.strip()] = v.strip()
+    return (conf_text[:m.start()] + conf_text[m.end():]) if m else conf_text, vals
+
+
+def _dhcpcd_write(iface, vals):
+    text = _read(DHCPCD_CONF)
+    rest, _ = _dhcpcd_block(text)
+    block = ""
+    keep = {k: v for k, v in vals.items() if v and k != "interface"}
+    if keep:
+        block = f"{DHCPCD_BEGIN}\ninterface {iface}\n" + "".join(f"static {k}={v}\n" for k, v in keep.items()) + DHCPCD_END + "\n"
+    with open(DHCPCD_CONF, "w", encoding="utf-8") as f:
+        f.write(rest.rstrip("\n") + "\n\n" + block if block else rest)
+
+
+def parse_ip_arg(value, netmask=None):
+    if "/" not in value and netmask:
+        value = f"{value}/{netmask}"
+    elif "/" not in value:
+        value += "/24"
+    try:
+        iface = ipaddress.ip_interface(value)
+    except ValueError:
+        raise SystemExit(f"Ungültige Adresse: {value}  (Beispiel: 192.168.1.50/24)")
+    if iface.version != 4:
+        raise SystemExit("Nur IPv4 kann hier fest eingestellt werden.")
+    if iface.ip in (iface.network.network_address, iface.network.broadcast_address) and iface.network.prefixlen < 31:
+        raise SystemExit(f"{iface.ip} ist Netz- oder Broadcast-Adresse von {iface.network}.")
+    return iface
+
+
+def _split_dns(v):
+    out = []
+    for x in re.split(r"[,\s]+", v or ""):
+        if not x:
+            continue
+        try:
+            out.append(str(ipaddress.ip_address(x)))
+        except ValueError:
+            raise SystemExit(f"Ungültiger DNS-Server: {x}")
+    return out
+
+
+def print_net(cfg):
+    gw_if, gw = default_route()
+    backend = net_backend()
+    print(color("1", "Netzwerk\n"))
+    for e in net_interfaces():
+        up = e["state"] in ("UP", "UNKNOWN") and any(a["family"] == "inet" for a in e["addrs"])
+        state = color("32", "● verbunden") if up else (color("33", "● ohne IP") if e["state"] == "UP" else color("2", "○ getrennt"))
+        kind = "WLAN" + (f" „{e['ssid']}“" if e.get("ssid") else "") if e["wifi"] else ("virtuell" if e["virtual"] else "LAN")
+        speed = f"{e['speed']} Mbit/s" if e["speed"] else ""
+        star = color("38;5;208", " ★ Standardroute") if e["name"] == gw_if else ""
+        print(f"  {color('1', e['name']):<18} {state}  {color('2', ' · '.join(x for x in (kind, speed) if x))}{star}")
+        if e["mac"]:
+            print(f"      MAC        {e['mac']}")
+        for a in e["addrs"]:
+            if a["family"] == "inet":
+                print(f"      IPv4       {a['ip']}/{a['prefix']}  " + color("2", "" if a["dhcp"] is None else "(DHCP)" if a["dhcp"] else "(fest)"))
+        v6 = [a for a in e["addrs"] if a["family"] == "inet6"]
+        for a in v6[:2]:
+            print(f"      IPv6       {a['ip']}/{a['prefix']}" + color("2", f"  ({a['scope']})" if a["scope"] else ""))
+        print(color("2", f"      Daten      empfangen {_bytes(e['rx'])} · gesendet {_bytes(e['tx'])}"))
+    host = socket.gethostname()
+    print()
+    kv = lambda k, v: print(f"  {color('38;5;110', (k + ':').ljust(14))} {v}")
+    kv("Gateway", f"{gw or '–'}" + (f" über {gw_if}" if gw_if else ""))
+    kv("DNS", ", ".join(dns_servers()) or "–")
+    kv("Hostname", f"{host}  ·  {host}.local" + (f"  ·  {socket.getfqdn()}" if "." in socket.getfqdn() else ""))
+    names = {"networkmanager": "NetworkManager", "dhcpcd": "dhcpcd", "networkd": "systemd-networkd", "ifupdown": "ifupdown"}
+    nm_txt = names.get(backend, "unbekannt")
+    if backend == "networkmanager" and gw_if:
+        con = nm_connection(gw_if)
+        if con:
+            nm_txt += f" (Verbindung „{con}“, {'DHCP' if nm_get(con)['ipv4.method'] == 'auto' else 'feste IP'})"
+    kv("Verwaltung", nm_txt)
+    ip = primary_ip()
+    proto = "https" if cfg.getbool("network", "https_enabled") else "http"
+    wport = cfg.get("network", "web_port_https" if proto == "https" else "web_port_http")
+    kv("LinPrint", f"{proto}://{ip}:{wport}  ·  Druck-API http://{ip}:{cfg.get('network', 'api_port_http')}/")
+    rb = rollback_pending()
+    if rb:
+        print(color("33", f"\n  ! Netzwerkänderung nicht bestätigt – automatische Rückkehr in {rb['left']} s."
+                          f"  Bestätigen: sudo linprint net confirm"))
+    print()
+
+
+def cmd_net(cfg, args):
+    a = args.action
+    if a in ("show", None):
+        return print_net(cfg)
+    if a == "test":
+        return run_checks("Netzwerk & Internet", net_checks(cfg))
+    if a == "confirm":
+        need_root("net confirm")
+        if not rollback_pending():
+            print("Keine Netzwerkänderung wartet auf Bestätigung.")
+            return
+        for u in (".timer", ".service"):
+            _run(["systemctl", "stop", NET_ROLLBACK_UNIT + u], timeout=10)
+        try:
+            os.remove(NET_STATE)
+        except OSError:
+            pass
+        ok("Neue Netzwerkeinstellungen bestätigt – sie bleiben dauerhaft.")
+        log_audit(cfg, "cli", "ADMIN", "SETTINGS_CHANGED", {"network": "bestätigt"})
+        _cert_hint(cfg)
+        return
+    if a == "rollback":
+        need_root("net rollback")
+        if not rollback_pending():
+            raise SystemExit("Keine Netzwerkänderung, die zurückgesetzt werden kann.")
+        _run(["systemctl", "stop", NET_ROLLBACK_UNIT + ".timer"], timeout=10)
+        _run(["systemctl", "start", NET_ROLLBACK_UNIT + ".service"], timeout=60)
+        ok("Vorherige Netzwerkeinstellungen wiederhergestellt.")
+        return
+    # --- set
+    what = (args.values[:1] or [""])[0].lower()
+    vals = args.values[1:]
+    if what not in ("ip", "dhcp", "dns", "hostname"):
+        raise SystemExit("Aufruf: linprint net set ip 192.168.1.50/24 --gateway 192.168.1.1 [--dns 192.168.1.1]\n"
+                         "        linprint net set dhcp  ·  linprint net set dns 192.168.1.1,1.1.1.1  ·  linprint net set hostname NAME")
+    need_root(f"net set {what}")
+    if what == "hostname":
+        return _set_hostname(cfg, vals[0] if vals else "", args.yes)
+    iface = args.iface or default_route()[0] or next((e["name"] for e in net_interfaces() if not e["virtual"]), "")
+    if not iface:
+        raise SystemExit("Keine Netzwerkschnittstelle gefunden – mit --iface eth0 angeben.")
+    backend = net_backend()
+    if backend not in ("networkmanager", "dhcpcd"):
+        raise SystemExit(f"Netzwerkverwaltung „{backend or 'unbekannt'}“ wird für Änderungen nicht unterstützt "
+                         "(nur NetworkManager – Standard ab Raspberry Pi OS Bookworm/Debian Desktop – und dhcpcd).\n"
+                         "Bitte manuell ändern, z.B. /etc/network/interfaces oder /etc/systemd/network/.")
+    cur_ip = next((f"{x['ip']}/{x['prefix']}" for e in net_interfaces() if e["name"] == iface
+                   for x in e["addrs"] if x["family"] == "inet"), "–")
+    new = {}
+    if what == "ip":
+        if not vals:
+            raise SystemExit("IP-Adresse fehlt, z.B.: sudo linprint net set ip 192.168.1.50/24 --gateway 192.168.1.1")
+        ipi = parse_ip_arg(vals[0], args.netmask)
+        gw = args.gateway or default_route()[1]
+        if not gw:
+            raise SystemExit("Gateway fehlt: --gateway 192.168.1.1")
+        try:
+            if ipaddress.ip_address(gw) not in ipi.network:
+                warn(f"Gateway {gw} liegt nicht im Netz {ipi.network} – bitte prüfen.")
+        except ValueError:
+            raise SystemExit(f"Ungültiges Gateway: {gw}")
+        dns = _split_dns(args.dns) if args.dns else dns_servers()[:2] or [gw]
+        new = {"ip": str(ipi), "gateway": gw, "dns": dns}
+        desc = f"feste IP {ipi}  ·  Gateway {gw}  ·  DNS {', '.join(dns)}"
+    elif what == "dhcp":
+        new = {"dhcp": True}
+        desc = "IP-Adresse automatisch (DHCP)"
+    else:
+        dns = _split_dns(" ".join(vals) or args.dns)
+        if not dns:
+            raise SystemExit("DNS-Server angeben, z.B.: sudo linprint net set dns 192.168.1.1,1.1.1.1")
+        new = {"dns": dns}
+        desc = f"DNS {', '.join(dns)}"
+    print(color("1", f"\nNetzwerk ändern ({iface}, {backend})"))
+    print(f"  bisher:  {cur_ip} · Gateway {default_route()[1] or '–'} · DNS {', '.join(dns_servers()) or '–'}")
+    print(f"  neu:     {desc}\n")
+    if what in ("ip", "dhcp"):
+        warn("Ändert sich die IP, müssen Portal-/Browser-Einstellungen, die LinPrint per IP ansprechen, angepasst werden.")
+        warn("Das HTTPS-Zertifikat enthält die alte IP – danach: sudo linprint cert status")
+    if os.environ.get("SSH_CONNECTION"):
+        warn("Du bist per SSH verbunden: die Verbindung bricht ab, wenn sich die IP ändert. Danach neu verbinden und "
+             "innerhalb der Frist „sudo linprint net confirm“ ausführen.")
+    secs = max(30, min(args.timeout, 900))
+    if not args.no_rollback:
+        print(color("2", f"  Sicherheitsnetz: ohne Bestätigung werden nach {secs} s die alten Einstellungen wiederhergestellt."))
+    if not args.yes and not ask_yes("Jetzt übernehmen?", False):
+        raise SystemExit("Abgebrochen – nichts verändert.")
+    if backend == "networkmanager":
+        con = nm_connection(iface)
+        if not con:
+            raise SystemExit(f"Keine aktive NetworkManager-Verbindung für {iface}.")
+        old = nm_get(con)
+        if what == "ip":
+            change = {"ipv4.method": "manual", "ipv4.addresses": new["ip"], "ipv4.gateway": new["gateway"],
+                      "ipv4.dns": ",".join(new["dns"]), "ipv4.ignore-auto-dns": "yes"}
+        elif what == "dhcp":
+            change = {"ipv4.method": "auto", "ipv4.addresses": "", "ipv4.gateway": "", "ipv4.dns": "",
+                      "ipv4.ignore-auto-dns": "no"}
+        else:
+            change = {"ipv4.dns": ",".join(new["dns"]), "ipv4.ignore-auto-dns": "yes"}
+        # Reihenfolge: bei „auto“ zuerst die Methode, bei „manual“ zuerst die Adresse
+        revert_vals = {k: old.get(k, "") for k in change}
+        if revert_vals.get("ipv4.method") == "auto":
+            revert_vals = {"ipv4.method": "auto", **{k: v for k, v in revert_vals.items() if k != "ipv4.method"}}
+        revert = ("nmcli connection modify " + shlex_join([con] + _nm_args(revert_vals))
+                  + " && nmcli connection up " + shlex_join([con]))
+        if not args.no_rollback:
+            _schedule_rollback(revert, secs, {"backend": backend, "iface": iface, "old": old, "new": new})
+        r = _run(["nmcli", "connection", "modify", con] + _nm_args(change), timeout=20)
+        if r.returncode != 0:
+            _run(["systemctl", "stop", NET_ROLLBACK_UNIT + ".timer"], timeout=10)
+            raise SystemExit("NetworkManager hat die Änderung abgelehnt: " + _out(r))
+        _detached(["nmcli", "connection", "up", con])
+    else:  # dhcpcd
+        text = _read(DHCPCD_CONF)
+        _, cur = _dhcpcd_block(text)
+        bak = DHCPCD_CONF + ".linprint-bak"
+        shutil.copy2(DHCPCD_CONF, bak)
+        if what == "ip":
+            cur.update(ip_address=new["ip"], routers=new["gateway"], domain_name_servers=" ".join(new["dns"]))
+        elif what == "dhcp":
+            cur = {}
+        else:
+            cur["domain_name_servers"] = " ".join(new["dns"])
+        revert = f"cp {bak} {DHCPCD_CONF} && systemctl restart dhcpcd"
+        if not args.no_rollback:
+            _schedule_rollback(revert, secs, {"backend": backend, "iface": iface, "new": new})
+        _dhcpcd_write(iface, cur)
+        _detached(["systemctl", "restart", "dhcpcd"])
+    log_audit(cfg, "cli", "ADMIN", "SETTINGS_CHANGED", {"network": desc, "iface": iface})
+    print()
+    ok(f"Übernommen: {desc}")
+    if args.no_rollback:
+        return
+    print(f"  Prüfen: Ist LinPrint unter der neuen Adresse erreichbar? Dann bestätigen (Frist {secs} s):")
+    print(f"     {color('1', 'sudo linprint net confirm')}   ·   sofort zurück: sudo linprint net rollback")
+    if sys.stdin.isatty():
+        print("  Oder hier mit j + Enter bestätigen: ", end="", flush=True)
+        ready, _, _ = select.select([sys.stdin], [], [], secs - 5)
+        if ready and sys.stdin.readline().strip().lower().startswith(("j", "y")):
+            args.action = "confirm"
+            cmd_net(cfg, args)
+        elif not ready:
+            print("\n  Keine Bestätigung – die alten Einstellungen werden wiederhergestellt.")
+
+
+def shlex_join(parts):
+    import shlex
+    return " ".join(shlex.quote(p) for p in parts)
+
+
+def _set_hostname(cfg, name, yes=False):
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", name or ""):
+        raise SystemExit("Ungültiger Hostname (Buchstaben, Ziffern, Bindestrich; max. 63 Zeichen), z.B. praxis-drucker")
+    old = socket.gethostname()
+    print(f"Hostname: {old} → {color('1', name)}   (im Netz: {name}.local)")
+    if not yes and not ask_yes("Übernehmen?", True):
+        raise SystemExit("Abgebrochen.")
+    r = _run(["hostnamectl", "set-hostname", name], timeout=15) if shutil.which("hostnamectl") else None
+    if not r or r.returncode != 0:
+        with open("/etc/hostname", "w") as f:
+            f.write(name + "\n")
+        _run(["hostname", name])
+    hosts = _read("/etc/hosts")
+    if re.search(r"^127\.0\.1\.1\s", hosts, re.M):
+        hosts = re.sub(r"^127\.0\.1\.1\s.*$", f"127.0.1.1\t{name}", hosts, flags=re.M)
+    else:
+        hosts += f"\n127.0.1.1\t{name}\n"
+    with open("/etc/hosts", "w") as f:
+        f.write(hosts)
+    if shutil.which("systemctl"):
+        _run(["systemctl", "restart", "avahi-daemon"], timeout=20)
+    log_audit(cfg, "cli", "ADMIN", "SETTINGS_CHANGED", {"hostname": f"{old} -> {name}"})
+    ok(f"Hostname geändert: {name} (Bonjour: {name}.local)")
+    _cert_hint(cfg)
+
+
+def _cert_hint(cfg):
+    missing = cert_missing_names(cfg)
+    if missing:
+        warn("Das HTTPS-Zertifikat passt nicht mehr (fehlt: " + ", ".join(missing) + ").")
+        print("    Neu erstellen: sudo linprint cert renew   (Browser müssen dem neuen Zertifikat danach wieder vertrauen)")
+
+
+# --------------------------------------------------------------------------
+# Ports
+# --------------------------------------------------------------------------
+
+PORT_NAMES = {"api-http": ("api_port_http", "Druck-API (HTTP)"), "api-https": ("api_port_https", "Druck-API (HTTPS)"),
+              "web-http": ("web_port_http", "Weboberfläche (HTTP)"), "web-https": ("web_port_https", "Weboberfläche (HTTPS)")}
+PORT_ALIASES = {"api": "api-http", "web": "web-https", "http": "web-http", "https": "web-https"}
+
+
+def port_listening(port, host="127.0.0.1"):
+    return tcp_reachable(host, port, timeout=0.6)
+
+
+def cmd_port(cfg, args):
+    if args.action in ("show", None):
+        fw = ""
+        if shutil.which("ufw") and is_root():
+            fw = _run(["ufw", "status"], timeout=5).stdout.decode()
+        print(color("1", "Ports\n"))
+        print(f"  {'Name':<11}{'Port':>7}   {'Zweck':<22}{'aktiv':<8}{'lauscht':<9}" + ("Firewall" if fw else ""))
+        for n, (key, label) in PORT_NAMES.items():
+            p = cfg.getint("network", key)
+            enabled = cfg.getbool("network", "https_enabled" if "https" in n else "http_enabled")
+            listen = port_listening(p)
+            fwtxt = ""
+            if fw:
+                fwtxt = color("32", "offen") if re.search(rf"^{p}/tcp\s+ALLOW", fw, re.M) else (
+                    color("33", "zu") if "Status: active" in fw else color("2", "inaktiv"))
+            print(f"  {n:<11}{p:>7}   {label:<22}{(color('32', 'ja') if enabled else color('2', 'nein')):<17}"
+                  f"{(color('32', 'ja') if listen else (color('31', 'nein') if enabled else color('2', '–'))):<18}{fwtxt}")
+        print(color("2", "\n  Ändern: sudo linprint port set api-http 33598   ·   Namen: " + ", ".join(PORT_NAMES)))
+        return
+    name = PORT_ALIASES.get((args.name or "").lower(), (args.name or "").lower())
+    if name not in PORT_NAMES or not args.port:
+        raise SystemExit("Aufruf: sudo linprint port set NAME PORT   (NAME: " + ", ".join(PORT_NAMES) + ")")
+    need_root("port set")
+    key, label = PORT_NAMES[name]
+    try:
+        port = int(args.port)
+    except ValueError:
+        raise SystemExit("Port muss eine Zahl sein.")
+    if not 1024 <= port <= 65535:
+        raise SystemExit("Port 1024–65535 wählen (Ports unter 1024 darf der Dienst-Benutzer nicht öffnen).")
+    old = cfg.getint("network", key)
+    if port == old:
+        print(f"{label} verwendet bereits Port {port}.")
+        return
+    others = {cfg.getint("network", k): l for n, (k, l) in PORT_NAMES.items() if n != name}
+    if port in others:
+        raise SystemExit(f"Port {port} wird schon von „{others[port]}“ verwendet.")
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("0.0.0.0", port))
+        s.close()
+    except OSError:
+        raise SystemExit(f"Port {port} ist bereits von einem anderen Programm belegt (prüfen: ss -ltnp | grep {port}).")
+    print(f"{label}: Port {old} → {color('1', str(port))}")
+    if name.startswith("api"):
+        warn("Das Befundportal bzw. die Arbeitsplätze erwarten die Druck-API meist auf 33598/33599 – "
+             "nur ändern, wenn dort der neue Port eingetragen wird!")
+    if not args.yes and not ask_yes("Ändern und Dienst neu starten?", False):
+        raise SystemExit("Abgebrochen – nichts verändert.")
+    cfg.set("network", key, str(port))
+    cfg.save()
+    fw = firewall_open(cfg)
+    if fw:
+        ok(fw)
+    log_audit(cfg, "cli", "ADMIN", "SETTINGS_CHANGED", {key: f"{old} -> {port}"})
+    if service_state()[1] == "active":
+        systemctl("restart", "linprint")
+        for _ in range(20):
+            time.sleep(0.5)
+            if port_listening(port):
+                break
+        (ok if port_listening(port) else fail)(f"Dienst lauscht {'jetzt' if port_listening(port) else 'NICHT'} auf Port {port}")
+    print(color("2", "  Alten Port in der Firewall schliessen (falls gewünscht): sudo ufw delete allow " + f"{old}/tcp"))
+
+
+# --------------------------------------------------------------------------
+# Ping und Erreichbarkeit
+# --------------------------------------------------------------------------
+
+def _tcp_ms(host, port, timeout=1.5):
+    t = time.time()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return (time.time() - t) * 1000
+    except OSError:
+        return None
+
+
+def resolve_target(cfg, target):
+    """Drucker-Name, IP oder DNS-Name → (Adresse, Beschreibung, Druckereintrag)."""
+    p = next((x for x in cfg.manual_printers() if x["name"].lower() == target.lower()), None)
+    if p:
+        if p.get("conn") == "usb":
+            return "", f"Drucker {p['name']} (USB {p.get('device')})", p
+        return p.get("ip", ""), f"Drucker {p['name']}", p
+    try:
+        ipaddress.ip_address(target)
+        return target, "", None
+    except ValueError:
+        pass
+    return target, "", None
+
+
+def cmd_ping(cfg, args):
+    target = args.target
+    addr, desc, p = resolve_target(cfg, target)
+    if p and not addr:
+        print(f"{desc}: USB-Drucker – kein Netzwerk-Ping möglich. Zustand: linprint printer info {p['name']}")
+        st, txt = quick_status(p)
+        print(f"  Status: {txt}")
+        return
+    print(color("1", f"Ping {target}") + (color("2", f"  ({desc})") if desc else ""))
+    t = time.time()
+    try:
+        infos = socket.getaddrinfo(addr, None, proto=socket.IPPROTO_TCP)
+    except socket.gaierror as e:
+        fail(f"Name nicht auflösbar: {addr} ({e.strerror}) – DNS prüfen: linprint test net")
+        raise SystemExit(1)
+    ips = list(dict.fromkeys(i[4][0] for i in infos))
+    ip = next((i for i in ips if ":" not in i), ips[0])
+    dns_ms = (time.time() - t) * 1000
+    if ip != addr:
+        ok(f"DNS: {addr} → {', '.join(ips[:4])}  ({dns_ms:.0f} ms)")
+    ptr = ptr_name(ip, wait=2)
+    print(f"  {color('2', 'Name (Reverse-DNS):')} {ptr or '–'}")
+    print()
+    if shutil.which("ping"):
+        rc = subprocess.call(["ping", "-c", str(max(1, min(args.count, 100))), "-W", "2", ip])
+        print()
+        (ok if rc == 0 else fail)("antwortet auf Ping" if rc == 0 else "keine Antwort auf Ping (evtl. blockiert die Firewall ICMP)")
+    else:
+        warn("ping ist nicht installiert – nur TCP-Prüfung")
+    ports = [(9100, "RAW/Zebra"), (80, "Web"), (443, "HTTPS"), (631, "IPP/CUPS"), (6101, "Zebra-Status")]
+    if p:
+        ports = [(int(p.get("port") or 9100), "Druckport")] + [x for x in ports if x[0] not in (int(p.get("port") or 9100), 443)]
+    with concurrent.futures.ThreadPoolExecutor(len(ports)) as ex:
+        res = list(ex.map(lambda pp: (pp, _tcp_ms(ip, pp[0])), ports))
+    print("  " + "   ".join((color("32", f"✓ {port} {name} {ms:.0f} ms") if ms is not None else color("2", f"– {port} {name}"))
+                           for (port, name), ms in res))
+    if p and res[0][1] is None:
+        fail(f"Druckport {res[0][0][0]} nicht erreichbar – Drucker an? Kabel/WLAN? IP geändert? → linprint discover")
+
+
+# --------------------------------------------------------------------------
+# Drucker-Info (alles zu einem Drucker auf einen Blick)
+# --------------------------------------------------------------------------
+
+ZEBRA_NET_VARS = [("interface.network.active.mac_addr", "MAC-Adresse"), ("ip.dhcp.enable", "DHCP"),
+                  ("ip.netmask", "Subnetzmaske"), ("ip.gateway", "Gateway"), ("ip.addr", "IP laut Drucker"),
+                  ("device.languages", "Druckersprache")]
+
+
+def arp_mac(ip):
+    for ln in _read("/proc/net/arp").splitlines()[1:]:
+        f = ln.split()
+        if len(f) > 3 and f[0] == ip and f[3] != "00:00:00:00:00:00":
+            return f[3]
+    return ""
+
+
+def last_prints(cfg, limit=1000):
+    try:
+        return [e for e in read_audit(cfg, "PRINT", limit) if e.get("action") == "PRINT_JOB"]
+    except sqlite3.Error as e:
+        raise SystemExit(f"Druckprotokoll nicht lesbar ({e}) – mit sudo ausführen.")
+
+
+def _endpoint_of(e):
+    d = e.get("details") or {}
+    ip = d.get("client") or (e.get("username", "").split("@", 1)[1] if "@" in e.get("username", "") else "")
+    src = e.get("username", "").split("@", 1)[0] if "@" in e.get("username", "") else e.get("username", "")
+    src = {"cli": "Konsole", "webui": "Weboberfläche", "api": "API", "reprint": "Erneut drucken",
+           "queue": "Warteschlange"}.get(src, src)
+    return d.get("station") or "", ip if ip != "lokal" else "", src
+
+
+def _when(iso):
+    try:
+        t = datetime.datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return iso or "–"
+    sec = int((datetime.datetime.now() - t).total_seconds())
+    ago = f"vor {sec} s" if sec < 60 else f"vor {sec // 60} Min" if sec < 3600 else \
+        f"vor {sec // 3600} Std" if sec < 86400 else f"vor {sec // 86400} T"
+    return f"{t:%d.%m.%Y %H:%M:%S} ({ago})"
+
+
+def cmd_printer(cfg, args):
+    name = args.name
+    if args.action == "ping":
+        args.target, args.count = name, 4
+        return cmd_ping(cfg, args)
+    if args.action == "test":
+        args.what, args.target, args.printer, args.type, args.file, args.copies = "print", name, name, args.type, None, 1
+        return cmd_test(cfg, args)
+    allp = all_printers(cfg, check=True, zebra=True)
+    p = next((x for x in allp if x["name"].lower() == (name or "").lower()), None)
+    if not p:
+        raise SystemExit(f"Drucker „{name}“ nicht gefunden. Eingerichtet: {', '.join(x['name'] for x in allp) or '–'}")
+    name = p["name"]
+    if args.action == "web":
+        if p.get("type") == "system" or p.get("conn") == "usb":
+            raise SystemExit("Nur Netzwerkdrucker haben eine eigene Weboberfläche.")
+        print(f"http://{p['ip']}/")
+        return
+    sec = lambda t: print("\n" + color("1;38;5;208", t))
+    kv = lambda k, v: print(f"  {color('38;5;110', (k + ':').ljust(22))} {v}")
+    roles = [r for r, k in (("Standard-Etikettendrucker", "label"), ("Standard-Dokumentdrucker", "document"))
+             if cfg.get("printers", k) == name]
+    stations = [s["name"] for s in load_stations(cfg) if name in (s.get("label"), s.get("document"))]
+    print(color("1", f"\n{name}") + color("2", f"   {p.get('status_text', '')}"))
+    sec("Drucker")
+    if p.get("type") == "system":
+        kv("Art", "CUPS-Warteschlange (Büro/Dokument)")
+        kv("Adresse", p.get("uri", "–"))
+    else:
+        kv("Verbindung", f"USB {p.get('device')}" if p.get("conn") == "usb" else f"Netzwerk {p['ip']}:{p['port']}")
+        kv("Sprache · Auflösung", f"{p.get('language', 'zpl').upper()} · {p.get('dpi', '?')} dpi")
+    kv("Rolle", ", ".join(roles) or "–")
+    kv("Arbeitsplätze", ", ".join(stations) or "–")
+    raw = next((x for x in cfg.manual_printers() if x["name"] == name), None)
+    zvars = {}
+    if raw and raw.get("language") == "zpl":
+        try:
+            d = zebra_details(raw)
+            sec("Zebra")
+            i, st = d["info"], d["status"]
+            kv("Modell", i.get("model", "–"))
+            kv("Firmware", i.get("firmware", "–"))
+            if st:
+                kv("Zustand", color("33", ", ".join(st["problems"])) if st["problems"] else color("32", "Bereit"))
+            for v in d["vars"]:
+                if v["value"] and v["key"] not in ("appl.name",):
+                    kv(v["label"], v["value"])
+        except Exception as e:
+            sec("Zebra")
+            kv("Abfrage", color("31", f"nicht möglich: {e}"))
+        try:
+            with PRINTER_LOCKS[name]:
+                with Link(raw, timeout=3) as link:
+                    zvars = zebra_getvars(link, [k for k, _ in ZEBRA_NET_VARS])
+        except Exception:
+            zvars = {}
+    if p.get("type") != "system" and p.get("conn") != "usb":
+        ip = p["ip"]
+        sec("Netzwerk")
+        ms = _tcp_ms(ip, int(p.get("port") or 9100))
+        kv("Erreichbar", color("32", f"ja – Port {p.get('port')} in {ms:.0f} ms") if ms is not None
+           else color("31", f"nein – Port {p.get('port')} antwortet nicht"))
+        kv("DNS-Name", ptr_name(ip, wait=2) or "–")
+        mac = (zvars.get("interface.network.active.mac_addr") or "").strip() or arp_mac(ip)
+        kv("MAC-Adresse", mac or "–")
+        for k, label in ZEBRA_NET_VARS[1:5]:
+            if zvars.get(k):
+                kv(label, zvars[k].strip())
+        web = _tcp_ms(ip, 80)
+        webs = _tcp_ms(ip, 443)
+        kv("Weboberfläche Drucker", (color("1", f"http://{ip}/") + (color("2", "  (erreichbar)") if web is not None
+                                                                     else color("33", "  (antwortet nicht)")))
+           + (f"  ·  https://{ip}/" if webs is not None else ""))
+    sec("Nutzung")
+    st = Stats().load(cfg).summary([name])
+    row = next((x for x in st["printers"] if x["name"] == name), None)
+    if row:
+        kv("Etiketten", f"heute {row['today']} · 7 Tage {row['week']} · 30 Tage {row['month']} · gesamt {row['total']}")
+    try:
+        last = [e for e in last_prints(cfg, 1000) if (e.get("details") or {}).get("printer") == name]
+    except SystemExit:
+        last = []
+    ok_last = next((e for e in last if e["status"] == "SUCCESS"), None)
+    if ok_last:
+        station, ip, src = _endpoint_of(ok_last)
+        kv("Letzter Druck", f"{_when(ok_last['created_at'])} von {station or ip or src}")
+    else:
+        kv("Letzter Druck", "– (im Protokoll keiner gefunden)")
+    err = next((e for e in last if e["status"] == "ERROR"), None)
+    if err:
+        kv("Letzter Fehler", f"{_when(err['created_at'])}: {(err.get('details') or {}).get('error', '')[:70]}")
+    top = Stats().load(cfg).clients_summary(printer=name, days=30, cfg=cfg)[:5]
+    if top:
+        kv("Wer druckt (30 Tage)", "")
+        for c in top:
+            who = c["station"] or c["host"] or c["ip"] or c["key"]
+            print(f"    {who[:28]:<28} {c['ip']:<16} {c['labels_period']:>6} Etiketten  {color('2', c['browser'])}")
+    o = ODOMETER.get(name) or (read_odometer(raw) if raw and raw.get("language") == "zpl" and zvars else None)
+    if o:
+        sec("Zähler")
+        kv("Druckkopf", f"{_fmt_len(o['head_new_cm'])} · seit Reinigung {_fmt_len(o['head_clean_cm'])} · gesamt {_fmt_len(o['total_cm'])}")
+    print(color("2", f"\n  Weitere Befehle: printer ping {name} · printer test {name} · zebra calibrate {name} · last --printer {name}\n"))
+
+
+# --------------------------------------------------------------------------
+# Letzte Drucke
+# --------------------------------------------------------------------------
+
+def cmd_last(cfg, args):
+    entries = last_prints(cfg, 1000)
+    if args.printer:
+        entries = [e for e in entries if (e.get("details") or {}).get("printer", "").lower() == args.printer.lower()]
+    if args.client:
+        entries = [e for e in entries if args.client in " ".join(_endpoint_of(e))]
+    if args.errors:
+        entries = [e for e in entries if e["status"] == "ERROR"]
+    if not entries:
+        print("Keine Druckaufträge im Protokoll" + (" für diesen Filter." if (args.printer or args.client or args.errors) else "."))
+        return
+    hosts = {k: (v.get("host") or "").split(".")[0] for k, v in Stats().load(cfg).data.get("clients", {}).items()}
+    okk = next((e for e in entries if e["status"] == "SUCCESS"), None)
+    if okk:
+        d = okk.get("details") or {}
+        station, ip, src = _endpoint_of(okk)
+        print(color("1", "Letzter Druck: ") + f"{_when(okk['created_at'])}  →  {d.get('printer', '?')}"
+              + color("2", f"  von {station or ip or src}" + (f" ({ip})" if station and ip else "")))
+    if not (args.printer or args.client or args.errors):
+        names = [p["name"] for p in all_printers(cfg, check=False)]
+        if names:
+            print(color("2", "\n  Pro Drucker zuletzt erfolgreich:"))
+            for n in names:
+                e = next((x for x in entries if x["status"] == "SUCCESS" and (x.get("details") or {}).get("printer") == n), None)
+                print(f"    {n[:24]:<24} {(_when(e['created_at']) if e else color('2', 'noch nie / nicht im Protokoll'))}")
+    print()
+    print(f"  {'Zeit':<20}{'':3}{'Drucker':<20}{'Endpunkt':<26}{'Art':<9}Info")
+    for e in entries[:args.n]:
+        d = e.get("details") or {}
+        station, ip, src = _endpoint_of(e)
+        who = (station + (f" ({ip})" if ip else "")) if station else \
+            ((f"{hosts[ip]} ({ip})" if hosts.get(ip) else ip) if ip else src)
+        icon = color("31", "✗") if e["status"] == "ERROR" else (color("33", "⏳") if d.get("state") == "queued" else color("32", "✓"))
+        info = d.get("error") or d.get("warning") or (f"{d['labels']} Etikett(en)" if d.get("labels") else "")
+        if d.get("user"):
+            info = f"[{d['user']}] " + info
+        print(f"  {e['created_at'].replace('T', ' '):<20} {icon} {str(d.get('printer') or '–')[:19]:<20}{who[:25]:<26}"
+              f"{(str(d.get('format') or '') + '×' + str(d.get('copies') or 1)):<9}{color('2', str(info)[:60])}")
+    if len(entries) > args.n:
+        print(color("2", f"\n  … {len(entries) - args.n} ältere – mehr mit: linprint last -n 100"))
+
+
+# --------------------------------------------------------------------------
+# Analyse: meistgenutzte Drucker, Endpunkte, Browser, Stosszeiten
+# --------------------------------------------------------------------------
+
+def load_stats_live(cfg):
+    try:
+        internal_call(cfg, "/internal/stats")  # laufender Dienst schreibt den aktuellen Stand
+    except PrintError:
+        pass
+    return Stats().load(cfg)
+
+
+def _hbar(v, mx, width=22):
+    n = round(v / mx * width) if mx else 0
+    return color("38;5;208", "█" * n) + color("2", "░" * (width - n))
+
+
+def cmd_top(cfg, args):
+    st = load_stats_live(cfg)
+    days = max(1, args.days)
+    today = datetime.date.today()
+    keep = {(today - datetime.timedelta(days=i)).isoformat() for i in range(days)}
+    per_printer = collections.Counter()
+    for d, per in st.data["days"].items():
+        if d in keep:
+            for n, v in per.items():
+                if not args.printer or n == args.printer:
+                    per_printer[n] += v.get("labels", 0)
+    total = sum(per_printer.values())
+    print(color("1", f"Analyse – letzte {days} Tage") + color("2", f"   {total} Etiketten") +
+          (color("2", f"  ·  nur {args.printer}") if args.printer else ""))
+    if not total:
+        print("\n  In diesem Zeitraum wurde nichts gedruckt.")
+        return
+    print(color("1;38;5;208", "\n  Meistgenutzte Drucker"))
+    mx = max(per_printer.values())
+    for n, v in per_printer.most_common(args.limit):
+        print(f"    {n[:22]:<22} {_hbar(v, mx)} {v:>6}  {v * 100 / total:4.0f}%")
+    rows = st.clients_summary(printer=args.printer, days=days, cfg=cfg)
+    if rows:
+        print(color("1;38;5;208", "\n  Endpunkte (wer druckt am meisten)"))
+        print(color("2", f"    {'#':<3}{'Arbeitsplatz / PC':<24}{'IP':<16}{'Browser / Programm':<24}{'Etiketten':>9}  Drucker"))
+        for i, r in enumerate(rows[:args.limit], 1):
+            who = r["station"] or (r["host"].split(".")[0] if r["host"] else "") or r["key"]
+            prn = ", ".join(f"{n} {v}" for n, v in sorted(r["printers"].items(), key=lambda kv: -kv[1])[:2])
+            user = color("2", f" [{r['user']}]") if r["user"] else ""
+            print(f"    {i:<3}{who[:23]:<24}{r['ip'][:15]:<16}{(r['browser'] or '–')[:23]:<24}{r['labels_period']:>9}  "
+                  f"{color('2', prn)}{user}")
+        groups = {}
+        bc = collections.Counter()
+        for r in rows:  # Browser: Anteil je PC nach den gezählten Etiketten pro Browser verteilen
+            b = r.get("browsers") or {}
+            tot = sum(b.values())
+            if tot:
+                for fam, v in b.items():
+                    bc[fam] += round(r["labels_period"] * v / tot)
+            else:
+                bc[re.sub(r" \d+", "", r["browser"] or "unbekannt")] += r["labels_period"]
+        groups["Browser & Programme"] = bc
+        for title, keyf in (("Portale (Herkunft der Anfragen)", lambda r: r["origin"] or ""),
+                            ("Benutzer (falls mitgeschickt)", lambda r: r["user"] or "")):
+            c = collections.Counter()
+            for r in rows:
+                k = keyf(r)
+                if k:
+                    c[k] += r["labels_period"]
+            groups[title] = c
+        for title, c in groups.items():
+            if not c:
+                continue
+            print(color("1;38;5;208", f"\n  {title}"))
+            mx = max(c.values())
+            for k, v in c.most_common(args.limit):
+                print(f"    {k[:34]:<34} {_hbar(v, mx, 16)} {v:>6}")
+    act = st.hours_summary(min(days, 90))
+    if sum(act["hours"]):
+        h = act["hours"]
+        mx = max(h)
+        blocks = " ▁▂▃▄▅▆▇█"
+        print(color("1;38;5;208", "\n  Stosszeiten (Etiketten pro Stunde)"))
+        print("    " + "".join(color("38;5;208", blocks[round(v / mx * 8)] * 2) if v else color("2", "··") for v in h))
+        print(color("2", "    " + "".join(f"{i:<2}" if i % 3 == 0 else "  " for i in range(24))))
+        peak = max(range(24), key=lambda i: h[i])
+        print(f"    Spitze: {peak:02d}–{peak + 1:02d} Uhr ({h[peak]} Etiketten)")
+        wd = act["weekdays"]
+        if sum(wd):
+            mxw = max(wd)
+            print("    " + "  ".join(f"{n} {_hbar(v, mxw, 6)}" for n, v in zip(("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"), wd)))
+    print()
+
+
+def print_clients(cfg, printer=None, days=30):
+    st = load_stats_live(cfg)
+    rows = st.clients_summary(printer=printer, days=days, cfg=cfg)
+    title = "Etiketten pro Endpunkt" + (f" auf {printer}" if printer else "") + f" (letzte {days} Tage)"
+    print(color("1", title + "\n"))
+    if not rows:
+        print("  Keine Daten – die Auswertung pro Endpunkt gibt es ab LinPrint 1.8.")
+        return
+    print(color("2", f"  {'Arbeitsplatz':<16}{'IP':<16}{'DNS-Name':<22}{'Browser':<24}{'Heute':>6}{'7 T':>6}{'30 T':>6}{'Ges.':>7}  zuletzt"))
+    for r in rows:
+        print(f"  {(r['station'] or '–')[:15]:<16}{(r['ip'] or r['key'])[:15]:<16}{(r['host'] or '–')[:21]:<22}"
+              f"{(r['browser'] or '–')[:23]:<24}{r['today']:>6}{r['week']:>6}{r['month']:>6}{r['total']:>7}  "
+              f"{color('2', r['last'].replace('T', ' ')[5:16])}")
+        if not printer and len(r["printers"]) > 1:
+            print(color("2", "      " + " · ".join(f"{n}: {v}" for n, v in sorted(r["printers"].items(), key=lambda kv: -kv[1]))))
+
+
+# --------------------------------------------------------------------------
+# Zertifikat
+# --------------------------------------------------------------------------
+
+def cert_details(path):
+    try:
+        d = ssl._ssl._test_decode_cert(path)  # noqa
+        der = ssl.PEM_cert_to_DER_cert(_read(path))
+    except Exception:
+        return None
+    exp = datetime.datetime.strptime(d["notAfter"], "%b %d %H:%M:%S %Y %Z")
+    start = datetime.datetime.strptime(d["notBefore"], "%b %d %H:%M:%S %Y %Z")
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    flat = lambda seq: ", ".join(f"{k}={v}" for rdn in seq for k, v in rdn)
+    fp = hashlib.sha256(der).hexdigest().upper()
+    return {"subject": flat(d.get("subject", ())), "issuer": flat(d.get("issuer", ())), "start": start, "expires": exp,
+            "days_left": (exp - now).days, "san": [v for _, v in d.get("subjectAltName", ())],
+            "fingerprint": ":".join(fp[i:i + 2] for i in range(0, len(fp), 2)), "self_signed": d.get("subject") == d.get("issuer")}
+
+
+def cert_missing_names(cfg):
+    info = cert_details(cfg.cert_file)
+    if not info:
+        return []
+    have = {s.lower() for s in info["san"]}
+    host = socket.gethostname().lower()
+    want = [host, f"{host}.local"] + [ip for ip in local_ips() if not ip.startswith(("127.", "fe80")) and ip != "::1"]
+    return [w for w in want if w.lower() not in have]
+
+
+def _served_fingerprint(cfg):
+    if not cfg.getbool("network", "https_enabled"):
+        return None
+    try:
+        ctx = ssl._create_unverified_context()
+        with socket.create_connection(("127.0.0.1", cfg.getint("network", "web_port_https")), timeout=2) as s:
+            with ctx.wrap_socket(s) as t:
+                der = t.getpeercert(binary_form=True)
+        fp = hashlib.sha256(der).hexdigest().upper()
+        return ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))
+    except OSError:
+        return None
+
+
+TRUST_HINTS = [
+    ("Windows · Edge/Chrome", "Zertifikat doppelklicken → Installieren → Lokaler Computer → „Vertrauenswürdige "
+                              "Stammzertifizierungsstellen“ (viele PCs: per Gruppenrichtlinie verteilen)"),
+    ("Firefox", "nutzt die Windows-/macOS-Zertifikate, wenn security.enterprise_roots.enabled = true; "
+                "sonst Einstellungen → Zertifikate → Zertifizierungsstellen → Importieren"),
+    ("macOS · Safari", "Doppelklick → Schlüsselbund „System“ → Zertifikat öffnen → Vertrauen: „Immer vertrauen“"),
+    ("iPhone/iPad", "Profil installieren, dann Einstellungen → Allgemein → Info → Zertifikatsvertrauen einschalten"),
+]
+
+
+def cmd_cert(cfg, args, quiet=False):
+    action = getattr(args, "action", None)
+    if action is None:
+        legacy = quiet or getattr(args, "trust", False) or getattr(args, "san", None) or getattr(args, "days", 3650) != 3650
+        action = "renew" if legacy else "status"
+    explicit = getattr(args, "action", None) == "renew"
+    if explicit:
+        need_root("cert renew")
+        if cert_details(cfg.cert_file) and not getattr(args, "yes", False) and sys.stdin.isatty():
+            warn("Ein neues Zertifikat bedeutet: alle Browser/PCs müssen ihm erneut vertrauen (Import wiederholen).")
+            if not ask_yes("Neues Zertifikat erstellen?", True):
+                raise SystemExit("Abgebrochen.")
+    if action == "renew":
+        ensure_layout(cfg)
+        sans = generate_cert(cfg, getattr(args, "days", 3650), getattr(args, "san", None) or [])
+        if not quiet:
+            print(f"Zertifikat erzeugt: {cfg.cert_file}\n  Adressen: {', '.join(sans)}")
+        if getattr(args, "trust", False) or explicit:
+            d = trust_cert(cfg.cert_file) if is_root() else None
+            if not quiet:
+                print(f"Im System-Trust-Store eingetragen ({d})." if d else "System-Trust-Store: nicht eingetragen (sudo nötig).")
+        _, ac = service_state()
+        if ac == "active" and is_root():
+            systemctl("restart", "linprint")
+        return
+    if action == "trust":
+        need_root("cert trust")
+        d = trust_cert(cfg.cert_file)
+        print(f"Im System-Trust-Store eingetragen ({d})." if d else "Kein unterstützter Trust-Store gefunden.")
+        return
+    if action == "export":
+        out = getattr(args, "out", None)
+        if out:
+            shutil.copy(cfg.cert_file, out)
+            ok(f"Zertifikat kopiert nach {out} (ohne privaten Schlüssel)")
+        else:
+            sys.stdout.write(_read(cfg.cert_file))
+        return
+    tls = []
+    try:
+        tls = internal_call(cfg, "/internal/tls")["clients"]
+    except PrintError:
+        pass
+    if action == "clients":
+        return _print_tls_clients(tls, True)
+    info = cert_details(cfg.cert_file)
+    print(color("1", "HTTPS-Zertifikat\n"))
+    if not info:
+        fail(f"Kein gültiges Zertifikat in {cfg.cert_file} – erstellen: sudo linprint cert renew")
+        return
+    kv = lambda k, v: print(f"  {color('38;5;110', (k + ':').ljust(15))} {v}")
+    dl = info["days_left"]
+    kv("Datei", cfg.cert_file)
+    kv("Ausgestellt für", info["subject"])
+    kv("Aussteller", info["issuer"] + (color("2", "  (selbst signiert)") if info["self_signed"] else ""))
+    kv("Gültig", f"{info['start']:%d.%m.%Y} – {info['expires']:%d.%m.%Y}  " +
+       (color("32", f"noch {dl} Tage") if dl > 60 else color("33", f"noch {dl} Tage") if dl > 0 else color("31", "ABGELAUFEN")))
+    kv("Adressen (SAN)", ", ".join(info["san"]))
+    kv("SHA-256", info["fingerprint"])
+    missing = cert_missing_names(cfg)
+    print()
+    if missing:
+        warn("Nicht im Zertifikat: " + ", ".join(missing) + " – Browser melden einen Fehler bei diesen Adressen. "
+             "Neu erstellen: sudo linprint cert renew")
+    else:
+        ok("Hostname und alle IP-Adressen sind enthalten")
+    sys_copy = "/usr/local/share/ca-certificates/linprint.crt"
+    if os.path.exists(sys_copy):
+        (ok if _read(sys_copy).strip() == _read(cfg.cert_file).strip() else warn)(
+            "Im System-Trust-Store des Pi eingetragen" if _read(sys_copy).strip() == _read(cfg.cert_file).strip()
+            else "System-Trust-Store enthält ein ALTES LinPrint-Zertifikat – sudo linprint cert trust")
+    served = _served_fingerprint(cfg)
+    if served:
+        (ok if served == info["fingerprint"] else warn)("Der Dienst verwendet dieses Zertifikat" if served == info["fingerprint"]
+                                                       else "Der Dienst verwendet noch ein anderes Zertifikat – sudo systemctl restart linprint")
+    _print_tls_clients(tls, False)
+    ip = primary_ip()
+    print(color("1;38;5;208", "\n  Zertifikat auf PCs importieren"))
+    print(f"    Download: {color('1', f'http://{ip}:' + cfg.get('network', 'web_port_http') + '/linprint.crt')}"
+          + (color("2", "  (oder https://…:" + cfg.get("network", "web_port_https") + "/linprint.crt)") if cfg.getbool("network", "https_enabled") else ""))
+    for k, v in TRUST_HINTS:
+        print(f"    {color('1', k + ':')} {color('2', v)}")
+    print()
+
+
+def _print_tls_clients(tls, full):
+    print(color("1;38;5;208", "\n  Browser/PCs (seit Dienststart)"))
+    if not tls:
+        print(color("2", "    Noch keine HTTPS-Verbindungen gesehen (oder der Dienst läuft nicht)."))
+        return
+    labels = {"trusted": color("32", "✓ vertraut"), "accepted_after_warning": color("33", "! Warnung weggeklickt"),
+              "rejected": color("31", "✗ abgelehnt")}
+    for c in tls if full else tls[:12]:
+        who = c["station"] or (c["host"].split(".")[0] if c["host"] else "")
+        extra = f"  {c['reason']}, zuletzt {c['fail'][11:16]}" if c["state"] != "trusted" and c["reason"] else ""
+        print(f"    {c['ip']:<16}{who[:18]:<19}{(c['browser'] or '–')[:22]:<23}{labels[c['state']]}{color('2', extra)}")
+    if any(c["state"] != "trusted" for c in tls):
+        print(color("2", "    „Warnung weggeklickt“: der Browser druckt, vertraut dem Zertifikat aber nicht dauerhaft – "
+                         "Zertifikat importieren."))
+
+
+# --------------------------------------------------------------------------
+# Tests: Druck-API, Netzwerk, Portale
+# --------------------------------------------------------------------------
+
+def run_checks(title, checks):
+    print(color("1", title))
+    icons = {"ok": color("32", "✓"), "warn": color("33", "!"), "error": color("31", "✗"), "info": color("2", "·")}
+    for level, label, detail in checks:
+        print(f"  {icons.get(level, '·')} {label:<34} {color('2', detail)}")
+    bad = sum(1 for c in checks if c[0] == "error")
+    print()
+    return bad
+
+
+def _local_get(url, headers=None, method="GET"):
+    ctx = ssl._create_unverified_context()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx))
+    req = urllib.request.Request(url, headers=headers or {}, method=method)
+    t = time.time()
+    try:
+        with opener.open(req, timeout=5) as r:
+            return r.status, r.read(200000), dict(r.headers), (time.time() - t) * 1000
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(2000), dict(e.headers), (time.time() - t) * 1000
+
+
+def api_checks(cfg):
+    out = []
+    key = cfg.get("security", "api_key", "")
+    hdr = {"X-Api-Key": key} if key else {}
+    bases = []
+    if cfg.getbool("network", "http_enabled"):
+        bases.append(("HTTP", f"http://127.0.0.1:{cfg.get('network', 'api_port_http')}"))
+        if cfg.getbool("network", "https_enabled") and cfg.getbool("network", "tls_autodetect"):
+            bases.append(("HTTPS auf HTTP-Port", f"https://127.0.0.1:{cfg.get('network', 'api_port_http')}"))
+    if cfg.getbool("network", "https_enabled"):
+        bases.append(("HTTPS", f"https://127.0.0.1:{cfg.get('network', 'api_port_https')}"))
+    for label, base in bases:
+        try:
+            code, body, _, ms = _local_get(base + "/health")
+            h = json.loads(body or b"{}")
+            out.append(("ok" if code == 200 else "warn", f"Druck-API {label}", f"{base}/health → {code} in {ms:.0f} ms, Status {h.get('status', '?')}"))
+        except Exception as e:
+            out.append(("error", f"Druck-API {label}", f"{base} antwortet nicht ({e})"))
+            continue
+        try:
+            code, body, _, ms = _local_get(base + "/getPrinters", hdr)
+            if code == 200:
+                d = json.loads(body)
+                out.append(("ok", f"  getPrinters ({label})", f"{len(d.get('printers', []))} Drucker, Etikett: {d.get('label') or '–'}, "
+                                                              f"Dokument: {d.get('document') or '–'} ({ms:.0f} ms)"))
+            else:
+                out.append(("warn" if code in (401, 403) else "error", f"  getPrinters ({label})", f"HTTP {code}: {body[:80]!r}"))
+        except Exception as e:
+            out.append(("error", f"  getPrinters ({label})", str(e)))
+    ip = primary_ip()
+    if ip != "127.0.0.1":
+        ms = _tcp_ms(ip, cfg.getint("network", "api_port_http"))
+        out.append(("ok" if ms is not None else "error", "Erreichbar über LAN-IP", f"{ip}:{cfg.get('network', 'api_port_http')}"
+                    + (f" ({ms:.0f} ms)" if ms is not None else " – Bind-Adresse/Firewall prüfen")))
+    if bases:
+        try:
+            code, _, h, _ = _local_get(bases[0][1] + "/getPrinters", {"Origin": "https://portal.example", "Access-Control-Request-Method": "GET",
+                                                                     "Access-Control-Request-Private-Network": "true"}, method="OPTIONS")
+            pna = h.get("Access-Control-Allow-Private-Network") == "true"
+            acao = h.get("Access-Control-Allow-Origin", "")
+            out.append(("ok" if pna and acao else "warn", "Browser-Freigabe (CORS/PNA)",
+                        "Chrome/Edge dürfen aus dem Portal drucken" if pna and acao else
+                        f"Origin erlaubt: {acao or 'nein'}, Private-Network: {'ja' if pna else 'nein'} – security.cors_origins prüfen"))
+        except Exception as e:
+            out.append(("warn", "Browser-Freigabe (CORS/PNA)", str(e)))
+    if cfg.get("security", "api_allow"):
+        out.append(("info", "Freigegebene PCs/Netze", cfg.get("security", "api_allow")))
+    if key:
+        out.append(("info", "API-Token", "aktiv – Portal muss X-Api-Key mitsenden"))
+    try:
+        org = internal_call(cfg, "/internal/origins")
+        for o in org.get("origins", [])[:5]:
+            out.append(("info", "Portal zuletzt gesehen", f"{o['origin']} von {o['ip']}, {_when(o['last'])}"))
+        if not org.get("origins") and org.get("clients"):
+            c = org["clients"][0]
+            out.append(("info", "Letzte Anfrage", f"{c['ip']} ({c['browser'] or c['agent'][:30]}), {_when(c['last'])}"))
+    except PrintError as e:
+        out.append(("error", "LinPrint-Dienst", str(e)))
+    return out
+
+
+def check_url(url, timeout=6):
+    """DNS, TCP, TLS (Zertifikat) und HTTP eines Dienstes prüfen. Gibt [(Stufe, Bezeichnung, Detail)]."""
+    import http.client
+    u = urlparse(url if "://" in url else "https://" + url)
+    host, https = u.hostname or "", u.scheme == "https"
+    port = u.port or (443 if https else 80)
+    out = []
+    t = time.time()
+    try:
+        ips = list(dict.fromkeys(i[4][0] for i in socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)))
+        out.append(("ok", "DNS", f"{host} → {', '.join(ips[:3])} ({(time.time() - t) * 1000:.0f} ms)"))
+    except socket.gaierror as e:
+        return out + [("error", "DNS", f"{host} nicht auflösbar ({e.strerror}) – DNS-Server prüfen")]
+    ms = _tcp_ms(host, port, timeout)
+    if ms is None:
+        return out + [("error", "Verbindung", f"Port {port} nicht erreichbar – Firewall/Proxy?")]
+    out.append(("ok", "Verbindung", f"Port {port} in {ms:.0f} ms"))
+    ctx = ssl.create_default_context()
+    if https:
+        try:
+            with socket.create_connection((host, port), timeout=timeout) as s:
+                with ctx.wrap_socket(s, server_hostname=host) as tl:
+                    cert = tl.getpeercert()
+                    ver = tl.version()
+            exp = datetime.datetime.strptime(cert["notAfter"], "%b %d %H:%M:%S %Y %Z")
+            days = (exp - datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)).days
+            issuer = dict(x[0] for x in cert.get("issuer", ())).get("organizationName", "?")
+            out.append(("ok" if days > 14 else "warn", "Zertifikat", f"gültig, {ver}, Aussteller {issuer}, noch {days} Tage"))
+        except ssl.SSLCertVerificationError as e:
+            hint = " – evtl. SSL-Inspektion der Firewall (deren Zertifikat fehlt auf dem Pi)" if "self" in str(e) or "issuer" in str(e) else ""
+            out.append(("error", "Zertifikat", f"{e.verify_message}{hint}"))
+            ctx = ssl._create_unverified_context()
+        except (ssl.SSLError, OSError) as e:
+            out.append(("error", "TLS", str(e)))
+            return out
+    try:
+        cls = http.client.HTTPSConnection if https else http.client.HTTPConnection
+        conn = cls(host, port, timeout=timeout, **({"context": ctx} if https else {}))
+        t = time.time()
+        conn.request("GET", u.path or "/", headers={"User-Agent": f"LinPrint/{VERSION} (Verbindungstest)"})
+        r = conn.getresponse()
+        ms = (time.time() - t) * 1000
+        conn.close()
+        lvl = "ok" if r.status < 400 else ("warn" if r.status < 500 else "error")
+        loc = r.getheader("Location")
+        out.append((lvl, "HTTP", f"{r.status} {r.reason} in {ms:.0f} ms" + (f" → {loc[:60]}" if loc else "")))
+    except Exception as e:
+        out.append(("error", "HTTP", str(e)))
+    return out
+
+
+def net_checks(cfg):
+    out = []
+    gw_if, gw = default_route()
+    ifs = {e["name"]: e for e in net_interfaces()}
+    e = ifs.get(gw_if)
+    v4 = [a for a in (e or {}).get("addrs", []) if a["family"] == "inet"]
+    out.append(("ok" if v4 else "error", "Netzwerkkarte", f"{gw_if or '–'}: " + (", ".join(f"{a['ip']}/{a['prefix']}" for a in v4) or "keine IPv4-Adresse")))
+    if gw:
+        has_ping = bool(shutil.which("ping"))
+        rc = subprocess.call(["ping", "-c", "1", "-W", "2", gw], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
+            if has_ping else (0 if _tcp_ms(gw, 80) is not None or _tcp_ms(gw, 443) is not None else 1)
+        out.append(("ok" if rc == 0 else "warn", "Gateway / Router", f"{gw} " + (
+            "antwortet" if rc == 0 else "antwortet nicht auf Ping" if has_ping else "nicht per TCP 80/443 erreichbar (ping fehlt)")))
+    else:
+        out.append(("error", "Gateway / Router", "keine Standardroute"))
+    t = time.time()
+    try:
+        socket.getaddrinfo("github.com", 443)
+        out.append(("ok", "DNS-Auflösung", f"{', '.join(dns_servers()) or 'System'} ({(time.time() - t) * 1000:.0f} ms)"))
+    except socket.gaierror as e:
+        out.append(("error", "DNS-Auflösung", f"fehlgeschlagen ({e.strerror}) – DNS: {', '.join(dns_servers()) or '–'}"))
+    ms = _tcp_ms("github.com", 443, 4)
+    out.append(("ok" if ms is not None else "warn", "Internet (Updates)", f"github.com:443 in {ms:.0f} ms" if ms is not None else "nicht erreichbar"))
+    try:
+        r = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], capture_output=True, text=True, timeout=3)
+        out.append(("ok" if r.stdout.strip() == "yes" else "warn", "Uhrzeit synchronisiert",
+                    "ja" if r.stdout.strip() == "yes" else "nein – Zertifikatsprüfungen können fehlschlagen"))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if shutil.which("systemctl"):
+        av = _run(["systemctl", "is-active", "avahi-daemon"], timeout=5).stdout.decode().strip()
+        out.append(("ok" if av == "active" else "warn", "Bonjour (mDNS)", f"{socket.gethostname()}.local " + ("aktiv" if av == "active" else "aus")))
+    return out
+
+
 def cmd_test(cfg, args):
+    what = getattr(args, "what", None) or "print"
+    target = getattr(args, "target", None)
+    if what in ("api", "all"):
+        bad = run_checks("Druck-API (wie ein Arbeitsplatz)", api_checks(cfg))
+        if what == "api":
+            raise SystemExit(1 if bad else 0)
+    if what in ("net", "network", "connection", "all"):
+        bad = run_checks("Netzwerk & Internet", net_checks(cfg))
+        if what != "all":
+            raise SystemExit(1 if bad else 0)
+    if what in ("portal", "url", "all"):
+        targets = [target] if target and what != "all" else [t.strip() for t in cfg.get("diagnose", "targets", "").split(",") if t.strip()]
+        if not targets:
+            print(color("1", "Portale / Dienste"))
+            print("  Keine Adressen eingetragen. Einmal hinterlegen (mehrere mit Komma):")
+            print("    sudo linprint config set diagnose.targets https://portal.example.ch,https://labor.example.ch")
+            print("  Oder direkt testen: linprint test portal https://portal.example.ch\n")
+        bad = 0
+        for t in targets:
+            bad += run_checks(f"Dienst {t}", check_url(t))
+        if what != "all":
+            raise SystemExit(1 if bad else 0)
+        return
+    # --- Testdruck
+    printer = getattr(args, "printer", None) or target
     if args.file:
         with open(args.file, "rb") as f:
             data = f.read()
         kind = None if args.type == "auto" else args.type
     elif args.type == "zpl":
-        data, kind = make_test_zpl(args.printer or "label"), "zpl"
+        data, kind = make_test_zpl(printer or "label"), "zpl"
     else:
         data, kind = make_test_pdf(["LinPrint Testdruck", f"Host: {socket.gethostname()}",
                                     f"Zeit: {datetime.datetime.now():%d.%m.%Y %H:%M:%S}"]), "pdf"
+    if printer and args.type == "pdf" and not args.file:
+        raw = next((p for p in cfg.manual_printers() if p["name"] == printer), None)
+        if raw and raw.get("language") == "zpl":
+            data, kind = make_test_zpl(printer), "zpl"  # Zebra: Testetikett statt A4-Seite
     setup_logging(cfg, console=True)
-    job = print_document(cfg, data, kind=kind, printer=args.printer, copies=args.copies, source="cli")
-    print(f"OK – {job['message']}")
+    t = time.time()
+    job = print_document(cfg, data, kind=kind, printer=printer, copies=args.copies, source="cli")
+    print(f"{color('32', '✓')} Testdruck an {job['printer']} gesendet ({(time.time() - t) * 1000:.0f} ms) – {job['message']}"
+          + (f"  [{job['route']}]" if job.get("route") else ""))
+    if job.get("warning"):
+        warn(job["warning"])
+
+
+# --------------------------------------------------------------------------
+# show … – alles Wichtige für den Support unter einem Befehl
+# --------------------------------------------------------------------------
+
+SHOW_MAP = {
+    "printer": ["printer", "info"], "printers": ["printers"], "last": ["last"], "most": ["top"], "top": ["top"],
+    "cert": ["cert", "status"], "certificate": ["cert", "status"], "net": ["net", "show"], "network": ["net", "show"],
+    "ip": ["net", "show"], "ifconfig": ["net", "show"], "ports": ["port", "show"], "port": ["port", "show"],
+    "clients": ["stats", "--by", "client"], "endpoints": ["stats", "--by", "client"], "queue": ["queue"],
+    "stats": ["stats"], "config": ["config", "list"], "stations": ["station", "list"], "update": ["update", "--list"],
+    "version": ["version"], "portal": ["test", "api"],
+}
+
+
+def cmd_show(cfg, args):
+    what = (args.what or "").lower()
+    if what in ("system", "sys", "info"):
+        print(system_info_lines(cfg) + "\n")
+        return
+    if what not in SHOW_MAP:
+        print(color("1", "show – Übersicht für den Support"))
+        for k, d in (("printer NAME", "alles zu einem Drucker (Zebra, Netzwerk, Web-URL, Nutzung)"),
+                     ("last", "letzte Drucke – wann, wo, von wem"), ("most", "Analyse: meistgenutzte Drucker/PCs/Browser"),
+                     ("clients", "Etiketten pro Arbeitsplatz/PC"), ("cert", "Zertifikat und Browser-Vertrauen"),
+                     ("net", "Netzwerk (wie ifconfig)"), ("ports", "Ports und ob sie lauschen"), ("system", "CPU, RAM, Speicher"),
+                     ("queue", "Warteschlange"), ("config", "alle Einstellungen"), ("portal", "Druck-API wie ein Arbeitsplatz testen"),
+                     ("update", "verfügbare Versionen")):
+            print(f"   {color('38;5;208', ('show ' + k).ljust(20))} {d}")
+        return
+    argv = SHOW_MAP[what] + list(args.rest or [])
+    if what == "printer" and not args.rest:
+        argv = ["printers"]
+    os.environ["LINPRINT_NO_BANNER"] = "1"
+    main((["--root", args.root] if getattr(args, "root", None) else []) + ["-q"] + argv)
 
 
 # ==========================================================================
@@ -5672,17 +7580,28 @@ Zebra-Verwaltung
   linprint zebra calibrate Empfang     Medien kalibrieren
   linprint zebra settings Empfang --darkness 20 --speed 4
 
-Analyse (z.B. Anbindung an mednet)
+Analyse (z.B. Anbindung an ein Befundportal)
   sudo linprint capture on             Anfragen 60 Min. mitschneiden (ohne Patientendaten)
   linprint capture show                Mitschnitt anzeigen
+
+Support
+  linprint show printer Empfang        Alles zu einem Drucker (Zebra, IP, MAC, Web-URL, Nutzung)
+  linprint last                        Letzte Drucke – wann, welcher Drucker, welcher PC
+  linprint top                         Analyse: meistgenutzte Drucker, PCs, Browser, Stosszeiten
+  linprint ping Empfang                Drucker/IP/DNS-Namen anpingen inkl. Druckerports
+  linprint test api|net|portal|all     Druck-API, Netzwerk, Online-Portal testen
+  linprint cert                        Zertifikat und welche Browser ihm vertrauen
+  linprint net  ·  sudo linprint net set ip 192.168.1.50/24 --gateway 192.168.1.1
+  linprint port ·  sudo linprint port set web-https 8443
 
 Konto & Konfiguration
   sudo linprint passwd                 Admin-Benutzer/Passwort setzen
   linprint config list                 Alle Einstellungen mit Erklärung
   sudo linprint config set network.http_enabled false
 
-Dienst
+Dienst & Version
   sudo linprint service install|restart|stop    ·   linprint service status|logs
+  sudo linprint update  ·  update --list  ·  downgrade  ·  rollback  ·  uninstall
 
 Dokumentation: README.md  ·  LinPrint by adrithekid
 """
@@ -5706,17 +7625,20 @@ CMD_HELP = {
               "(queue.retry_seconds) und verwirft sie nach queue.max_age_minutes. Inhalte liegen nur im Arbeitsspeicher.",
               "  linprint queue\n  linprint queue retry\n  linprint queue redirect 3f2a9c01b7d4 Labor_ZD411\n  linprint queue clear"),
     "station": ("Drucker pro Arbeitsplatz: anhand der IP des druckenden PCs wird dessen Etiketten-/Dokumentdrucker gewählt, "
-                "wenn mednet keinen oder einen unbekannten Drucker schickt (mit --always immer).",
+                "wenn das Befundportal keinen oder einen unbekannten Drucker schickt (mit --always immer).",
                 "  linprint station clients\n  linprint station add Empfang 192.168.1.23 --label Empfang_ZD411\n"
                 "  linprint station add Labor 192.168.1.32/28 --label Labor_ZD410 --always\n  linprint station remove Empfang"),
     "stats": ("Gedruckte Etiketten pro Drucker (heute, 7/30 Tage, gesamt, Verlauf) und Zähler der Zebra-Drucker "
-              "(Druckkopf seit Einbau/Reinigung). Warnschwelle: stats.head_warn_km.", "  linprint stats"),
+              "(Druckkopf seit Einbau/Reinigung). Mit --by client pro Arbeitsplatz/PC (IP, DNS-Name, Browser). "
+              "Warnschwelle: stats.head_warn_km.",
+              "  linprint stats\n  linprint stats --by client\n  linprint stats --by client --printer Empfang --days 7"),
     "backup": ("Einstellungen, Drucker, Arbeitsplätze, Statistik und HTTPS-Zertifikat in einer Datei – für Hardwaretausch.",
                "  sudo linprint backup create\n  sudo linprint backup create /media/usb/praxis.tar.gz.enc --encrypt\n"
                "  sudo linprint backup restore linprint-backup-pi-20261210.tar.gz"),
-    "update": ("Prüft das GitHub-Release (update.repo) und installiert linprint.py inkl. Prüfsummenkontrolle; "
-               "die alte Version bleibt als linprint.py.bak.",
-               "  linprint update --check\n  sudo linprint update\n  sudo linprint config set update.repo ''      # Updates ausschalten"),
+    "update": ("Prüft das GitHub-Release (update.repo) und installiert linprint.py inkl. Prüfsummenkontrolle (mit "
+               "Fortschrittsbalken); die alte Version bleibt als linprint.py.bak.",
+               "  linprint update --check\n  linprint update --list\n  sudo linprint update\n  sudo linprint update --version 1.7.0\n"
+               "  sudo linprint rollback\n  sudo linprint config set update.repo ''      # Updates ausschalten"),
     "setup": ("Einrichtungsassistent: Admin-Konto, Druckersuche, Zertifikat, Firewall, Autostart.",
               "  sudo linprint setup\n  sudo linprint setup --advanced     # zusätzlich Ports/HTTP/HTTPS\n"
               "  sudo linprint setup --yes          # ohne Fragen, zufälliges Passwort"),
@@ -5751,9 +7673,48 @@ CMD_HELP = {
     "config": ("Einstellungen anzeigen und ändern (mit Prüfung der Werte).",
                "  linprint config list\n  linprint config get network.api_port_https\n"
                "  sudo linprint config set logging.level DEBUG\n  sudo linprint config set security.session_hours 8"),
-    "test": ("Testdruck senden.", "  linprint test --printer Empfang --type zpl\n  linprint test --printer Empfang --file etikett.pdf"),
-    "cert": ("HTTPS-Zertifikat neu erzeugen (z.B. nach IP-Wechsel).",
-             "  sudo linprint cert --trust\n  sudo linprint cert --trust --san drucker.praxis.local"),
+    "test": ("Testdruck senden oder Verbindungen testen: api = Druck-API wie ein Arbeitsplatz (HTTP/HTTPS, getPrinters, "
+             "CORS/Private-Network für Chrome/Edge, zuletzt gesehenes Portal); net = Gateway, DNS, Internet, Uhrzeit; "
+             "portal = DNS, Verbindung, Zertifikat und HTTP eines Online-Portals (diagnose.targets); all = alles.",
+             "  linprint test print Empfang\n  linprint test --printer Empfang --type zpl\n  linprint test --printer Empfang --file etikett.pdf\n"
+             "  linprint test api\n  linprint test net\n  linprint test portal https://portal.example.ch\n  linprint test all"),
+    "cert": ("HTTPS-Zertifikat: Gültigkeit, enthaltene Adressen, Fingerabdruck, ob Pi und Dienst es verwenden und welche "
+             "Browser/PCs ihm vertrauen (✓ vertraut, ! Warnung weggeklickt, ✗ abgelehnt – seit Dienststart). "
+             "Download für die PCs: http://PI:33600/linprint.crt",
+             "  linprint cert\n  linprint cert clients\n  sudo linprint cert renew\n"
+             "  sudo linprint cert renew --san drucker.praxis.local\n  linprint cert export --out /tmp/linprint.crt"),
+    "show": ("Alles Wichtige für den Support unter einem Befehl.",
+             "  linprint show printer Empfang\n  linprint show last\n  linprint show most\n  linprint show clients\n"
+             "  linprint show cert\n  linprint show net\n  linprint show ports"),
+    "printer": ("Alles zu einem Drucker auf einen Blick: Zebra-Modell, Firmware, Seriennummer, Zustand, Einstellungen, "
+                "IP, DNS-Name, MAC, Weboberfläche des Druckers (URL), Nutzung, letzter Druck, wer darauf druckt.",
+                "  linprint printer info Empfang\n  linprint printer ping Empfang\n  linprint printer test Empfang\n"
+                "  linprint printer web Empfang      # nur die URL der Drucker-Weboberfläche"),
+    "ping": ("Pingt einen Drucker (Name), eine IP oder einen DNS-Namen und prüft die Druckerports 9100, 80, 443, 631, 6101.",
+             "  linprint ping Empfang\n  linprint ping 192.168.1.40\n  linprint ping zd411-empfang.praxis.local -c 10"),
+    "last": ("Letzte Drucke aus dem Protokoll: wann, welcher Drucker, welcher Arbeitsplatz/PC, Erfolg oder Fehler.",
+             "  linprint last\n  linprint last -n 50\n  linprint last --printer Empfang\n  linprint last --client 192.168.1.23\n"
+             "  linprint last --errors"),
+    "top": ("Analyse: meistgenutzte Drucker, Arbeitsplätze/PCs (IP, DNS-Name, Browser), Portale, Benutzer und Stosszeiten.",
+            "  linprint top\n  linprint top --days 7\n  linprint top --printer Empfang"),
+    "net": ("Netzwerk anzeigen und ändern. Änderungen an IP/DHCP/DNS werden mit Sicherheitsnetz übernommen: ohne "
+            "Bestätigung kehren nach 120 s die alten Einstellungen zurück (NetworkManager oder dhcpcd).",
+            "  linprint net\n  linprint net test\n  sudo linprint net set ip 192.168.1.50/24 --gateway 192.168.1.1 --dns 192.168.1.1\n"
+            "  sudo linprint net set dhcp\n  sudo linprint net set dns 192.168.1.1,1.1.1.1\n"
+            "  sudo linprint net set hostname praxis-drucker\n  sudo linprint net confirm\n  sudo linprint net rollback"),
+    "ifconfig": ("Netzwerkkarten mit Zustand, MAC, IPv4/IPv6 (DHCP/fest), Geschwindigkeit, Datenmenge; Gateway, DNS, Hostname.",
+                 "  linprint ifconfig"),
+    "ipconfig": ("Wie ifconfig.", "  linprint ipconfig"),
+    "port": ("Ports der Druck-API und Weboberfläche anzeigen (lauscht? Firewall offen?) und ändern "
+             "(prüft Belegung, öffnet die Firewall, startet den Dienst neu).",
+             "  linprint port\n  sudo linprint port set web-https 8443\n  sudo linprint port set api-http 33598"),
+    "downgrade": ("Ältere Version von GitHub installieren (mit Warnung). Einstellungen, Drucker und Statistik bleiben erhalten.",
+                  "  sudo linprint downgrade\n  sudo linprint downgrade 1.7.0"),
+    "rollback": ("Zur zuletzt installierten Version zurück (linprint.py.bak) – ohne Internet. Nochmals ausführen = wieder vorwärts.",
+                 "  sudo linprint rollback"),
+    "uninstall": ("Entfernt LinPrint vollständig – mit deutlicher Warnung, Angebot einer Sicherung und Bestätigung durch "
+                  "Eintippen von DEINSTALLIEREN. CUPS-Drucker und Pakete bleiben.",
+                  "  sudo linprint uninstall\n  sudo linprint uninstall --keep-data\n  sudo linprint uninstall --yes --purge   # ohne Fragen (NinjaOne)"),
     "firewall": ("Ports in ufw/firewalld freigeben.", "  sudo linprint firewall"),
     "fix-permissions": ("Dateirechte für den Dienst-Benutzer reparieren.", "  sudo linprint fix-permissions"),
     "run": ("Dienst im Vordergrund starten (wird von systemd verwendet).", "  linprint run"),
@@ -5792,10 +7753,10 @@ def build_parser():
     ap.add_argument("--version", action="version", version=f"{NAME} {VERSION} by {AUTHOR}", help="Version anzeigen")
     sub = ap.add_subparsers(dest="cmd", metavar="BEFEHL", title="Befehle")
 
-    def add(name, short):
+    def add(name, short, aliases=()):
         desc, ex = CMD_HELP.get(name, (short, ""))
         return _german(sub.add_parser(name, help=short, description=desc, formatter_class=fmt, add_help=False,
-                                      epilog=("Beispiele:\n" + ex) if ex else None))
+                                      aliases=list(aliases), epilog=("Beispiele:\n" + ex) if ex else None))
 
     p = add("setup", "Einrichtungsassistent")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfragen (zufälliges Passwort)")
@@ -5818,8 +7779,47 @@ def build_parser():
     p.add_argument("--label", help="Etikettendrucker")
     p.add_argument("--document", help="Dokumentdrucker")
     p.add_argument("--always", action="store_true", help="auch verwenden, wenn ein anderer Drucker angefragt wird")
-    p = add("stats", "Statistik pro Drucker und Druckkopf-Laufleistung")
+    p = add("stats", "Statistik pro Drucker/Arbeitsplatz und Druckkopf-Laufleistung")
     p.add_argument("--no-odometer", action="store_true", help="Zebra-Zähler nicht abfragen")
+    p.add_argument("--by", choices=["printer", "client"], default="printer", help="printer (Standard) oder client = pro Arbeitsplatz/PC")
+    p.add_argument("--printer", help="nur dieser Drucker (bei --by client)")
+    p.add_argument("--days", type=int, default=30, help="Zeitraum in Tagen (bei --by client, Standard 30)")
+    p = add("top", "Analyse: meistgenutzte Drucker, PCs, Browser, Stosszeiten", aliases=["analyse", "most"])
+    p.add_argument("--days", type=int, default=30, help="Zeitraum in Tagen (Standard 30)")
+    p.add_argument("--printer", help="nur dieser Drucker")
+    p.add_argument("--limit", type=int, default=10, help="Anzahl Einträge pro Liste")
+    p = add("last", "Letzte Drucke: wann, welcher Drucker, von welchem PC")
+    p.add_argument("-n", type=int, default=15, help="Anzahl Einträge (Standard 15)")
+    p.add_argument("--printer", help="nur dieser Drucker")
+    p.add_argument("--client", help="nur dieser PC (IP oder Arbeitsplatz)")
+    p.add_argument("--errors", action="store_true", help="nur Fehler")
+    p = add("printer", "Alles zu einem Drucker: Zebra-Infos, Netzwerk, Web-URL, Nutzung")
+    p.add_argument("action", nargs="?", default="info", choices=["info", "ping", "test", "web"])
+    p.add_argument("name", nargs="?", help="Name des Druckers")
+    p.add_argument("--type", default="pdf", choices=["pdf", "zpl"], help=argparse.SUPPRESS)
+    p = add("ping", "Drucker, IP oder DNS-Namen anpingen (inkl. Druckerports)")
+    p.add_argument("target", help="Druckername, IP oder DNS-Name")
+    p.add_argument("-c", "--count", type=int, default=4, help="Anzahl Pings (Standard 4)")
+    p = add("net", "Netzwerk anzeigen/ändern (IP, DHCP, DNS, Hostname) und testen")
+    p.add_argument("action", nargs="?", default="show", choices=["show", "set", "confirm", "rollback", "test"])
+    p.add_argument("values", nargs="*", metavar="ip|dhcp|dns|hostname WERT")
+    p.add_argument("--gateway", help="Gateway/Router bei 'set ip'")
+    p.add_argument("--dns", help="DNS-Server, kommagetrennt")
+    p.add_argument("--netmask", help="Subnetzmaske, falls nicht als /24 angegeben")
+    p.add_argument("--iface", help="Schnittstelle (Standard: die mit der Standardroute)")
+    p.add_argument("--timeout", type=int, default=120, help="Sekunden bis zur automatischen Rückkehr (Standard 120)")
+    p.add_argument("--no-rollback", action="store_true", help="ohne automatische Rückkehr (nicht empfohlen)")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
+    for alias in ("ifconfig", "ipconfig"):
+        add(alias, "Netzwerkkarten, IP, Gateway, DNS anzeigen (= net show)")
+    p = add("port", "Ports anzeigen/ändern")
+    p.add_argument("action", nargs="?", default="show", choices=["show", "set"])
+    p.add_argument("name", nargs="?", help="api-http, api-https, web-http, web-https")
+    p.add_argument("port", nargs="?", help="neuer Port")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
+    p = add("show", "Übersicht für den Support (show printer NAME, show last, show most …)")
+    p.add_argument("what", nargs="?", help="printer, last, most, clients, cert, net, ports, system, queue, config, portal, update")
+    p.add_argument("rest", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     p = add("backup", "Sicherung erstellen/wiederherstellen")
     p.add_argument("action", choices=["create", "restore"])
     p.add_argument("file", nargs="?", help="Datei (create: Zielpfad, restore: Sicherungsdatei)")
@@ -5834,6 +7834,19 @@ def build_parser():
     p.add_argument("action", nargs="?", default="show", choices=["show", "test"])
     p = add("update", "Neue Version von GitHub installieren")
     p.add_argument("--check", action="store_true", help="nur prüfen, nicht installieren")
+    p.add_argument("--list", action="store_true", help="alle veröffentlichten Versionen anzeigen")
+    p.add_argument("--version", help="bestimmte Version installieren (auch ältere = Downgrade)")
+    p.add_argument("--force", action="store_true", help="auch dieselbe Version neu installieren")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
+    p = add("downgrade", "Ältere Version von GitHub installieren")
+    p.add_argument("version", nargs="?", help="z.B. 1.7.0 (ohne: Auswahl anzeigen)")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
+    p = add("rollback", "Zur vorherigen Version zurück (linprint.py.bak)")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
+    p = add("uninstall", "LinPrint entfernen (mit Warnung und Sicherung)")
+    p.add_argument("--purge", action="store_true", default=None, help="auch Einstellungen, Statistik, Zertifikat und Logs löschen")
+    p.add_argument("--keep-data", dest="purge", action="store_false", help="Einstellungen und Statistik behalten")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfragen (z.B. NinjaOne)")
     add("doctor", "Installation prüfen")
     p = add("passwd", "Admin-Konto setzen/ändern")
     p.add_argument("--user", help="Benutzername")
@@ -5883,10 +7896,17 @@ def build_parser():
     p.add_argument("action", choices=["on", "off", "status", "show"])
     p.add_argument("--minutes", type=int, default=60, help="Dauer bei 'on' (Standard 60)")
     p.add_argument("--lines", type=int, default=50, help="Anzahl Einträge bei 'show'")
-    p = add("test", "Testdruck senden")
+    p = add("test", "Testdruck, Druck-API, Netzwerk und Portale testen")
+    p.add_argument("what", nargs="?", default="print", metavar="print|api|net|portal|all",
+                   help="print (Standard), api, net, portal, all")
+    p.add_argument("target", nargs="?", help="Drucker (print) oder Adresse (portal)")
     p.add_argument("--printer"); p.add_argument("--type", default="pdf", choices=["pdf", "zpl", "svg", "raw", "auto"])
     p.add_argument("--file"); p.add_argument("--copies", type=int, default=1)
-    p = add("cert", "HTTPS-Zertifikat erzeugen")
+    p = add("cert", "HTTPS-Zertifikat: Status, Browser-Vertrauen, neu erstellen")
+    p.add_argument("action", nargs="?", choices=["status", "renew", "trust", "clients", "export"],
+                   help="status (Standard), renew, trust, clients, export")
+    p.add_argument("--out", help="bei 'export': Zieldatei")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
     p.add_argument("--trust", action="store_true", help="im System-Trust-Store eintragen")
     p.add_argument("--days", type=int, default=3650)
     p.add_argument("--san", action="append", help="zusätzlicher Hostname/IP")
@@ -5901,12 +7921,25 @@ def build_parser():
 
 
 SHELL_HELP = [
-    ("status", "Status anzeigen"), ("printers", "Drucker und ihr Zustand"), ("queue", "Druckwarteschlange"),
-    ("reprint", "Aufträge erneut drucken"), ("test --printer NAME --type zpl", "Testetikett"),
-    ("zebra status NAME", "Zebra im Detail"), ("discover -i", "Drucker suchen und hinzufügen"),
-    ("station list", "Drucker pro Arbeitsplatz"), ("stats", "Statistik und Druckkopf"), ("doctor", "Installation prüfen"),
-    ("service logs", "Live-Protokoll (Strg+C beendet)"), ("system", "Maschine: CPU, RAM, Speicher, Netzwerk"), ("help BEFEHL", "Hilfe zu einem Befehl"),
-    ("sudo BEFEHL", "Befehl mit Admin-Rechten"), ("clear", "Bildschirm leeren"), ("exit", "Konsole verlassen"),
+    ("Drucker", None),
+    ("status", "Status anzeigen"), ("printers", "Drucker und ihr Zustand"), ("show printer NAME", "alles zu einem Drucker inkl. Web-URL"),
+    ("ping NAME|IP", "Drucker/IP anpingen inkl. Druckerports"), ("test print NAME", "Testdruck"),
+    ("queue", "Druckwarteschlange"), ("reprint", "Aufträge erneut drucken"), ("zebra calibrate NAME", "Zebra kalibrieren"),
+    ("discover -i", "Drucker suchen und hinzufügen"), ("station list", "Drucker pro Arbeitsplatz"),
+    ("Auswertung", None),
+    ("last", "letzte Drucke (wann, welcher Drucker, welcher PC)"), ("top", "meistgenutzte Drucker, PCs, Browser"),
+    ("stats --by client", "Etiketten pro Arbeitsplatz/PC"), ("stats", "Statistik und Druckkopf"),
+    ("Diagnose", None),
+    ("test api", "Druck-API wie ein Arbeitsplatz testen"), ("test net", "Gateway, DNS, Internet"),
+    ("test portal URL", "Online-Portal: DNS, Zertifikat, HTTP"), ("cert", "Zertifikat und Browser-Vertrauen"),
+    ("doctor", "Installation prüfen"), ("service logs", "Live-Protokoll (Strg+C beendet)"),
+    ("System & Netzwerk", None),
+    ("ifconfig", "Netzwerkkarten, IP, Gateway, DNS"), ("sudo net set ip|dhcp|dns|hostname", "Netzwerk ändern (mit Rückkehr)"),
+    ("port", "Ports anzeigen · sudo port set …"), ("system", "CPU, RAM, Speicher"),
+    ("sudo update · rollback · uninstall", "Version verwalten"),
+    ("Konsole", None),
+    ("help BEFEHL", "Hilfe zu einem Befehl"), ("sudo BEFEHL", "Befehl mit Admin-Rechten"),
+    ("clear", "Bildschirm leeren"), ("exit", "Konsole verlassen"),
 ]
 
 
@@ -5991,7 +8024,10 @@ def system_info_lines(cfg):
 def _shell_help():
     print(color("1", "  Befehle") + color("2", "  (ohne „linprint“ davor)"))
     for c, d in SHELL_HELP:
-        print(f"   {color('38;5;208', c.ljust(34))} {d}")
+        if d is None:
+            print(color("1;38;5;110", f"\n   {c}"))
+        else:
+            print(f"   {color('38;5;208', c.ljust(36))} {d}")
     print()
 
 
@@ -6095,6 +8131,7 @@ CLI_AUDIT = {  # Befehl → Aktion im Audit-Log (nur ändernde Befehle, nur mit 
     "capture": "SETTINGS_CHANGED", "motd": "SETTINGS_CHANGED", "firewall": "SETTINGS_CHANGED",
     "cert": "SETTINGS_CHANGED", "setup": "SETTINGS_CHANGED", "service": "SETTINGS_CHANGED",
     "queue": "QUEUE_ACTION", "backup": "BACKUP_RESTORED", "update": "UPDATE_INSTALLED",
+    "downgrade": "UPDATE_INSTALLED", "net": "SETTINGS_CHANGED", "port": "SETTINGS_CHANGED",
 }
 
 
@@ -6146,18 +8183,25 @@ def main(argv=None):
         "status": lambda: cmd_status(cfg, args), "motd": lambda: cmd_motd(cfg, args),
         "queue": lambda: cmd_queue(cfg, args), "station": lambda: cmd_station(cfg, args),
         "stats": lambda: cmd_stats(cfg, args), "backup": lambda: cmd_backup(cfg, args),
-        "update": lambda: cmd_update(cfg, args),
+        "update": lambda: cmd_update(cfg, args), "downgrade": lambda: cmd_downgrade(cfg, args),
+        "rollback": lambda: cmd_rollback(cfg, args), "uninstall": lambda: cmd_uninstall(cfg, args),
+        "net": lambda: cmd_net(cfg, args), "ifconfig": lambda: print_net(cfg), "ipconfig": lambda: print_net(cfg),
+        "port": lambda: cmd_port(cfg, args), "ping": lambda: cmd_ping(cfg, args), "printer": lambda: cmd_printer(cfg, args),
+        "last": lambda: cmd_last(cfg, args), "top": lambda: cmd_top(cfg, args), "analyse": lambda: cmd_top(cfg, args),
+        "most": lambda: cmd_top(cfg, args), "show": lambda: cmd_show(cfg, args),
         "reprint": lambda: cmd_reprint(cfg, args), "sdcard": lambda: cmd_sdcard(cfg, args), "alerts": lambda: cmd_alerts(cfg, args),
         "firewall": lambda: cmd_firewall(cfg, args), "fix-permissions": lambda: cmd_fix_permissions(cfg, args),
     }
     cli_action = CLI_AUDIT.get(args.cmd)
     if args.cmd == "config" and not (len(args.args) >= 2 and args.args[0] != "get"):
         cli_action = None  # nur Änderungen protokollieren
-    if args.cmd in ("service", "capture", "sdcard", "motd", "queue", "station", "backup", "zebra") and \
-            getattr(args, "action", "") in ("status", "list", "show", "clients", "create", "info", "logs"):
+    if args.cmd in ("service", "capture", "sdcard", "motd", "queue", "station", "backup", "zebra", "net", "port") and \
+            getattr(args, "action", "") in ("status", "list", "show", "clients", "create", "info", "logs", "test"):
         cli_action = None
     cli_user = "cli:" + (os.environ.get("SUDO_USER") or getpass.getuser())
-    if (args.cmd == "default" and not (args.label or args.document)) or (args.cmd == "update" and args.check):
+    if (args.cmd == "default" and not (args.label or args.document)) or \
+            (args.cmd == "update" and (args.check or args.list)) or (args.cmd == "cert" and args.action in (None, "status", "clients", "export")
+                                                                      and not (args.trust or args.san)):
         cli_action = None
     cli_details = {k: v for k, v in vars(args).items() if k not in ("root", "quiet", "cmd", "args") and v not in (None, False, [])}
     if args.cmd == "config" and cli_action:

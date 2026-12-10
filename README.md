@@ -115,9 +115,10 @@ sucht und richtet man Drucker ein, überwacht sie (Papier leer, Druckkopf offen 
 | 🏢 **Optional CUPS** | Büro-/Dokumentdrucker (driverless IPP Everywhere oder mit Treiber) |
 | 📥 **Warteschlange** | Ist ein Drucker kurz weg (Strom, Netzwerk, Kabel), wartet der Auftrag und wird automatisch erneut gesendet – in der richtigen Reihenfolge, nur im Arbeitsspeicher, mit Ablaufzeit |
 | 🖥️ **Drucker pro Arbeitsplatz** | Jeder PC druckt auf „seinen“ Drucker, erkannt an der IP-Adresse – per Weboberfläche oder `linprint station` |
-| 📊 **Statistik** | Gedruckte Etiketten pro Drucker und Tag, Druckkopf-Laufleistung direkt aus dem Zebra (seit Einbau/Reinigung) |
+| 📊 **Statistik** | Gedruckte Etiketten pro Drucker und Tag, Druckkopf-Laufleistung direkt aus dem Zebra (seit Einbau/Reinigung); ab 1.8 auch **pro Arbeitsplatz/PC** (IP, DNS-Name, Browser, Portal, Benutzer) und Stosszeiten |
+| 🧑‍🔧 **Support-Konsole** | `show printer`, `last`, `top`, `ping`, `ifconfig`, `test api/net/portal`, `cert` – alles für den Support ohne Weboberfläche; Netzwerk (IP/DHCP/DNS/Hostname) und Ports mit Sicherheitsnetz änderbar |
 | 💾 **Sicherung** | Einstellungen, Drucker, Arbeitsplätze und Zertifikat als eine (optional verschlüsselte) Datei – für Hardwaretausch |
-| ⬆️ **Update per Knopfdruck** | Hinweis, wenn auf GitHub eine neue Version liegt; Installation mit Prüfsummenkontrolle |
+| ⬆️ **Update per Knopfdruck** | Hinweis, wenn auf GitHub eine neue Version liegt; Installation mit Prüfsummenkontrolle und Fortschrittsbalken; Downgrade, Rollback und Deinstallation mit Warnung |
 | 🔁 **Erneut drucken** | Letzte Aufträge auf demselben oder einem anderen Drucker nochmals drucken – Inhalte nur kurz im Arbeitsspeicher (Standard 10 Min.) |
 | 👁️ **Vorschau** | PDF/SVG so ansehen, wie sie beim Zebra ankommen (Auflösung, Grösse in mm) – ohne Papier |
 | 🩹 **Statusprüfung** | Vor jedem Druck wird der Zebra gefragt; „Papier leer“, „Deckel offen“ usw. stehen im Auftrag, optional hält LinPrint den Auftrag zurück |
@@ -193,7 +194,8 @@ cd LinPrint
 sudo bash install.sh
 ```
 
-Der Installer zeigt den LinPrint-Schriftzug und fragt nach der **Installationsart**:
+Der Installer zeigt den LinPrint-Schriftzug, ganz unten einen Fortschrittsbalken in Prozent
+(`Installation [=========>      ]  58%  (7/12)`) und fragt nach der **Installationsart**:
 
 | Art | Was passiert |
 |---|---|
@@ -205,7 +207,7 @@ Danach listet er alle Einstellungen auf und arbeitet die Schritte als Checkliste
 ```
  Installationsart:            Standard
  Installationsordner:         /opt/linprint
- Druck-API (mednet):          33598 (HTTP + HTTPS)
+ Druck-API (Befundportal):          33598 (HTTP + HTTPS)
  Weboberfläche:               https :33601 · http :33600
  …
  ✓ System geprüft: Debian GNU/Linux 12 (bookworm) (arm64)
@@ -316,13 +318,22 @@ linprint zebra --help      # dasselbe
 | `linprint remove-printer NAME` | Drucker entfernen |
 | `linprint default [--label NAME] [--document NAME]` | Standarddrucker anzeigen/setzen |
 | `linprint zebra AKTION NAME` | Zebra verwalten (siehe unten) |
-| `linprint test --printer NAME [--type zpl\|pdf] [--file DATEI]` | Testdruck |
+| `linprint test print NAME` · `test --printer NAME [--type zpl\|pdf] [--file DATEI]` | Testdruck |
+| `linprint test api\|net\|portal [URL]\|all` | Druck-API, Netzwerk, Online-Portal testen |
+| `linprint show printer NAME\|last\|most\|clients\|cert\|net\|ports\|system` | Support-Übersicht |
+| `linprint printer info\|ping\|test\|web NAME` | Alles zu einem Drucker (Zebra, IP, MAC, DNS, Web-URL, Nutzung) |
+| `linprint ping NAME\|IP\|DNS-NAME [-c N]` | Ping inkl. Druckerports 9100/80/443/631/6101 |
+| `linprint last [-n N] [--printer NAME] [--client IP] [--errors]` | Letzte Drucke (wann, wo, von wem) |
+| `linprint top [--days N] [--printer NAME]` | Analyse: meistgenutzte Drucker, PCs, Browser, Stosszeiten |
+| `linprint ifconfig` · `linprint net [test]` | Netzwerk anzeigen / testen |
+| `sudo linprint net set ip\|dhcp\|dns\|hostname …` · `net confirm\|rollback` | Netzwerk ändern (mit automatischer Rückkehr) |
+| `linprint port` · `sudo linprint port set NAME PORT` | Ports anzeigen/ändern |
 | `linprint config [list \| get KEY \| set KEY WERT]` | Konfiguration |
 | `linprint add-cups NAME URI [--model everywhere]` | CUPS-Drucker anlegen |
 | `linprint drivers SUCHBEGRIFF` | CUPS-Treiber suchen |
 | `sudo linprint service install\|uninstall\|start\|stop\|restart` | Dienst verwalten |
 | `linprint service status\|logs` | Dienststatus / Live-Log |
-| `sudo linprint cert --trust [--san NAME]` | HTTPS-Zertifikat neu erstellen |
+| `linprint cert [clients\|export]` · `sudo linprint cert renew [--san NAME]` | Zertifikat: Status, Browser-Vertrauen, neu erstellen |
 | `sudo linprint firewall` | Ports in ufw/firewalld freigeben |
 | `sudo linprint fix-permissions` | Dateirechte reparieren |
 | `sudo linprint capture on\|off` · `linprint capture show` | Mitschnitt-Modus (Anfragen analysieren, ohne Patientendaten) |
@@ -330,9 +341,11 @@ linprint zebra --help      # dasselbe
 | `sudo linprint motd on\|off` | Status beim SSH-Login anzeigen |
 | `linprint queue [retry\|delete\|clear\|redirect] [ID] [DRUCKER]` | Druckwarteschlange |
 | `linprint station [list\|add\|remove\|clients]` | Drucker pro Arbeitsplatz |
-| `linprint stats` | Statistik und Druckkopf-Laufleistung |
+| `linprint stats [--by client] [--printer NAME] [--days N]` | Statistik pro Drucker bzw. pro Arbeitsplatz/PC, Druckkopf-Laufleistung |
 | `sudo linprint backup create [DATEI] [--encrypt]` · `restore DATEI` | Sicherung |
-| `linprint update --check` · `sudo linprint update` | Update von GitHub |
+| `linprint update --check\|--list` · `sudo linprint update [--version X.Y.Z]` | Update von GitHub (mit Fortschrittsbalken) |
+| `sudo linprint downgrade [VERSION]` · `sudo linprint rollback` | Ältere Version · zurück zur vorherigen |
+| `sudo linprint uninstall [--keep-data\|--purge] [--yes]` | Deinstallieren (Warnung, Sicherung, Bestätigung) |
 | `linprint reprint [ID] [--printer NAME]` | Liste der wiederholbaren Aufträge bzw. erneut drucken |
 | `linprint alerts [test]` | Benachrichtigungen anzeigen / Testmeldung senden |
 | `linprint sdcard` · `sudo linprint sdcard on\|off` | SD-Karten-Schutz anzeigen/schalten |
@@ -344,6 +357,43 @@ Befehle ohne „linprint“ eingeben (Tab ergänzt), `help` zeigt die Übersicht
 
 Bei einzelnen Befehlen (`linprint status` usw.) erscheinen oben Schriftzug und Status. Abschalten: `-q`,
 Umgebungsvariable `LINPRINT_NO_BANNER=1` oder `sudo linprint config set general.cli_banner false`.
+
+### Support-Konsole (ab 1.8)
+
+Für Supporter ist die Konsole das wichtigste Werkzeug: alle Infos ohne Weboberfläche, per SSH oder NinjaOne.
+
+```bash
+linprint show printer Empfang     # Modell, Firmware, Seriennummer, Zustand, IP, DNS-Name, MAC,
+                                  # Weboberfläche des Zebra (http://IP/), Nutzung, letzter Druck, wer druckt
+linprint last                     # Letzter Druck: 11.12.2026 09:14:02 (vor 3 Min) → Empfang von Empfang-PC
+linprint top --days 7             # meistgenutzte Drucker, PCs (IP, DNS-Name, Browser), Portale, Stosszeiten
+linprint ping Empfang             # Ping + Druckerports; auch IP oder DNS-Name
+linprint test api                 # Druck-API wie ein Arbeitsplatz: HTTP/HTTPS, getPrinters, CORS/Private-Network
+linprint test net                 # Gateway, DNS, Internet, Uhrzeit, Bonjour
+linprint test portal https://portal.example.ch   # DNS, Verbindung, Zertifikat (erkennt SSL-Inspektion), HTTP
+linprint cert                     # Zertifikat + welche Browser/PCs ihm vertrauen (✓ / ! Warnung weggeklickt / ✗)
+linprint ifconfig                 # Netzwerkkarten, IP (DHCP/fest), MAC, Gateway, DNS
+```
+
+Portale für `linprint test portal` einmal hinterlegen:
+`sudo linprint config set diagnose.targets https://portal.example.ch,https://labor.example.ch`.
+Welches Portal zuletzt gedruckt hat, zeigt `linprint test api` (aus dem `Origin` der Anfragen).
+
+**Netzwerk ändern mit Sicherheitsnetz** – nötig ist NetworkManager (Raspberry Pi OS ab Bookworm) oder dhcpcd:
+
+```bash
+sudo linprint net set ip 192.168.1.50/24 --gateway 192.168.1.1 --dns 192.168.1.1
+sudo linprint net set dhcp
+sudo linprint net set dns 192.168.1.1,1.1.1.1
+sudo linprint net set hostname praxis-drucker
+sudo linprint net confirm      # innerhalb von 120 s bestätigen – sonst kehren die alten Einstellungen zurück
+```
+
+Die Änderung läuft unabhängig von der SSH-Sitzung weiter; bricht die Verbindung ab, mit der neuen IP neu
+verbinden und `net confirm` ausführen. Nach einem IP- oder Namenswechsel `linprint cert` prüfen.
+
+**Ports ändern:** `sudo linprint port set web-https 8443` prüft, ob der Port frei ist, öffnet die
+Firewall und startet den Dienst neu. Die Druck-API (33598/33599) nur ändern, wenn das Portal angepasst wird.
 
 ### Druckwarteschlange
 
@@ -419,9 +469,9 @@ sudo linprint config set security.api_allow "192.168.1.0/24"           # Praxisn
 sudo linprint config set security.api_allow "192.168.1.23, empfang-pc"  # einzelne PCs
 ```
 
-Da mednet im Browser des Praxis-PCs läuft, sind die **PCs der Arbeitsplätze** freizugeben (nicht ein
-mednet-Server). Andere Geräte erhalten HTTP 403. Die Weboberfläche und `/health` sind davon nicht
-betroffen. In der Weboberfläche gibt es dazu den Schalter **Nur HTTPS** – vorher in mednet die
+Da das Befundportal im Browser des Praxis-PCs läuft, sind die **PCs der Arbeitsplätze** freizugeben (nicht ein
+Portal-Server). Andere Geräte erhalten HTTP 403. Die Weboberfläche und `/health` sind davon nicht
+betroffen. In der Weboberfläche gibt es dazu den Schalter **Nur HTTPS** – vorher im Befundportal die
 Adresse auf `https://…:33599` umstellen, sonst wird nicht mehr gedruckt.
 
 ### SD-Karte schonen
@@ -444,6 +494,18 @@ sind die Logs leer** – für die Fehlersuche bei Bedarf vorübergehend ausschal
 Die Weboberfläche gibt es auf Deutsch, Französisch, Italienisch und Englisch. Umschalten oben rechts (wird
 im Browser gemerkt) oder auf der Anmeldeseite; die Voreinstellung für alle: `general.UI_LANGUAGE`.
 Die Texte stehen in `tools/i18n_source.py`; nach Änderungen `python3 tools/i18n_source.py` ausführen.
+
+### Statistik pro Arbeitsplatz
+
+Viele Praxen haben nur einen Etikettendrucker – interessant ist dann, **von welchem PC** wie viel gedruckt
+wird. Die Statistik in der Weboberfläche hat dafür die Ansicht **Arbeitsplätze / PCs** (Filter nach
+Drucker und Zeitraum, Suche): Arbeitsplatz, IP, DNS-Name, Browser bzw. Programm, Portal, Benutzer,
+Drucker, Etiketten, Aufträge, letzter Druck. Nicht zugeordnete PCs lassen sich direkt einem Arbeitsplatz
+zuordnen. In der Konsole: `linprint stats --by client [--printer NAME]` und `linprint top`.
+
+Der **Benutzer** erscheint nur, wenn das druckende Programm ihn mitschickt (Parameter `user` oder Header
+`X-User`) – den Windows-Benutzer eines Browsers kann der Pi nicht sehen. Gespeichert werden nur Zähler und
+Metadaten, nie Druckinhalte. Die Endpunkt-Statistik beginnt mit Version 1.8.
 
 ### Statistik und Druckkopf
 
@@ -671,8 +733,12 @@ SVG oder ZPL (als Text, Base64 oder `data:`-URL).
 LinPrint erstellt ein selbstsigniertes Zertifikat für `localhost`, den Hostnamen,
 `hostname.local` und alle IP-Adressen des Pi.
 
+Download ohne Anmeldung (enthält keinen privaten Schlüssel): **`http://PI:33600/linprint.crt`**
+– oder in der Weboberfläche unter *HTTPS-Zertifikat & Browser*. Welche PCs dem Zertifikat schon vertrauen,
+zeigen `linprint cert` und dieselbe Karte in der Weboberfläche.
+
 ```bash
-# Zertifikat vom Pi holen
+# alternativ per scp
 scp pi@linprint.local:/opt/linprint/config/https/server.crt linprint.crt
 ```
 
@@ -684,7 +750,7 @@ scp pi@linprint.local:/opt/linprint/config/https/server.crt linprint.crt
 | Linux | nach `/usr/local/share/ca-certificates/` kopieren, `sudo update-ca-certificates` |
 | Firefox | eigener Zertifikatsspeicher: *Einstellungen → Zertifikate → Importieren* (oder `security.enterprise_roots.enabled`) |
 
-Nach einer IP-Änderung des Pi: `sudo linprint cert --trust` und das neue Zertifikat verteilen.
+Nach einer IP-Änderung des Pi: `linprint cert` zeigt fehlende Adressen; `sudo linprint cert renew` und das neue Zertifikat verteilen.
 
 ## Betrieb auf dem Raspberry Pi
 
@@ -761,8 +827,12 @@ Installer änderbar). Es prüft alle 12 Stunden das neueste Release – dabei wi
 von GitHub abgefragt, es werden keine Daten gesendet – und zeigt einen Hinweis in der Weboberfläche.
 
 ```bash
-linprint update --check      # nach neuer Version suchen
-sudo linprint update         # installieren
+linprint update --check            # nach neuer Version suchen
+linprint update --list             # alle veröffentlichten Versionen
+sudo linprint update               # neueste installieren (mit Fortschrittsbalken)
+sudo linprint update --version 1.8.0
+sudo linprint downgrade            # ältere Version auswählen (mit Warnung)
+sudo linprint rollback             # ohne Internet zurück zu linprint.py.bak (nochmals = wieder vorwärts)
 sudo linprint config set update.repo ''    # Updates ausschalten
 ```
 
@@ -775,8 +845,20 @@ Prüfsumme, Syntax und Versionsnummer kontrolliert; die alte Version bleibt als 
 > Releases nur mit Anmeldung). Bei einem privaten Repository Updates per `git pull && sudo bash update.sh`.
 
 ```bash
-sudo bash uninstall.sh     # fragt nach, ob Konfiguration und Logs ebenfalls gelöscht werden
+sudo linprint uninstall              # Warnung, Sicherung anbieten, Bestätigung durch Eintippen von DEINSTALLIEREN
+sudo linprint uninstall --keep-data  # Einstellungen und Statistik behalten
+sudo linprint uninstall --yes --purge   # ohne Fragen, alles löschen (z.B. über NinjaOne)
+sudo bash uninstall.sh               # dasselbe aus dem Download-Ordner
 ```
+
+### Docker?
+
+LinPrint läuft bewusst **ohne Docker** direkt als systemd-Dienst (Raspberry Pi OS, Debian, Ubuntu): es ist
+eine einzige Python-Datei ohne Abhängigkeiten, braucht USB-Drucker, Bonjour/SNMP-Suche im LAN, CUPS,
+Firewall und – ab 1.8 – Netzwerk-Einstellungen des Pi (IP, DNS, Hostname). In einem Container müsste
+all das mit `--network host`, `--privileged` und Gerätefreigaben wieder geöffnet werden; Netzwerk-
+und Firewall-Änderungen wären trotzdem nicht möglich. Für den Einsatz als eigene Box bringt Docker
+deshalb keinen Vorteil.
 
 ## Fehlerbehebung
 
