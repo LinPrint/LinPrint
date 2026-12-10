@@ -1,0 +1,30 @@
+# Hängt beim Tag v* (per git push oder „Draft a new release“ im Browser) linprint.py und Prüfsumme ans Release.
+# LinPrint-Installationen mit update.repo finden es automatisch (Weboberfläche → Update).
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version prüfen
+        run: |
+          V=$(grep -m1 '^VERSION = ' linprint.py | cut -d'"' -f2)
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME passt nicht zu VERSION $V in linprint.py"; exit 1; }
+      - name: Tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Prüfsumme
+        run: sha256sum linprint.py > linprint.py.sha256
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 --title "LinPrint $GITHUB_REF_NAME" --generate-notes
+          fi
