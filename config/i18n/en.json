@@ -355,6 +355,7 @@
   "Änderungen": "Changes",
   "Jetzt aktualisieren": "Update now",
   "LinPrint ist aktuell.": "LinPrint is up to date.",
+  "Auf GitHub ist noch kein Release veröffentlicht – die installierte Version ist aktuell.": "No release has been published on GitHub yet – the installed version is up to date.",
   "Wird installiert…": "Installing…",
   "Update installieren? Der Druckdienst ist dabei einige Sekunden nicht erreichbar.": "Install update? The print service will be unavailable for a few seconds.",
   "Ansicht: Einfach": "View: Simple",

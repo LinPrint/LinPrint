@@ -355,6 +355,7 @@
   "Änderungen": "Modifications",
   "Jetzt aktualisieren": "Mettre à jour maintenant",
   "LinPrint ist aktuell.": "LinPrint est à jour.",
+  "Auf GitHub ist noch kein Release veröffentlicht – die installierte Version ist aktuell.": "Aucune version n’a encore été publiée sur GitHub – la version installée est à jour.",
   "Wird installiert…": "Installation…",
   "Update installieren? Der Druckdienst ist dabei einige Sekunden nicht erreichbar.": "Installer la mise à jour ? Le service d'impression sera indisponible quelques secondes.",
   "Ansicht: Einfach": "Vue : simple",
