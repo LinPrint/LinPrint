@@ -1,0 +1,396 @@
+#!/usr/bin/env bash
+# LinPrint – Installer (Raspberry Pi OS, Debian, Ubuntu)                      by adrithekid
+#
+#   sudo bash install.sh                 Auswahl: Standard oder Erweitert
+#   sudo bash install.sh --yes           Standard-Installation ohne Fragen
+#   sudo bash install.sh --advanced      direkt in den erweiterten Modus
+#   sudo bash install.sh --verbose       alle Ausgaben live anzeigen (Fehlersuche)
+#   sudo bash install.sh --with-cups     zusätzlich CUPS für Büro-/Dokumentdrucker
+set -Eeuo pipefail
+
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LP_VERSION="$(grep -m1 '^VERSION = ' "$SRC/linprint.py" 2>/dev/null | cut -d'"' -f2 || echo '?')"
+LOG="/var/log/linprint-install.log"
+MODE=""; VERBOSE=0; CUPS_ARG=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -y|--yes)      MODE=standard ;;
+    -a|--advanced) MODE=advanced ;;
+    -v|--verbose)  VERBOSE=1 ;;
+    --with-cups)   CUPS_ARG=yes ;;
+    --no-cups)     CUPS_ARG=no ;;
+    -h|--help)     sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unbekannte Option: $1 (Hilfe: bash install.sh --help)" >&2; exit 1 ;;
+  esac; shift
+done
+
+# ------------------------------------------------------------------- Darstellung
+TTY=0; [[ -t 1 ]] && TTY=1
+if [[ $TTY -eq 1 ]]; then
+  OR=$'\e[38;5;208m'; GN=$'\e[1;92m'; RD=$'\e[01;31m'; YW=$'\e[33m'; BL=$'\e[36m'; LB=$'\e[38;5;110m'
+  BD=$'\e[1m'; DM=$'\e[2m'; UL=$'\e[4m'; CL=$'\e[0m'; EL=$'\e[K'
+else
+  OR= GN= RD= YW= BL= LB= BD= DM= UL= CL= EL=
+fi
+CM="${GN}✓${CL}"; CROSS="${RD}✗${CL}"; WARN="${YW}!${CL}"
+SPIN_PID=""; CUR_STEP=""
+
+banner() {
+  [[ $TTY -eq 1 ]] && clear
+  local cols; cols=$(tput cols 2>/dev/null || echo 80)
+  if [[ $TTY -eq 1 && "${LANG:-}${LC_ALL:-}" == *[Uu][Tt][Ff]* && $cols -ge 101 ]]; then
+    echo
+    printf '%b\n' '\e[38;5;208m╭───────────────────────────────────────────────────────────────────────────────────────────────────╮\e[0m'
+    printf '%b\n' '\e[38;5;208m│\e[0m                                                                                                   \e[38;5;208m│\e[0m'
+    printf '%b\n' '\e[38;5;208m│\e[0m  \e[38;5;252m█▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕\e[0m    \e[38;5;255m█\e[38;5;255m█\e[38;5;244m╗      \e[38;5;255m█\e[38;5;255m█\e[38;5;244m╗ \e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;244m╗   \e[38;5;255m█\e[38;5;255m█\e[38;5;244m╗ \e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;130m╗  \e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;130m╗  \e[38;5;220m█\e[38;5;220m█\e[38;5;130m╗ \e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;130m╗   \e[38;5;220m█\e[38;5;220m█\e[38;5;130m╗ \e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;220m█\e[38;5;130m╗ \e[0m \e[38;5;208m│\e[0m'
+    printf '%b\n' '\e[38;5;208m│\e[0m  \e[38;5;252m█▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕\e[0m    \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║      \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;244m╗  \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;214m█\e[38;5;214m█\e[38;5;130m╔\e[38;5;130m═\e[38;5;130m═\e[38;5;214m█\e[38;5;214m█\e[38;5;130m╗ \e[38;5;214m█\e[38;5;214m█\e[38;5;130m╔\e[38;5;130m═\e[38;5;130m═\e[38;5;214m█\e[38;5;214m█\e[38;5;130m╗ \e[38;5;214m█\e[38;5;214m█\e[38;5;130m║ \e[38;5;214m█\e[38;5;214m█\e[38;5;214m█\e[38;5;214m█\e[38;5;130m╗  \e[38;5;214m█\e[38;5;214m█\e[38;5;130m║ \e[38;5;130m╚\e[38;5;130m═\e[38;5;130m═\e[38;5;214m█\e[38;5;214m█\e[38;5;130m╔\e[38;5;130m═\e[38;5;130m═\e[38;5;130m╝ \e[0m \e[38;5;208m│\e[0m'
+    printf '%b\n' '\e[38;5;208m│\e[0m  \e[38;5;252m█▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕\e[0m    \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║      \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;255m█\e[38;5;255m█\e[38;5;244m╔\e[38;5;255m█\e[38;5;255m█\e[38;5;244m╗ \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;208m█\e[38;5;208m█\e[38;5;208m█\e[38;5;208m█\e[38;5;208m█\e[38;5;208m█\e[38;5;130m╔\e[38;5;130m╝ \e[38;5;208m█\e[38;5;208m█\e[38;5;208m█\e[38;5;208m█\e[38;5;208m█\e[38;5;208m█\e[38;5;130m╔\e[38;5;130m╝ \e[38;5;208m█\e[38;5;208m█\e[38;5;130m║ \e[38;5;208m█\e[38;5;208m█\e[38;5;130m╔\e[38;5;208m█\e[38;5;208m█\e[38;5;130m╗ \e[38;5;208m█\e[38;5;208m█\e[38;5;130m║    \e[38;5;208m█\e[38;5;208m█\e[38;5;130m║    \e[0m \e[38;5;208m│\e[0m'
+    printf '%b\n' '\e[38;5;208m│\e[0m  \e[38;5;252m█▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕\e[0m    \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║      \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║\e[38;5;244m╚\e[38;5;255m█\e[38;5;255m█\e[38;5;244m╗\e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;208m█\e[38;5;208m█\e[38;5;130m╔\e[38;5;130m═\e[38;5;130m═\e[38;5;130m═\e[38;5;130m╝  \e[38;5;208m█\e[38;5;208m█\e[38;5;130m╔\e[38;5;130m═\e[38;5;130m═\e[38;5;208m█\e[38;5;208m█\e[38;5;130m╗ \e[38;5;208m█\e[38;5;208m█\e[38;5;130m║ \e[38;5;208m█\e[38;5;208m█\e[38;5;130m║\e[38;5;130m╚\e[38;5;208m█\e[38;5;208m█\e[38;5;130m╗\e[38;5;208m█\e[38;5;208m█\e[38;5;130m║    \e[38;5;208m█\e[38;5;208m█\e[38;5;130m║    \e[0m \e[38;5;208m│\e[0m'
+    printf '%b\n' '\e[38;5;208m│\e[0m  \e[38;5;252m█▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕\e[0m    \e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;244m╗ \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;244m╚\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;202m█\e[38;5;202m█\e[38;5;130m║      \e[38;5;202m█\e[38;5;202m█\e[38;5;130m║  \e[38;5;202m█\e[38;5;202m█\e[38;5;130m║ \e[38;5;202m█\e[38;5;202m█\e[38;5;130m║ \e[38;5;202m█\e[38;5;202m█\e[38;5;130m║ \e[38;5;130m╚\e[38;5;202m█\e[38;5;202m█\e[38;5;202m█\e[38;5;202m█\e[38;5;130m║    \e[38;5;202m█\e[38;5;202m█\e[38;5;130m║    \e[0m \e[38;5;208m│\e[0m'
+    printf '%b\n' '\e[38;5;208m│\e[0m  \e[38;5;252m█▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕\e[0m    \e[38;5;244m╚\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m╝ \e[38;5;244m╚\e[38;5;244m═\e[38;5;244m╝ \e[38;5;244m╚\e[38;5;244m═\e[38;5;244m╝  \e[38;5;244m╚\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m╝ \e[38;5;130m╚\e[38;5;130m═\e[38;5;130m╝      \e[38;5;130m╚\e[38;5;130m═\e[38;5;130m╝  \e[38;5;130m╚\e[38;5;130m═\e[38;5;130m╝ \e[38;5;130m╚\e[38;5;130m═\e[38;5;130m╝ \e[38;5;130m╚\e[38;5;130m═\e[38;5;130m╝  \e[38;5;130m╚\e[38;5;130m═\e[38;5;130m═\e[38;5;130m═\e[38;5;130m╝    \e[38;5;130m╚\e[38;5;130m═\e[38;5;130m╝    \e[0m \e[38;5;208m│\e[0m'
+    printf '%b\n' '\e[38;5;208m│\e[0m                                                                                                   \e[38;5;208m│\e[0m'
+    local sub="Etiketten-Druckdienst für Zebra & CUPS" right="v${LP_VERSION} · by adrithekid" dig="    4 711202 617019 2    "
+    local gap=$(( 99 - 2 - ${#dig} - 4 - ${#sub} - ${#right} - 2 ))
+    printf '%b│%b  %b%s%b    %b%s%b%*s%b%s%b  %b│%b\n' "$OR" "$CL" $'\e[38;5;244m' "$dig" "$CL" "$BD" "$sub" "$CL" "$gap" "" $'\e[38;5;244m' "$right" "$CL" "$OR" "$CL"
+    printf '%b╰%s╯%b\n\n' "$OR" "$(printf '─%.0s' $(seq 1 99))" "$CL"
+  elif [[ $TTY -eq 1 && "${LANG:-}${LC_ALL:-}" == *[Uu][Tt][Ff]* ]]; then
+    echo
+    printf '%b\n' '  \e[38;5;255m██\e[38;5;244m╗      \e[38;5;255m██\e[38;5;244m╗ \e[38;5;255m███\e[38;5;244m╗   \e[38;5;255m██\e[38;5;244m╗ \e[38;5;220m██████\e[38;5;130m╗  \e[38;5;220m██████\e[38;5;130m╗  \e[38;5;220m██\e[38;5;130m╗ \e[38;5;220m███\e[38;5;130m╗   \e[38;5;220m██\e[38;5;130m╗ \e[38;5;220m████████\e[38;5;130m╗\e[0m'
+    printf '%b\n' '  \e[38;5;255m██\e[38;5;244m║      \e[38;5;255m██\e[38;5;244m║ \e[38;5;255m████\e[38;5;244m╗  \e[38;5;255m██\e[38;5;244m║ \e[38;5;214m██\e[38;5;130m╔══\e[38;5;214m██\e[38;5;130m╗ \e[38;5;214m██\e[38;5;130m╔══\e[38;5;214m██\e[38;5;130m╗ \e[38;5;214m██\e[38;5;130m║ \e[38;5;214m████\e[38;5;130m╗  \e[38;5;214m██\e[38;5;130m║ \e[38;5;130m╚══\e[38;5;214m██\e[38;5;130m╔══╝\e[0m'
+    printf '%b\n' '  \e[38;5;255m██\e[38;5;244m║      \e[38;5;255m██\e[38;5;244m║ \e[38;5;255m██\e[38;5;244m╔\e[38;5;255m██\e[38;5;244m╗ \e[38;5;255m██\e[38;5;244m║ \e[38;5;208m██████\e[38;5;130m╔╝ \e[38;5;208m██████\e[38;5;130m╔╝ \e[38;5;208m██\e[38;5;130m║ \e[38;5;208m██\e[38;5;130m╔\e[38;5;208m██\e[38;5;130m╗ \e[38;5;208m██\e[38;5;130m║    \e[38;5;208m██\e[38;5;130m║\e[0m'
+    printf '%b\n' '  \e[38;5;255m██\e[38;5;244m║      \e[38;5;255m██\e[38;5;244m║ \e[38;5;255m██\e[38;5;244m║╚\e[38;5;255m██\e[38;5;244m╗\e[38;5;255m██\e[38;5;244m║ \e[38;5;208m██\e[38;5;130m╔═══╝  \e[38;5;208m██\e[38;5;130m╔══\e[38;5;208m██\e[38;5;130m╗ \e[38;5;208m██\e[38;5;130m║ \e[38;5;208m██\e[38;5;130m║╚\e[38;5;208m██\e[38;5;130m╗\e[38;5;208m██\e[38;5;130m║    \e[38;5;208m██\e[38;5;130m║\e[0m'
+    printf '%b\n' '  \e[38;5;255m███████\e[38;5;244m╗ \e[38;5;255m██\e[38;5;244m║ \e[38;5;255m██\e[38;5;244m║ ╚\e[38;5;255m████\e[38;5;244m║ \e[38;5;202m██\e[38;5;130m║      \e[38;5;202m██\e[38;5;130m║  \e[38;5;202m██\e[38;5;130m║ \e[38;5;202m██\e[38;5;130m║ \e[38;5;202m██\e[38;5;130m║ ╚\e[38;5;202m████\e[38;5;130m║    \e[38;5;202m██\e[38;5;130m║\e[0m'
+    printf '%b\n' '  \e[38;5;244m╚══════╝ \e[38;5;244m╚═╝ \e[38;5;244m╚═╝  ╚═══╝ \e[38;5;130m╚═╝      \e[38;5;130m╚═╝  ╚═╝ \e[38;5;130m╚═╝ \e[38;5;130m╚═╝  ╚═══╝    \e[38;5;130m╚═╝\e[0m'
+    printf '  %b━━━%b━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%b\n' "$OR" $'\e[38;5;240m' "$CL"
+    printf '  %bEtiketten-Druckdienst für Zebra & CUPS%b              %bInstaller v%s · by adrithekid%b\n\n' "$BD" "$CL" "$DM" "$LP_VERSION" "$CL"
+  else
+    cat <<'EOF'
+
+  _    _      ___     _     _
+ | |  (_)_ _ | _ \_ _(_)_ _| |_
+ | |__| | ' \|  _/ '_| | ' \  _|
+ |____|_|_||_|_| |_| |_|_||_\__|
+EOF
+    echo "  Etiketten-Druckdienst für Zebra & CUPS · Installer v${LP_VERSION} · by adrithekid"; echo
+  fi
+}
+
+spinner() {
+  local frames='/-\|' i=0
+  while :; do printf '\r %s%s%s %s%s' "$YW" "${frames:i++%4:1}" "$CL" "${YW}$1${CL}" "$EL"; sleep 0.12; done
+}
+msg_info() {
+  CUR_STEP="$1"; echo "=== $1" >>"$LOG"
+  if [[ $TTY -eq 1 && $VERBOSE -eq 0 ]]; then spinner "$1" & SPIN_PID=$!; disown; else echo " … $1"; fi
+}
+stop_spinner() { if [[ -n "$SPIN_PID" ]]; then kill "$SPIN_PID" 2>/dev/null || true; SPIN_PID=""; printf '\r%s' "$EL"; fi; }
+keep() { [[ -n "$CL" ]] && echo "${1//$CL/$CL$2}" || echo "$1"; }   # Farbe nach Hervorhebungen fortsetzen
+msg_ok()   { stop_spinner; printf '\r %s %s%s%s%s\n' "$CM" "$GN" "$(keep "$1" "$GN")" "$CL" "$EL"; CUR_STEP=""; }
+msg_warn() { stop_spinner; printf '\r %s %s%s%s%s\n' "$WARN" "$YW" "$1" "$CL" "$EL"; CUR_STEP=""; }
+msg_fail() { stop_spinner; printf '\r %s %s%s%s%s\n' "$CROSS" "$RD" "$1" "$CL" "$EL"; CUR_STEP=""; }
+
+# Befehl ausführen – Ausgabe ins Protokoll (bei --verbose zusätzlich auf den Bildschirm)
+LAST_CMD=""
+run() { LAST_CMD="$*"; if [[ $VERBOSE -eq 1 ]]; then "$@" 2>&1 | tee -a "$LOG"; else "$@" >>"$LOG" 2>&1; fi; }
+lp()  { LAST_CMD="linprint $*"; LINPRINT_ROOT="$TARGET" python3 "$TARGET/linprint.py" "$@"; }
+
+# Fehler nicht verschlucken: Schritt, Befehl und die letzten Zeilen der Ausgabe anzeigen
+on_error() {
+  local code=$? line=$1 cmd=$2
+  [[ "$cmd" == *'"$@"'* && -n "$LAST_CMD" ]] && cmd="$LAST_CMD"
+  stop_spinner
+  [[ -n "$CUR_STEP" ]] && printf '\r %s %s%s%s%s\n' "$CROSS" "$RD" "$CUR_STEP" "$CL" "$EL"
+  echo
+  echo " ${RD}[FEHLER]${CL} Zeile $line, Exit-Code $code: ${BD}${cmd}${CL}"
+  if [[ -s "$LOG" ]]; then
+    echo " ${DM}Letzte Ausgabe:${CL}"
+    grep -v '^=== ' "$LOG" | tail -n 12 | sed "s/^/   ${DM}│${CL} /"
+  fi
+  echo
+  [[ -n "${HINT:-}" ]] && echo " ${YW}Tipp:${CL} $HINT"
+  echo " Vollständiges Protokoll: ${BD}$LOG${CL}"
+  echo " Erneut versuchen mit allen Ausgaben: ${BD}sudo bash install.sh --verbose${CL}"
+  exit "$code"
+}
+exec 3>&1
+trap 'on_error $LINENO "$BASH_COMMAND" >&3 2>&3' ERR
+trap 'stop_spinner; echo; echo " ${YW}Abgebrochen.${CL}"; exit 130' INT
+
+# ------------------------------------------------------------------- Eingaben
+ask() {  # ask VAR "Frage" Standard [validator]
+  local __v="$1" q="$2" def="$3" val="${4:-}" a
+  while :; do
+    read -rp "   ${LB}${q}${CL} [${BD}${def}${CL}]: " a || exit 130
+    a="${a:-$def}"
+    if [[ -z "$val" ]] || $val "$a"; then printf -v "$__v" '%s' "$a"; return; fi
+  done
+}
+ask_yn() {  # ask_yn VAR "Frage" ja|nein
+  local __v="$1" q="$2" def="$3" a
+  while :; do
+    read -rp "   ${LB}${q}${CL} [${BD}${def}${CL}]: " a || exit 130
+    case "${a:-$def}" in [jJyY]*) printf -v "$__v" ja; return ;; [nN]*) printf -v "$__v" nein; return ;; esac
+  done
+}
+is_port() { [[ "$1" =~ ^[0-9]+$ && "$1" -ge 1 && "$1" -le 65535 ]] || { echo "     ${RD}Port 1–65535${CL}"; return 1; }; }
+is_path() { [[ "$1" == /* && "$1" != *" "* ]] || { echo "     ${RD}absoluter Pfad ohne Leerzeichen${CL}"; return 1; }; }
+is_user() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || { echo "     ${RD}nur Buchstaben, Ziffern, . _ -${CL}"; return 1; }; }
+is_repo() { [[ -z "$1" || "$1" == "-" || "$1" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "     ${RD}Format NAME/REPO oder leer${CL}"; return 1; }; }
+is_lang() { [[ "$1" =~ ^(de|en|fr|it)$ ]] || { echo "     ${RD}de, en, fr oder it${CL}"; return 1; }; }
+is_level(){ [[ "$1" =~ ^(DEBUG|INFO|WARNING|ERROR)$ ]] || { echo "     ${RD}DEBUG, INFO, WARNING oder ERROR${CL}"; return 1; }; }
+
+# ------------------------------------------------------------------- Start
+banner
+[[ $EUID -eq 0 ]] || { echo " ${CROSS} Bitte mit sudo starten:  ${BD}sudo bash install.sh${CL}"; exit 1; }
+[[ -f "$SRC/linprint.py" ]] || { echo " ${CROSS} linprint.py nicht gefunden – bitte im LinPrint-Ordner ausführen."; exit 1; }
+command -v apt-get >/dev/null || { echo " ${CROSS} Nur für Debian-basierte Systeme (Raspberry Pi OS, Debian, Ubuntu)."; exit 1; }
+
+if [[ -f /etc/systemd/system/linprint.service && -f /opt/linprint/linprint.py ]]; then
+  echo " ${BL}LinPrint ist bereits installiert → Update wird durchgeführt.${CL}"; echo
+  exec bash "$SRC/update.sh" /opt/linprint
+fi
+
+. /etc/os-release 2>/dev/null || true
+ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)               # eine Quelle für die Architektur
+HW=$({ tr -d '\0' </proc/device-tree/model; } 2>/dev/null || true)      # z.B. Raspberry Pi 4 Model B
+SYS="${PRETTY_NAME:-Linux} (${ARCH})${HW:+ · $HW}"
+ROOTDEV=$(findmnt -n -o SOURCE / 2>/dev/null || true); ROOTDEV=$(readlink -f "$ROOTDEV" 2>/dev/null || echo "$ROOTDEV")
+case "$ROOTDEV" in *mmcblk*) STORAGE="SD-Karte" ;; /dev/sd*|/dev/nvme*|/dev/vd*) STORAGE="SSD/Festplatte" ;; *) STORAGE="unbekannt" ;; esac
+: >"$LOG"; chmod 600 "$LOG"
+echo " ${DM}System: ${SYS}${CL}"
+echo
+
+# Standardwerte
+TARGET=/opt/linprint; CUPS=nein; HTTPS=ja; TLS_AUTO=ja
+API_HTTP=33598; API_HTTPS=33599; WEB_HTTP=33600; WEB_HTTPS=33601
+ADMIN_USER=admin; ADMIN_PW=""; FIREWALL=ja; MOTD=ja; SEARCH=ja; UPDATE_REPO="LinPrint/LinPrint"; UI_LANG=de; LOGLEVEL=INFO
+SDPROT=nein; [[ "$STORAGE" == "SD-Karte" ]] && SDPROT=ja        # SSD: nicht nötig
+[[ "$CUPS_ARG" == yes ]] && CUPS=ja
+
+if [[ -z "$MODE" ]]; then
+  if [[ ! -t 0 ]]; then MODE=standard; else
+    echo " ${BD}Installationsart wählen${CL}"
+    echo "   ${OR}1${CL}) Standard    ${DM}empfohlene Einstellungen, keine weiteren Fragen${CL}"
+    echo "   ${OR}2${CL}) Erweitert   ${DM}Ordner, Ports, HTTPS, Konto, Firewall … selbst festlegen${CL}"
+    echo "   ${OR}3${CL}) Abbrechen"
+    while :; do read -rp "   Auswahl [${BD}1${CL}]: " a || exit 130
+      case "${a:-1}" in 1) MODE=standard; break ;; 2) MODE=advanced; break ;; 3) echo " Abgebrochen."; exit 0 ;; esac; done
+    echo
+  fi
+fi
+
+if [[ "$MODE" == advanced ]]; then
+  echo " ${BD}Erweiterte Einstellungen${CL} ${DM}(Enter übernimmt den Vorschlag)${CL}"
+  ask TARGET "Installationsordner" "$TARGET" is_path
+  [[ -z "$CUPS_ARG" ]] && ask_yn CUPS "CUPS für Büro-/Dokumentdrucker installieren? (j/n)" nein
+  ask_yn HTTPS "HTTPS aktivieren (empfohlen)? (j/n)" ja
+  ask API_HTTP "Druck-API Port (HTTP, mednet/med2print: 33598)" "$API_HTTP" is_port
+  [[ $HTTPS == ja ]] && ask API_HTTPS "Druck-API Port (HTTPS)" "$API_HTTPS" is_port
+  [[ $HTTPS == ja ]] && ask_yn TLS_AUTO "HTTP und HTTPS auf demselben Port erkennen (wie med2print)? (j/n)" ja
+  ask WEB_HTTP "Weboberfläche Port (HTTP)" "$WEB_HTTP" is_port
+  [[ $HTTPS == ja ]] && ask WEB_HTTPS "Weboberfläche Port (HTTPS)" "$WEB_HTTPS" is_port
+  ask ADMIN_USER "Admin-Benutzername" "$ADMIN_USER" is_user
+  while :; do
+    read -rsp "   ${LB}Admin-Passwort${CL} [${BD}zufällig erzeugen${CL}]: " p1 || exit 130; echo
+    [[ -z "$p1" ]] && break
+    if [[ ${#p1} -lt 8 ]]; then echo "     ${RD}mindestens 8 Zeichen${CL}"; continue; fi
+    read -rsp "   ${LB}Passwort wiederholen${CL}: " p2 || exit 130; echo
+    [[ "$p1" == "$p2" ]] && { ADMIN_PW="$p1"; break; } || echo "     ${RD}stimmt nicht überein${CL}"
+  done
+  ask_yn FIREWALL "Ports in der Firewall (ufw/firewalld) freigeben? (j/n)" ja
+  ask_yn SEARCH "Nach der Installation Zebra-Drucker suchen? (j/n)" ja
+  ask_yn MOTD "Status beim SSH-Login anzeigen? (j/n)" ja
+  ask_yn SDPROT "SD-Karte schonen – Logs im Arbeitsspeicher (erkannt: ${STORAGE})? (j/n)" "$SDPROT"
+  ask UPDATE_REPO "GitHub-Repository für Updates (- = aus)" "$UPDATE_REPO" is_repo
+  [[ "$UPDATE_REPO" == "-" ]] && UPDATE_REPO=""
+  ask UI_LANG "Sprache Weboberfläche (de/fr/it/en)" "$UI_LANG" is_lang
+  ask LOGLEVEL "Protokollstufe (DEBUG/INFO/WARNING/ERROR)" "$LOGLEVEL" is_level
+  echo
+fi
+[[ ! -t 0 ]] && SEARCH=nein
+
+# ------------------------------------------------------------------- Zusammenfassung
+show() { local l="${1:+$1:}"; printf ' %s%s%*s%s %s%s%s%s\n' "$LB" "$l" $((28 - ${#l})) "" "$CL" "$BD$OR" "" "$2" "$CL"; }
+show "Installationsart"        "$([[ $MODE == advanced ]] && echo Erweitert || echo Standard)"
+show "Installationsordner"     "$TARGET"
+show "Druck-API (mednet)"      "$API_HTTP$([[ $TLS_AUTO == ja && $HTTPS == ja ]] && echo ' (HTTP + HTTPS)')"
+[[ $HTTPS == ja ]] && show "Druck-API HTTPS" "$API_HTTPS"
+show "Weboberfläche"           "$([[ $HTTPS == ja ]] && echo "https :$WEB_HTTPS · http :$WEB_HTTP" || echo "http :$WEB_HTTP")"
+show "HTTPS"                   "$HTTPS"
+show "CUPS (Dokumentdrucker)"  "$CUPS"
+show "Admin-Konto"             "$ADMIN_USER ($([[ -n $ADMIN_PW ]] && echo 'eigenes Passwort' || echo 'zufälliges Passwort'))"
+show "Firewall freigeben"      "$FIREWALL"
+show "Drucker suchen"          "$SEARCH"
+show "Status beim SSH-Login"   "$MOTD"
+show "SD-Karte schonen"        "$SDPROT (erkannt: $STORAGE)"
+show "Updates von GitHub"      "${UPDATE_REPO:-aus}"
+show "Sprache · Protokoll"     "$UI_LANG · $LOGLEVEL"
+echo
+if [[ "$MODE" == advanced ]]; then
+  read -rp " ${BD}Mit diesen Einstellungen installieren?${CL} [${BD}J${CL}/n]: " a || exit 130
+  [[ "${a:-j}" =~ ^[jJyY] ]] || { echo " Abgebrochen – nichts verändert."; exit 0; }
+else
+  echo " ${BL}LinPrint wird mit den obigen Standard-Einstellungen installiert${CL}"
+fi
+
+# ------------------------------------------------------------------- Installation
+msg_info "System wird geprüft"
+msg_ok "System geprüft: ${SYS}"
+
+msg_info "Netzwerk wird geprüft"
+IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+if [[ -n "$IP" ]]; then msg_ok "Netzwerk verbunden: ${BL}${IP}${CL}"; else msg_warn "Keine IP-Adresse gefunden"; fi
+# Server der eigenen Paketquellen (Debian, Ubuntu, Raspberry Pi OS, Mint …) statt fester Namen prüfen
+APT_HOST=$(grep -rhE '^[[:space:]]*[^#[:space:]].*https?://' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null \
+           | grep -oE 'https?://[^/ ]+' | sed -E 's#https?://##' | grep -v '^localhost' | head -1)
+APT_HOST=${APT_HOST:-deb.debian.org}
+if getent hosts "$APT_HOST" >/dev/null 2>&1; then
+  msg_ok "DNS-Auflösung funktioniert ${DM}(${APT_HOST})${CL}"
+elif getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1; then
+  msg_warn "Paketserver ${APT_HOST} nicht auflösbar, andere Namen schon – Paketquellen prüfen"
+else
+  msg_fail "DNS-Auflösung fehlgeschlagen (${APT_HOST}) – Paketinstallation wird vermutlich scheitern"
+fi
+
+# Läuft gerade eine andere Paketinstallation (z.B. automatische Updates)? Dann bis 10 Minuten warten.
+apt_busy() { pgrep -x apt-get >/dev/null || pgrep -x apt >/dev/null || pgrep -x dpkg >/dev/null || pgrep -x aptitude >/dev/null \
+             || pgrep -f '/usr/bin/unattended-upgrad[e]( |$)' >/dev/null || pgrep -f 'apt[.]systemd[.]dail[y]' >/dev/null; }  # [x]: findet sich nicht selbst
+if apt_busy; then
+  msg_info "Warte auf eine andere Paketinstallation (z.B. automatische Updates)"
+  WAITED=0
+  while apt_busy && [[ $WAITED -lt 600 ]]; do sleep 5; WAITED=$((WAITED + 5)); done
+  if apt_busy; then msg_warn "Andere Paketinstallation läuft noch – versuche es trotzdem"; else msg_ok "Andere Paketinstallation beendet (${WAITED} s gewartet)"; fi
+fi
+APT_LOCK=(-o DPkg::Lock::Timeout=300)
+
+HINT="Internetverbindung und DNS prüfen (ping ${APT_HOST:-deb.debian.org}), dann erneut starten."
+msg_info "Paketlisten werden aktualisiert"
+export DEBIAN_FRONTEND=noninteractive
+run apt-get "${APT_LOCK[@]}" update
+msg_ok "Paketlisten aktualisiert"
+
+PKGS=(python3 openssl poppler-utils librsvg2-bin avahi-daemon avahi-utils curl)
+HINT="Eine andere Paketinstallation läuft evtl. noch (unattended-upgrades) – kurz warten und erneut starten."
+msg_info "Abhängigkeiten werden installiert"
+run apt-get "${APT_LOCK[@]}" install -y "${PKGS[@]}"
+run systemctl enable --now avahi-daemon || true
+msg_ok "Abhängigkeiten installiert ${DM}(python3, poppler, librsvg, avahi)${CL}"
+if [[ $CUPS == ja ]]; then
+  msg_info "CUPS wird installiert"
+  run apt-get "${APT_LOCK[@]}" install -y cups cups-client
+  run systemctl enable --now cups || true
+  msg_ok "CUPS installiert"
+fi
+HINT=""
+
+msg_info "Python wird geprüft"
+PYV=$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,8) else 1)' || { HINT="Python 3.8 oder neuer nötig."; false; }
+msg_ok "Python ${PYV}"
+
+msg_info "Dateien werden kopiert"
+install -d -m 750 "$TARGET" "$TARGET/config" "$TARGET/config/https" "$TARGET/config/i18n" "$TARGET/logs"
+install -m 755 "$SRC/linprint.py" "$TARGET/linprint.py"
+[[ -f "$SRC/README.md" ]] && install -m 644 "$SRC/README.md" "$TARGET/README.md"
+cp -n "$SRC/config/i18n/"*.json "$TARGET/config/i18n/" 2>/dev/null || true
+[[ -f "$TARGET/config/printer.conf" ]] || echo "[]" > "$TARGET/config/printer.conf"
+cat > /usr/local/bin/linprint <<EOF
+#!/bin/sh
+LINPRINT_ROOT="$TARGET" exec python3 "$TARGET/linprint.py" "\$@"
+EOF
+chmod 755 /usr/local/bin/linprint
+msg_ok "LinPrint ${LP_VERSION} nach ${BL}${TARGET}${CL} kopiert, Befehl ${BD}linprint${CL} eingerichtet"
+
+msg_info "Einstellungen werden gespeichert"
+export LINPRINT_NO_BANNER=1
+run lp config set network.https_enabled "$([[ $HTTPS == ja ]] && echo true || echo false)"
+run lp config set network.tls_autodetect "$([[ $TLS_AUTO == ja ]] && echo true || echo false)"
+run lp config set network.api_port_http "$API_HTTP"
+run lp config set network.web_port_http "$WEB_HTTP"
+run lp config set network.api_port_https "$API_HTTPS"
+run lp config set network.web_port_https "$WEB_HTTPS"
+run lp config set general.UI_LANGUAGE "$UI_LANG"
+run lp config set logging.level "$LOGLEVEL"
+run lp config set update.repo "$UPDATE_REPO"
+msg_ok "Einstellungen gespeichert ${DM}(${TARGET}/linprint.ini)${CL}"
+
+msg_info "Admin-Konto wird angelegt"
+GENERATED=""
+if [[ -z "$ADMIN_PW" ]]; then ADMIN_PW=$(python3 -c 'import secrets;print(secrets.token_urlsafe(9))'); GENERATED=1; fi
+printf '%s\n' "$ADMIN_PW" | lp passwd --user "$ADMIN_USER" --password-stdin >>"$LOG" 2>&1
+msg_ok "Admin-Konto ${BL}${ADMIN_USER}${CL} angelegt"
+
+if [[ $HTTPS == ja ]]; then
+  msg_info "HTTPS-Zertifikat wird erstellt"
+  run lp cert --trust
+  msg_ok "HTTPS-Zertifikat erstellt ${DM}(10 Jahre gültig, mit allen IP-Adressen)${CL}"
+fi
+
+if [[ $FIREWALL == ja ]]; then
+  msg_info "Firewall wird geprüft"
+  FW=$(lp firewall 2>&1 || true); echo "$FW" >>"$LOG"
+  if [[ "$FW" == Keine* ]]; then msg_ok "Keine Firewall aktiv – nichts freizugeben"; else msg_ok "Firewall: ${FW#*: }"; fi
+fi
+
+HINT="Details: sudo journalctl -u linprint -n 50"
+msg_info "Dienst wird eingerichtet und gestartet"
+run lp service install
+systemctl is-active --quiet linprint
+msg_ok "Dienst läuft, Autostart aktiviert ${DM}(systemd, Watchdog, Neustart bei Fehlern)${CL}"
+HINT=""
+
+if [[ $SDPROT == ja ]]; then
+  msg_info "SD-Karte wird geschont"
+  run lp sdcard on --force
+  msg_ok "SD-Karte geschont ${DM}(Logs im Arbeitsspeicher, Statistik alle 15 Min.)${CL}"
+fi
+
+msg_info "Weboberfläche wird geprüft"
+PORT=$([[ $HTTPS == ja ]] && echo "$WEB_HTTPS" || echo "$WEB_HTTP")
+for _ in $(seq 1 20); do
+  curl -ks -o /dev/null --max-time 2 "$([[ $HTTPS == ja ]] && echo https || echo http)://127.0.0.1:${PORT}/login" && break
+  sleep 0.5
+done
+if curl -ks -o /dev/null --max-time 2 "$([[ $HTTPS == ja ]] && echo https || echo http)://127.0.0.1:${PORT}/login"; then
+  msg_ok "Weboberfläche antwortet auf Port ${PORT}"
+else
+  msg_warn "Weboberfläche antwortet (noch) nicht – später prüfen: linprint doctor"
+fi
+msg_info "Druck-API wird geprüft"
+if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${API_HTTP}/getPrinters"; then
+  msg_ok "Druck-API antwortet auf Port ${API_HTTP}"
+else
+  msg_warn "Druck-API antwortet (noch) nicht – später prüfen: linprint doctor"
+fi
+
+if [[ $MOTD == ja ]]; then
+  msg_info "Anzeige beim SSH-Login wird eingerichtet"
+  run lp motd on
+  msg_ok "Schriftzug und Status beim SSH-Login aktiviert"
+fi
+
+# ------------------------------------------------------------------- Drucker
+if [[ $SEARCH == ja ]]; then
+  echo
+  unset LINPRINT_NO_BANNER
+  lp setup --printers-only || true
+fi
+
+# ------------------------------------------------------------------- Fertig
+HOST=$(hostname)
+PROTO=$([[ $HTTPS == ja ]] && echo https || echo http)
+echo
+printf '  %b━━━%b━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%b\n' "$OR" $'\e[38;5;240m' "$CL"
+echo "  ${GN}✓ LinPrint wurde erfolgreich installiert!${CL}"
+echo
+show "Weboberfläche" "${PROTO}://${HOST}.local:${PORT}"
+show "" "${PROTO}://${IP:-<IP>}:${PORT}"
+show "Benutzer" "$ADMIN_USER"
+[[ -n "$GENERATED" ]] && show "Passwort" "$ADMIN_PW" && echo "   ${DM}(bitte notieren – ändern mit: sudo linprint passwd)${CL}"
+show "Druck-API für mednet" "http://${IP:-<IP>}:${API_HTTP}/"
+echo
+echo "  ${DM}Status: linprint status · Hilfe: linprint --help · Diagnose: linprint doctor${CL}"
+echo "  ${DM}Protokoll der Installation: ${LOG}${CL}"
+printf '  %b━━━%b━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%b\n' "$OR" $'\e[38;5;240m' "$CL"
+echo

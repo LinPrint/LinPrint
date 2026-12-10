@@ -1,0 +1,446 @@
+"""Unit-Tests für LinPrint (ohne Hardware):  python3 -m unittest discover -s tests"""
+import base64
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import socket
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("linprint", os.path.join(HERE, "..", "linprint.py"))
+lp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lp)
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class Sink:
+    """Minimaler Drucker: nimmt Daten auf Port an."""
+
+    def __init__(self, port):
+        self.data = []
+        self.srv = socket.socket()
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind(("127.0.0.1", port))
+        self.srv.listen()
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def loop(self):
+        while True:
+            try:
+                c, _ = self.srv.accept()
+            except OSError:
+                return
+            buf = b""
+            c.settimeout(1)
+            try:
+                while True:
+                    b = c.recv(65536)
+                    if not b:
+                        break
+                    buf += b
+            except socket.timeout:
+                pass
+            c.close()
+            if buf:
+                self.data.append(buf)
+
+    def close(self):
+        self.srv.close()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.makedirs(os.path.join(self.tmp.name, "config"))
+        with open(os.path.join(self.tmp.name, "config", "printer.conf"), "w") as f:
+            f.write("[]")
+        self.cfg = lp.Config(self.tmp.name)
+        self.cfg.set("network", "network_timeout", "1")
+        self.cfg.save()
+        lp.JOBS.clear()
+        lp.STATS.__init__()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def add(self, name, port):
+        lst = self.cfg.manual_printers()
+        lst.append({"name": name, "conn": "network", "ip": "127.0.0.1", "port": str(port), "language": "passthrough",
+                    "dpi": 203})
+        self.cfg.save_manual_printers(lst)
+
+
+class StationTests(Base):
+    def test_longest_prefix_wins(self):
+        self.add("A", 1)
+        self.add("B", 2)
+        lp.save_station(self.cfg, "Netz", "10.0.0.0/24", label="A")
+        lp.save_station(self.cfg, "Empfang", "10.0.0.23", label="B")
+        self.assertEqual(lp.match_station(self.cfg, "10.0.0.23")["name"], "Empfang")
+        self.assertEqual(lp.match_station(self.cfg, "10.0.0.99")["name"], "Netz")
+        self.assertEqual(lp.match_station(self.cfg, "::ffff:10.0.0.23")["name"], "Empfang")
+        self.assertIsNone(lp.match_station(self.cfg, "10.0.1.1"))
+
+    def test_routing(self):
+        self.add("A", 1)
+        self.add("B", 2)
+        self.cfg.set("printers", "label", "A")
+        lp.save_station(self.cfg, "Labor", "10.0.0.5", label="B")
+        r = lambda req, ip: lp.resolve_printer(self.cfg, req, "zpl", "label", ip)[0]
+        self.assertEqual(r(None, "10.0.0.5"), "B")          # Arbeitsplatz
+        self.assertEqual(r(None, "10.0.0.6"), "A")          # Standard
+        self.assertEqual(r("A", "10.0.0.5"), "A")           # angefragter Drucker gewinnt
+        self.assertEqual(r("Unbekannt", "10.0.0.5"), "B")   # unbekannt → Arbeitsplatz
+        lp.save_station(self.cfg, "Labor", "10.0.0.5", label="B", override=True)
+        self.assertEqual(r("A", "10.0.0.5"), "B")           # immer
+        self.cfg.set("printers", "unknown_fallback", "false")
+        with self.assertRaises(lp.PrintError):
+            r("Unbekannt", "10.0.0.7")
+
+    def test_validation(self):
+        with self.assertRaises(ValueError):
+            lp.save_station(self.cfg, "X", "10.0.0.1", label="fehlt")
+        with self.assertRaises(ValueError):
+            lp.save_station(self.cfg, "X", "10.0.0.1; rm -rf /", label="")
+
+
+class QueueTests(Base):
+    def test_queue_and_retry_in_order(self):
+        port = free_port()
+        self.add("Z", port)
+        q = lp.PrintQueue()
+        q.active = True
+        old = lp.QUEUE
+        lp.QUEUE = q
+        try:
+            j1 = lp.print_document(self.cfg, b"^XA^FDeins^XZ", printer="Z")
+            j2 = lp.print_document(self.cfg, b"^XA^FDzwei^XZ", printer="Z")
+            self.assertEqual((j1["status"], j2["status"]), ("queued", "queued"))
+            self.assertEqual(len(q), 2)
+            sink = Sink(port)
+            stop = threading.Event()
+            self.cfg.set("queue", "retry_seconds", "3")
+            q.retry()
+            t = threading.Thread(target=q.run, args=(self.cfg, stop), daemon=True)
+            t.start()
+            for _ in range(50):
+                if len(sink.data) == 2:
+                    break
+                time.sleep(0.1)
+            stop.set()
+            sink.close()
+            self.assertEqual([b"eins" in d for d in sink.data], [True, False])
+            self.assertEqual((j1["status"], j2["status"]), ("ok", "ok"))
+            self.assertEqual(len(q), 0)
+            self.assertEqual(lp.STATS.today_total(), 2)
+        finally:
+            lp.QUEUE = old
+
+    def test_expired(self):
+        self.add("Z", free_port())
+        q = lp.PrintQueue()
+        job = {"id": "x", "printer": "Z"}
+        q.add(self.cfg, job, b"data", "raw", 1, None, error="weg")
+        q.items[0]["created"] -= 31 * 60
+        stop = threading.Event()
+        threading.Timer(0.5, stop.set).start()
+        q.wake.set()
+        q.run(self.cfg, stop)
+        self.assertEqual(job["status"], "expired")
+        self.assertIsNone(q.items[0]["data"] if q.items else None)
+
+    def test_without_queue_raises(self):
+        self.add("Z", free_port())
+        with self.assertRaises(lp.PrintError):
+            lp.print_document(self.cfg, b"x", kind="raw", printer="Z")  # Worker nicht aktiv
+
+
+class BackupTests(Base):
+    def test_roundtrip(self):
+        lp.save_stations(self.cfg, [{"name": "E", "match": "10.0.0.1", "label": "", "document": "", "override": False}])
+        data, name = lp.make_backup(self.cfg)
+        self.assertTrue(name.endswith(".tar.gz"))
+        os.remove(lp.stations_path(self.cfg))
+        manifest, restored = lp.restore_backup(self.cfg, data)
+        self.assertIn("config/stations.json", restored)
+        self.assertEqual(lp.load_stations(self.cfg)[0]["name"], "E")
+
+    def test_encrypted(self):
+        if not lp.shutil.which("openssl"):
+            self.skipTest("openssl fehlt")
+        data, name = lp.make_backup(self.cfg, "geheim")
+        self.assertTrue(data.startswith(b"Salted__"))
+        with self.assertRaises(lp.PrintError):
+            lp.restore_backup(self.cfg, data, "falsch")
+        lp.restore_backup(self.cfg, data, "geheim")
+
+    def test_rejects_foreign_paths(self):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            for n in ("manifest.json", "../evil"):
+                ti = tarfile.TarInfo(n)
+                ti.size = 2
+                t.addfile(ti, io.BytesIO(b"{}"))
+        with self.assertRaises(lp.PrintError):
+            lp.restore_backup(self.cfg, buf.getvalue())
+
+
+class UpdateTests(Base):
+    def test_update_flow(self):
+        new_src = read(lp.SCRIPT_PATH).replace(f'VERSION = "{lp.VERSION}"', 'VERSION = "99.0.0"', 1)
+        blob = new_src.encode()
+        target = os.path.join(self.tmp.name, "linprint.py")
+        with open(target, "w") as f:
+            f.write("# alt\n")
+        release = {"tag_name": "v99.0.0", "body": "Neu", "html_url": "x",
+                   "assets": [{"name": "linprint.py", "browser_download_url": "u1"},
+                              {"name": "linprint.py.sha256", "browser_download_url": "u2"}]}
+        files = {"u1": blob, "u2": (hashlib.sha256(blob).hexdigest() + "  linprint.py\n").encode()}
+
+        def fake_get(url, limit=0, accept=""):
+            return json.dumps(release).encode() if "api.github.com" in url else files[url]
+        old = lp._http_get
+        lp._http_get = fake_get
+        try:
+            self.cfg.set("update", "repo", "adrithekid/linprint")
+            self.assertTrue(lp.check_update(self.cfg)["available"])
+            self.assertEqual(lp.apply_update(self.cfg), "99.0.0")
+            self.assertIn('VERSION = "99.0.0"', read(target))
+            self.assertEqual(read(target + ".bak"), "# alt\n")
+            files["u2"] = b"0" * 64
+            with self.assertRaises(lp.PrintError):
+                lp.apply_update(self.cfg)
+        finally:
+            lp._http_get = old
+
+    def test_version_compare(self):
+        self.assertGreater(lp._vtuple("1.10.0"), lp._vtuple("1.9.3"))
+        self.assertEqual(lp._vtuple("v1.4.0"), (1, 4, 0))
+
+
+class StatsTests(Base):
+    def test_summary(self):
+        lp.STATS.add("Z", 3)
+        lp.STATS.add("Z", 2)
+        s = lp.STATS.summary(["Z", "Leer"])
+        z = [p for p in s["printers"] if p["name"] == "Z"][0]
+        self.assertEqual((z["today"], z["total"], z["series"][-1]), (5, 5, 5))
+        self.assertEqual(lp._cm("1489 INCHES, 3784 CENTIMETERS"), 3784)
+
+
+class V15Tests(Base):
+    def test_allowlist(self):
+        self.assertTrue(lp.api_allowed(self.cfg, "10.0.0.5"))            # leer = alle
+        self.cfg.set("security", "api_allow", lp.validate_allowlist("10.0.0.0/24 192.168.5.7"))
+        self.assertTrue(lp.api_allowed(self.cfg, "10.0.0.5"))
+        self.assertTrue(lp.api_allowed(self.cfg, "::ffff:192.168.5.7"))
+        self.assertTrue(lp.api_allowed(self.cfg, "127.0.0.1"))           # lokal immer
+        self.assertFalse(lp.api_allowed(self.cfg, "10.0.1.5"))
+        with self.assertRaises(ValueError):
+            lp.validate_allowlist("10.0.0.0/24; rm -rf /")
+
+    def test_reprint_store_expires_and_can_be_disabled(self):
+        st = lp.ReprintStore()
+        job = {"id": "a", "printer": "Z"}
+        st.put(self.cfg, job, b"data", "raw", 1, None)
+        self.assertIsNotNone(st.get("a"))
+        st.items["a"]["until"] = time.time() - 1
+        self.assertIsNone(st.get("a"))
+        self.cfg.set("jobs", "reprint_minutes", "0")
+        st.put(self.cfg, {"id": "b", "printer": "Z"}, b"x", "raw", 1, None)
+        self.assertIsNone(st.get("b"))
+
+    def test_reprint_and_status_warning(self):
+        port = free_port()
+        self.add("Z", port)
+        sink = Sink(port)
+        try:
+            job = lp.print_document(self.cfg, b"^XA^FDx^XZ", kind="raw", printer="Z")
+            again = lp.reprint_job(self.cfg, job["id"])
+            self.assertEqual(again["status"], "ok")
+            for _ in range(30):
+                if len(sink.data) == 2:
+                    break
+                time.sleep(0.1)
+            self.assertEqual(len(sink.data), 2)
+        finally:
+            sink.close()
+
+    def test_png_preview(self):
+        png = lp.bitmap_to_png(16, 2, bytes([0xFF, 0x00, 0x00, 0xFF]))
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        if lp.shutil.which("pdftoppm"):
+            pages = lp.preview_pages(lp.make_test_pdf(["Test"], size=(158, 90)), "pdf", 203)
+            self.assertEqual((pages[0][0], pages[0][1]), (446, 254))   # 55.8 × 31.8 mm bei 203 dpi
+        with self.assertRaises(lp.PrintError):
+            lp.preview_pages(b"^XA^XZ", "zpl")
+
+    def test_alerts_after_minutes(self):
+        sent = []
+        a = lp.Alerts()
+        a.safe_send = lambda cfg, t, x: sent.append(t)
+        self.cfg.set("alerts", "webhook_url", "http://127.0.0.1:1/x")
+        self.cfg.set("alerts", "after_minutes", "10")
+        down = [{"name": "Z", "status": "Unreachable", "status_text": "Nicht erreichbar"}]
+        a.check(self.cfg, down)
+        self.assertEqual(sent, [])
+        a.since["Z"] = (time.time() - 601, "Nicht erreichbar")
+        a.check(self.cfg, down)
+        a.check(self.cfg, down)                      # nur einmal melden
+        a.check(self.cfg, [{"name": "Z", "status": "Available"}])
+        self.assertEqual(sent, ["Störung: Z", "Wieder bereit: Z"])
+
+    def test_health(self):
+        lp.STATUS_CACHE.update(time=time.time(), printers=[{"name": "Z", "status": "Available"}])
+        self.assertEqual(lp.health(self.cfg)["status"], "ok")
+        lp.STATUS_CACHE.update(printers=[{"name": "Z", "status": "Unreachable"}])
+        self.assertEqual(lp.health(self.cfg)["status"], "degraded")
+        lp.STATUS_CACHE.update(time=0, printers=[])
+
+
+class V16Tests(Base):
+    def test_i18n_files_complete(self):
+        import re as _re
+        root = os.path.join(HERE, "..", "config", "i18n")
+        ph = lambda x: sorted(_re.findall(r"\{\d\}", x))
+        for lang in ("en", "fr", "it"):
+            with open(os.path.join(root, f"{lang}.json"), encoding="utf-8") as f:
+                strings = json.load(f)["strings"]
+            self.assertGreater(len(strings), 300, lang)
+            for de, txt in strings.items():
+                self.assertTrue(txt.strip(), f"{lang}: leer für {de!r}")
+                self.assertEqual(ph(de), ph(txt), f"{lang}: Platzhalter in {de!r}")
+
+    def test_translate(self):
+        cfg = lp.Config(os.path.join(HERE, ".."))
+        self.assertEqual(lp.tr(cfg, "fr", "Benutzername"), "Nom d'utilisateur")
+        self.assertEqual(lp.tr(cfg, "it", "Zu viele Fehlversuche – bitte 60 Sekunden warten."),
+                         "Troppi tentativi falliti – attendere 60 secondi.")
+        self.assertEqual(lp.tr(cfg, "de", "Benutzername"), "Benutzername")
+        self.assertEqual(lp.tr(cfg, "xx", "Benutzername"), "Benutzername")
+        self.assertEqual(lp.tr(cfg, "en", "unbekannter Text"), "unbekannter Text")
+
+    def test_sd_protect_moves_logs_to_ram(self):
+        self.assertTrue(self.cfg.log_file.startswith(self.tmp.name))
+        self.cfg.set("system", "sd_protect", "true")
+        self.assertEqual(self.cfg.log_dir, lp.RAM_LOG_DIR)
+        self.assertIn("RuntimeDirectory=linprint", lp.unit_text(self.cfg))
+
+    def test_storage_detection(self):
+        orig = lp.subprocess.run
+        try:
+            for dev, want in (("/dev/mmcblk0p2", "sd"), ("/dev/sda2", "ssd"), ("/dev/nvme0n1p2", "ssd"), ("overlay", "")):
+                lp.subprocess.run = lambda *a, **k: type("R", (), {"stdout": dev + "\n"})()
+                self.assertEqual(lp.root_storage(), want, dev)
+        finally:
+            lp.subprocess.run = orig
+
+    def test_python38_syntax(self):
+        import ast
+        ast.parse(read(lp.SCRIPT_PATH), feature_version=(3, 8))
+
+
+class AuditTests(Base):
+    def test_log_and_filter(self):
+        lp.log_audit(self.cfg, "admin", "ADMIN", "SETTINGS_CHANGED", {"path": "/ui/api/alerts", "smtp_password": "geheim",
+                                                                     "data": "JVBERi0", "after_minutes": "10"})
+        lp.log_audit(self.cfg, "admin", "ADMIN", "USER_UPDATED", {"current": "alt", "password": "neu"}, "ERROR")
+        rows = lp.read_audit(self.cfg)
+        self.assertEqual([r["action"] for r in rows], ["USER_UPDATED", "SETTINGS_CHANGED"])
+        self.assertEqual(rows[0]["status"], "ERROR")
+        self.assertNotIn("geheim", json.dumps(rows))
+        self.assertNotIn("JVBERi0", json.dumps(rows))
+        self.assertNotIn('"neu"', json.dumps(rows))
+        self.assertEqual(rows[1]["details"]["after_minutes"], "10")
+        self.assertEqual(lp.read_audit(self.cfg, "PRINT"), [])
+
+    def test_print_jobs_are_audited(self):
+        port = free_port()
+        self.add("Z", port)
+        sink = Sink(port)
+        try:
+            lp.print_document(self.cfg, b"^XA^FDPatient Muster^XZ", kind="raw", printer="Z", user="tester")
+        finally:
+            sink.close()
+        with self.assertRaises(lp.PrintError):
+            lp.print_document(self.cfg, b"", printer="Z")
+        rows = lp.read_audit(self.cfg, "PRINT")
+        self.assertEqual([r["status"] for r in rows], ["ERROR", "SUCCESS"])
+        self.assertEqual(rows[1]["username"], "tester")
+        self.assertEqual(rows[1]["details"]["printer"], "Z")
+        self.assertNotIn("Muster", json.dumps(rows))  # nie Druckinhalte
+
+
+
+class LoginLoopTests(Base):
+    """Altes Cookie nach Neuinstallation darf keine Umleitungsschleife erzeugen."""
+
+    def test_stale_cookie_no_loop(self):
+        import http.client, threading
+        lp.set_account(self.cfg, "admin", "geheim123")
+        stale = lp.make_session(self.cfg, "admin")
+        self.cfg.set("security", "session_secret", "neu-nach-installation")
+        self.cfg.set("network", "https_enabled", "false")
+        self.cfg.save()
+        self.assertIsNone(lp.check_session(self.cfg, stale))
+        h = type("W", (lp.WebHandler,), {"cfg": self.cfg})
+        srv = lp.make_server("127.0.0.1", 0, h)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            def get(path):
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+                c.request("GET", path, headers={"Cookie": f"linprint_session={stale}"})
+                r = c.getresponse(); r.read(); c.close()
+                return r
+            self.assertEqual(get("/login").status, 200)
+            r = get("/")
+            self.assertIn(r.status, (302, 303))
+            self.assertIn("Max-Age=0", r.getheader("Set-Cookie") or "")
+        finally:
+            srv.shutdown(); srv.server_close()
+
+class BannerTests(unittest.TestCase):
+    def test_header_fits_terminal(self):
+        import re as _re
+        plain = lambda x: _re.sub(r"\x1b\[[0-9;]*m", "", x)
+        for cols in (60, 72, 80, 100, 101, 140):
+            lines = lp.header_lines(cols)
+            widths = {len(plain(l)) for l in lines}
+            self.assertLessEqual(max(widths), cols, cols)
+            if cols >= 76:
+                self.assertEqual(len(widths), 1, f"Rahmen ungleichmässig bei {cols}")
+        self.assertIn(lp.HEADER_BARCODE, plain("".join(lp.header_lines(120))))
+        self.assertNotIn(lp.HEADER_BARCODE, plain("".join(lp.header_lines(100))))
+
+    def test_system_info(self):
+        cfg = lp.Config(os.path.join(HERE, ".."))
+        info = lp.system_info(cfg)
+        for k in ("Gerät", "System", "CPU", "Netzwerk", "Uhrzeit"):
+            self.assertIn(k, info)
+
+    def test_banner_widths_consistent(self):
+        for ch, rows in lp._GLYPHS.items():
+            self.assertEqual(len({len(r) for r in rows}), 1, ch)
+
+
+if __name__ == "__main__":
+    unittest.main()

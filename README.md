@@ -1,0 +1,841 @@
+<div align="center">
+
+```
+ _    _      ___     _     _
+| |  (_)_ _ | _ \_ _(_)_ _| |_
+| |__| | ' \|  _/ '_| | ' \  _|
+|____|_|_||_|_| |_| |_|_||_\__|
+```
+
+**Druckdienst für Zebra-Etikettendrucker – gebaut für den 24/7-Betrieb auf dem Raspberry Pi**
+
+Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HTTPS-API · Weboberfläche
+
+*by adrithekid*
+
+</div>
+
+---
+
+## Download & Installation
+
+Auf dem Raspberry Pi (Raspberry Pi OS, Debian oder Ubuntu) per SSH:
+
+```bash
+sudo apt update && sudo apt install -y git
+git clone https://github.com/LinPrint/LinPrint.git
+cd LinPrint
+sudo bash install.sh
+```
+
+Der Installer fragt nach **Standard** (empfohlen, keine weiteren Fragen) oder **Erweitert** und zeigt am Ende
+die Adresse der Weboberfläche und das Admin-Passwort.
+
+**Ohne git** (ZIP von GitHub):
+
+```bash
+wget -O linprint.zip https://github.com/LinPrint/LinPrint/archive/refs/heads/main.zip
+sudo apt install -y unzip && unzip linprint.zip && cd LinPrint-main
+sudo bash install.sh
+```
+
+**Update** einer bestehenden Installation:
+
+```bash
+sudo linprint update            # neueste Version von GitHub (Release)
+# oder aus dem geklonten Ordner:
+cd ~/LinPrint && git pull && sudo bash update.sh
+```
+
+**Danach:** `linprint` öffnet die Konsole (Status, Systemübersicht, Befehle; `exit` beendet),
+die Weboberfläche läuft unter `https://<pi>.local:33601`. Handbuch: [`docs/LinPrint_Handbuch_1.7.pdf`](docs/LinPrint_Handbuch_1.7.pdf).
+
+> Ist das Repository **privat**, vorher auf dem Pi anmelden: `sudo apt install -y gh && gh auth login`
+> (GitHub.com → HTTPS → Login with a web browser). Updates per Knopfdruck funktionieren nur bei einem öffentlichen Repository.
+
+---
+
+## Inhalt
+
+- [Was ist LinPrint?](#was-ist-linprint)
+- [Funktionen](#funktionen)
+- [Unterstützte Drucker](#unterstützte-drucker)
+- [Voraussetzungen](#voraussetzungen)
+- [Installation](#installation)
+- [Erste Schritte](#erste-schritte)
+- [Weboberfläche](#weboberfläche)
+- [Login & Admin-Konto](#login--admin-konto)
+- [Kommandozeile (`linprint --help`)](#kommandozeile)
+- [Konfiguration](#konfiguration)
+- [Druck-API](#druck-api)
+- [Einbindung in die Praxissoftware](#einbindung-in-die-praxissoftware)
+- [Betrieb auf dem Raspberry Pi](#betrieb-auf-dem-raspberry-pi)
+- [Sicherheit & Datenschutz](#sicherheit--datenschutz)
+- [Update & Deinstallation](#update--deinstallation)
+- [Fehlerbehebung](#fehlerbehebung)
+- [Projektaufbau](#projektaufbau)
+- [Credits & Lizenz](#credits--lizenz)
+
+---
+
+## Was ist LinPrint?
+
+LinPrint verwandelt einen Raspberry Pi in einen zentralen **Druckserver für Etikettendrucker**.
+Gedacht ist es für Arztpraxen und ähnliche Umgebungen, in denen Etiketten (Probenröhrchen,
+Patientenetiketten, Barcodes) und Dokumente aus einer Web-Applikation gedruckt werden.
+
+Die Praxissoftware schickt den Druckauftrag (PDF, SVG oder ZPL) an die **HTTPS-API** von LinPrint.
+LinPrint leitet ihn an den richtigen Zebra-Drucker weiter, im Netzwerk oder per USB. PDF und SVG
+wandelt es vorher automatisch in ZPL um. Über eine **passwortgeschützte Weboberfläche**
+sucht und richtet man Drucker ein, überwacht sie (Papier leer, Druckkopf offen …) und stellt sie ein.
+
+```
+ Praxissoftware (Browser)                Raspberry Pi                    Drucker
+ ┌──────────────────────┐   HTTPS   ┌──────────────────────┐  TCP 9100  ┌────────────┐
+ │ Etikett drucken …    │ ────────▶ │ LinPrint             │ ─────────▶ │ Zebra ZD411│
+ └──────────────────────┘  :33599   │  · PDF/SVG → ZPL     │    USB     ├────────────┤
+                                    │  · Weboberfläche     │ ─────────▶ │ Zebra ZD410│
+ Admin (Browser)  ───── :33601 ───▶ │  · Status & Verwaltg.│   CUPS     ├────────────┤
+                                    └──────────────────────┘ ─────────▶ │ Bürodrucker│
+                                                                        └────────────┘
+```
+
+## Funktionen
+
+| | |
+|---|---|
+| 🖨️ **Drucken** | PDF, SVG und ZPL über eine HTTP/HTTPS-API. PDF/SVG werden für Zebra-Drucker in passender Auflösung in ZPL umgewandelt |
+| 🔎 **Druckersuche** | Netzwerk-Scan (Port 9100/631/515) mit SNMP-Modellerkennung, Bonjour/mDNS und USB (`/dev/usb/lp*`) – gefundene Drucker mit einem Klick hinzufügen |
+| 🦓 **Zebra-Verwaltung** | Live-Status (Papier leer, Druckkopf offen, Pause, Farbband, Temperatur), Modell/Firmware/Seriennummer, automatische DPI-Erkennung, Kalibrieren, Konfigurationsetikett, Druckdichte, Geschwindigkeit, Medientyp, ZPL/SGD-Konsole |
+| 🔐 **Login** | Passwortgeschützte Weboberfläche, Passwort per Befehl oder im Adminpanel änderbar, Sperre nach Fehlversuchen |
+| ⚙️ **Dienst** | systemd-Dienst mit Autostart, Watchdog und automatischem Neustart, läuft als eigener, unprivilegierter Benutzer |
+| 🔒 **HTTPS** | Selbstsigniertes Zertifikat wird automatisch erstellt (inkl. `hostname.local`), HTTP → HTTPS-Umleitung |
+| 🧰 **Kommandozeile** | Alles auch per `linprint …` – mit ausführlicher Hilfe (`linprint --help`) |
+| 🩺 **Diagnose** | `linprint doctor` prüft Dienst, Ports, Zertifikat, Rechte, Drucker und Pi-Temperatur |
+| 🏢 **Optional CUPS** | Büro-/Dokumentdrucker (driverless IPP Everywhere oder mit Treiber) |
+| 📥 **Warteschlange** | Ist ein Drucker kurz weg (Strom, Netzwerk, Kabel), wartet der Auftrag und wird automatisch erneut gesendet – in der richtigen Reihenfolge, nur im Arbeitsspeicher, mit Ablaufzeit |
+| 🖥️ **Drucker pro Arbeitsplatz** | Jeder PC druckt auf „seinen“ Drucker, erkannt an der IP-Adresse – per Weboberfläche oder `linprint station` |
+| 📊 **Statistik** | Gedruckte Etiketten pro Drucker und Tag, Druckkopf-Laufleistung direkt aus dem Zebra (seit Einbau/Reinigung) |
+| 💾 **Sicherung** | Einstellungen, Drucker, Arbeitsplätze und Zertifikat als eine (optional verschlüsselte) Datei – für Hardwaretausch |
+| ⬆️ **Update per Knopfdruck** | Hinweis, wenn auf GitHub eine neue Version liegt; Installation mit Prüfsummenkontrolle |
+| 🔁 **Erneut drucken** | Letzte Aufträge auf demselben oder einem anderen Drucker nochmals drucken – Inhalte nur kurz im Arbeitsspeicher (Standard 10 Min.) |
+| 👁️ **Vorschau** | PDF/SVG so ansehen, wie sie beim Zebra ankommen (Auflösung, Grösse in mm) – ohne Papier |
+| 🩹 **Statusprüfung** | Vor jedem Druck wird der Zebra gefragt; „Papier leer“, „Deckel offen“ usw. stehen im Auftrag, optional hält LinPrint den Auftrag zurück |
+| 🛡️ **IP-Freigabe** | Druck-API nur für die Praxis-PCs/das Praxisnetz; „Nur HTTPS“ per Klick |
+| 🔔 **Benachrichtigungen** | Webhook (Teams, Slack, Discord, ntfy) oder E-Mail bei Dauerstörung, verworfenen Aufträgen und Neustart |
+| ❤️ **/health** | Monitoring für Checkmk, Uptime Kuma, Action1 – ohne Patientendaten |
+| 🟢 **Einfache Ansicht** | Umschalter oben: „Einfach“ zeigt nur Drucker (grosse Karten mit klaren Hinweisen, Testetikett, Kalibrieren), Warteschlange und „Erneut drucken“; „Erweitert“ alles. Voreinstellung `general.default_view` |
+| 💻 **Konsole** | `linprint` startet eine Konsole: Kopf und Systemübersicht (CPU, RAM, Speicher, IP, Laufzeit) einmal, danach Befehle direkt eingeben (`status`, `queue`, `sudo …`), `exit` beendet |
+| 🌍 **Sprachen** | Weboberfläche auf Deutsch, Französisch, Italienisch und Englisch – umschaltbar oben rechts, auch auf der Anmeldeseite |
+| 📱 **Handy & Tablet** | Weboberfläche passt sich an: auf dem Handy als Karten, alle Knöpfe erreichbar |
+| 💽 **SD-Karte schonen** | Optional: Logs im Arbeitsspeicher, Statistik seltener speichern – der Installer schaltet es bei SD-Karten automatisch ein |
+| 📜 **Audit-Log** | Jeder Druckauftrag (Erfolg/Fehler) und jede Admin-Änderung (Weboberfläche und `sudo linprint …`) in `audit.db` (SQLite, 365 Tage) – Weboberfläche → Logs, Filter Alle/Drucker/Admin; nur Metadaten, Passwörter maskiert |
+| 🌙 **Dark Mode** | Weboberfläche hell, dunkel oder automatisch nach Systemeinstellung |
+| 🎨 **Shell** | Grosser Schriftzug und Statusübersicht bei jedem Befehl und auf Wunsch beim SSH-Login |
+| 📦 **Schlank** | Ein einziges Python-Programm, nur Standardbibliothek – kein `pip install` |
+
+## Unterstützte Drucker
+
+LinPrint spricht **ZPL II**. Damit funktioniert es grundsätzlich mit allen Zebra-Druckern, die ZPL
+verstehen. Status und Einstellungen nutzen die Zebra-Befehle `~HI`, `~HS` (alle ZPL-Modelle) und
+SGD (`! U1 getvar`, Link-OS-Modelle).
+
+| Modell | Drucken | Status (Papier, Kopf …) | Einstellungen lesen (SGD) | Verbindung |
+|---|:-:|:-:|:-:|---|
+| **ZD410** | ✅ | ✅ | ✅ | USB, LAN/WLAN (optional) |
+| **ZD411** (d / t) | ✅ | ✅ | ✅ | USB, LAN/WLAN (optional) |
+| ZD420 / ZD421 | ✅ | ✅ | ✅ | USB, LAN/WLAN |
+| ZD620 / ZD621 | ✅ | ✅ | ✅ | USB, LAN/WLAN |
+| ZD220 / ZD230 | ✅ | ✅ | teilweise | USB, LAN (ZD230) |
+| GK420 / GX420 / GX430 | ✅ | ✅ | – | USB, LAN |
+| ZT230 / ZT4xx / ZT5xx / ZT6xx | ✅ | ✅ | ✅ | USB, LAN |
+| ZQ5xx / ZQ6xx (mobil) | ✅ | ✅ | ✅ | WLAN |
+| andere Drucker (Büro, Brother, DYMO …) | über CUPS | CUPS-Status | – | USB, LAN |
+
+> **Hinweis:** Die Zebra-Funktionen stützen sich auf die offizielle ZPL-/SGD-Dokumentation von Zebra
+> und sind mit einem simulierten Drucker getestet. Rückmeldungen zu echten Geräten sind sehr
+> willkommen: bitte als Issue mit Modell, Firmware (`linprint zebra status NAME`) und Ergebnis melden.
+
+**Auflösung:** ZD410/ZD411 gibt es mit 203 oder 300 dpi. LinPrint liest die Auflösung beim
+Hinzufügen automatisch aus dem Drucker. Darauf beruht die Umrechnung von PDF/SVG auf die
+richtige Etikettengrösse.
+
+## Voraussetzungen
+
+| | Empfehlung |
+|---|---|
+| Hardware | Raspberry Pi 3B+, 4 oder 5 (2 GB RAM reichen), Pi Zero 2 W für 1–2 Drucker |
+| System | **Raspberry Pi OS Lite (Bookworm, 64-bit)**, alternativ Debian 11+ / Ubuntu 22.04+ |
+| Speicher | microSD ab 16 GB (Markenkarte, „Endurance“/A1) oder besser USB-SSD |
+| Netzwerk | LAN-Kabel empfohlen, feste IP bzw. DHCP-Reservierung |
+| Software | wird vom Installer installiert: `python3`, `openssl`, `poppler-utils`, `librsvg2-bin`, `avahi-utils`, optional `cups` |
+
+## Installation
+
+### 1. Raspberry Pi vorbereiten
+
+1. Mit dem **Raspberry Pi Imager** *Raspberry Pi OS Lite (64-bit)* auf die SD-Karte schreiben.
+   In den Imager-Einstellungen Hostname (z.B. `linprint`), Benutzer/Passwort und **SSH** aktivieren.
+2. Pi starten und per SSH verbinden:
+   ```bash
+   ssh pi@linprint.local
+   ```
+3. System aktualisieren:
+   ```bash
+   sudo apt update && sudo apt full-upgrade -y && sudo apt install -y git
+   ```
+
+### 2. LinPrint installieren
+
+```bash
+git clone https://github.com/LinPrint/LinPrint.git
+cd LinPrint
+sudo bash install.sh
+```
+
+Der Installer zeigt den LinPrint-Schriftzug und fragt nach der **Installationsart**:
+
+| Art | Was passiert |
+|---|---|
+| **1) Standard** | empfohlene Einstellungen, keine weiteren Fragen (zufälliges Admin-Passwort wird am Ende angezeigt) |
+| **2) Erweitert** | Ordner, CUPS, HTTPS, alle Ports, TLS-Erkennung, Admin-Konto, Firewall, Druckersuche, SSH-Status, GitHub-Updates, Sprache und Protokollstufe selbst festlegen |
+
+Danach listet er alle Einstellungen auf und arbeitet die Schritte als Checkliste ab:
+
+```
+ Installationsart:            Standard
+ Installationsordner:         /opt/linprint
+ Druck-API (mednet):          33598 (HTTP + HTTPS)
+ Weboberfläche:               https :33601 · http :33600
+ …
+ ✓ System geprüft: Debian GNU/Linux 12 (bookworm) (arm64)
+ ✓ Netzwerk verbunden: 192.168.1.10
+ ✓ DNS-Auflösung funktioniert
+ ✓ Paketlisten aktualisiert
+ ✓ Abhängigkeiten installiert (python3, poppler, librsvg, avahi)
+ ✓ Python 3.11
+ ✓ LinPrint 1.4.0 nach /opt/linprint kopiert, Befehl linprint eingerichtet
+ ✓ Einstellungen gespeichert (/opt/linprint/linprint.ini)
+ ✓ Admin-Konto admin angelegt
+ ✓ HTTPS-Zertifikat erstellt (10 Jahre gültig, mit allen IP-Adressen)
+ ✓ Dienst läuft, Autostart aktiviert (systemd, Watchdog, Neustart bei Fehlern)
+ ✓ Weboberfläche antwortet auf Port 33601
+ ✓ Druck-API antwortet auf Port 33598
+ ✓ Schriftzug und Status beim SSH-Login aktiviert
+ ✓ 2 Zebra-Drucker gefunden
+```
+
+Schlägt ein Schritt fehl, zeigt der Installer **den Schritt, den Befehl und die letzten Zeilen
+der Ausgabe** direkt an (statt sie zu verschlucken), dazu einen Tipp. Das vollständige Protokoll
+liegt in `/var/log/linprint-install.log`.
+
+**Installer-Optionen**
+
+| Option | Wirkung |
+|---|---|
+| `--yes` | Standard-Installation ohne jede Frage |
+| `--advanced` | direkt in den erweiterten Modus |
+| `--verbose` | alle Ausgaben live anzeigen (Fehlersuche) |
+| `--with-cups` / `--no-cups` | CUPS für Büro-/Dokumentdrucker installieren bzw. nicht |
+
+Der Einrichtungsassistent lässt sich jederzeit erneut starten: `sudo linprint setup`
+(mit `--advanced` zusätzlich Ports und Protokolle).
+
+## Erste Schritte
+
+1. **Weboberfläche öffnen:** `https://linprint.local:33601` (oder `https://<IP>:33601`).
+   Beim ersten Aufruf warnt der Browser vor dem selbstsignierten Zertifikat. Siehe
+   [Zertifikat verteilen](#zertifikat-auf-den-arbeitsplätzen-verteilen).
+2. **Anmelden** mit dem bei der Installation gewählten Konto.
+3. **Drucker suchen** → bei einem gefundenen Zebra auf **Hinzufügen…** klicken.
+4. Beim Drucker auf **Verwalten** → **Kalibrieren**, danach **Testetikett**.
+5. **Standard-Etikettendrucker** festlegen.
+6. In der Praxissoftware die **Druck-API** eintragen (siehe [Einbindung](#einbindung-in-die-praxissoftware)).
+
+## Weboberfläche
+
+| Bereich | Inhalt |
+|---|---|
+| **Standarddrucker** | Etikettendrucker (ZPL/SVG) und Dokumentdrucker (PDF) für Aufträge ohne Druckerangabe |
+| **Zebra- und Etikettendrucker** | Alle direkt verbundenen Drucker mit Live-Status · *Verwalten* · *Testetikett* · *Entfernen* |
+| **Verwalten** (pro Zebra) | Modell, Firmware, Seriennummer, Auflösung, Druckdichte, Geschwindigkeit, gedruckte Länge · Aktionen: Kalibrieren, Vorschub, Konfig-Etikett, Pause/Fortsetzen, Aufträge löschen, Neustart · Einstellungen dauerhaft im Drucker speichern · ZPL/SGD-Konsole |
+| **Drucker suchen** | Netzwerk + USB durchsuchen, einzelne IP prüfen, manuell hinzufügen |
+| **Büro-/Dokumentdrucker** | CUPS-Warteschlangen (falls installiert) |
+| **Warteschlange** | erscheint nur, wenn Aufträge warten · *Jetzt senden* · *Umleiten an…* (anderer Drucker) · *Löschen* |
+| **Arbeitsplätze** | PC (IP/Netz/Hostname) → Etiketten- und Dokumentdrucker · zuletzt gesehene PCs mit *Zuordnen…* |
+| **Statistik** | Etiketten heute / 7 / 30 Tage / gesamt, Verlauf 14 Tage, Druckkopf-Zähler · *Reinigung erfasst* · *Neuer Druckkopf* |
+| **Letzte Druckaufträge** | Zeit, Typ, Drucker, PC, Ergebnis (ohne Druckinhalte) |
+| **Sicherung** | Sicherung herunterladen (optional mit Passwort) · Wiederherstellen |
+| **Update** | installierte/neueste Version, Änderungen, *Jetzt aktualisieren* |
+| **◐ Auto / ☀ Hell / ☾ Dunkel** | Darstellung (Knopf oben rechts, wird im Browser gemerkt) |
+| **Diagnose** | gleiche Prüfungen wie `linprint doctor` |
+| **Log** | die letzten 300 Logzeilen |
+| **Konto** | Benutzername und Passwort ändern |
+
+## Login & Admin-Konto
+
+Die Weboberfläche ist immer durch einen Login geschützt. Die Druck-API ist davon getrennt, damit
+die Praxissoftware ohne Anmeldung drucken kann (optional mit [API-Token](#sicherheit--datenschutz)).
+
+| Aktion | Wie |
+|---|---|
+| Konto bei der Installation festlegen | Schritt 1 des Installers |
+| Passwort per Befehl setzen | `sudo linprint passwd` |
+| Anderen Benutzernamen | `sudo linprint passwd --user praxis` |
+| Ohne Eingabe (Skripte) | `echo 'NeuesPasswort' \| sudo linprint passwd --user admin --password-stdin` |
+| Im Adminpanel ändern | Weboberfläche → **Konto** (aktuelles Passwort nötig) |
+| Passwort vergessen | per SSH: `sudo linprint passwd` |
+| Login-Dauer | `sudo linprint config set security.session_hours 8` |
+
+- Passwörter werden mit PBKDF2-SHA256 (200 000 Runden) gespeichert, nie im Klartext.
+- Nach einer Passwortänderung werden **alle** bestehenden Anmeldungen ungültig.
+- Nach **5 Fehlversuchen** ist die IP-Adresse für 5 Minuten gesperrt. Fehlversuche stehen im Log.
+- Die Weboberfläche leitet automatisch von HTTP auf HTTPS um.
+
+## Kommandozeile
+
+Alle Funktionen gibt es auch als Befehl. Hilfe:
+
+```bash
+linprint --help            # Übersicht mit Beispielen
+linprint help zebra        # Hilfe zu einem Befehl
+linprint zebra --help      # dasselbe
+```
+
+### Übersicht
+
+| Befehl | Beschreibung |
+|---|---|
+| `sudo linprint setup [--advanced] [--yes]` | Einrichtungsassistent |
+| `linprint doctor` | Installation und Drucker prüfen |
+| `sudo linprint passwd [--user NAME] [--password-stdin] [--disable]` | Admin-Konto setzen |
+| `linprint discover [-i] [--subnet NETZ] [--no-scan]` | Drucker suchen (`-i` = direkt hinzufügen) |
+| `linprint probe IP[:PORT]` | Einzelne Adresse prüfen |
+| `linprint printers` | Eingerichtete Drucker mit Status |
+| `linprint add-printer NAME ADRESSE [--dpi auto\|203\|300] [--language zpl\|passthrough] [--default]` | Zebra hinzufügen; ADRESSE = `IP`, `IP:PORT` oder `/dev/usb/lp0` |
+| `linprint remove-printer NAME` | Drucker entfernen |
+| `linprint default [--label NAME] [--document NAME]` | Standarddrucker anzeigen/setzen |
+| `linprint zebra AKTION NAME` | Zebra verwalten (siehe unten) |
+| `linprint test --printer NAME [--type zpl\|pdf] [--file DATEI]` | Testdruck |
+| `linprint config [list \| get KEY \| set KEY WERT]` | Konfiguration |
+| `linprint add-cups NAME URI [--model everywhere]` | CUPS-Drucker anlegen |
+| `linprint drivers SUCHBEGRIFF` | CUPS-Treiber suchen |
+| `sudo linprint service install\|uninstall\|start\|stop\|restart` | Dienst verwalten |
+| `linprint service status\|logs` | Dienststatus / Live-Log |
+| `sudo linprint cert --trust [--san NAME]` | HTTPS-Zertifikat neu erstellen |
+| `sudo linprint firewall` | Ports in ufw/firewalld freigeben |
+| `sudo linprint fix-permissions` | Dateirechte reparieren |
+| `sudo linprint capture on\|off` · `linprint capture show` | Mitschnitt-Modus (Anfragen analysieren, ohne Patientendaten) |
+| `linprint` / `linprint status [--json]` | Schriftzug und Status (Dienst, Drucker, Warteschlange, Etiketten heute, Update) |
+| `sudo linprint motd on\|off` | Status beim SSH-Login anzeigen |
+| `linprint queue [retry\|delete\|clear\|redirect] [ID] [DRUCKER]` | Druckwarteschlange |
+| `linprint station [list\|add\|remove\|clients]` | Drucker pro Arbeitsplatz |
+| `linprint stats` | Statistik und Druckkopf-Laufleistung |
+| `sudo linprint backup create [DATEI] [--encrypt]` · `restore DATEI` | Sicherung |
+| `linprint update --check` · `sudo linprint update` | Update von GitHub |
+| `linprint reprint [ID] [--printer NAME]` | Liste der wiederholbaren Aufträge bzw. erneut drucken |
+| `linprint alerts [test]` | Benachrichtigungen anzeigen / Testmeldung senden |
+| `linprint sdcard` · `sudo linprint sdcard on\|off` | SD-Karten-Schutz anzeigen/schalten |
+| `linprint version` | Version |
+
+`linprint` ohne Befehl öffnet die **Konsole**: Kopf, Systemübersicht und Status erscheinen einmal, danach
+Befehle ohne „linprint“ eingeben (Tab ergänzt), `help` zeigt die Übersicht, `system` die Maschine,
+`sudo BEFEHL` führt einen Befehl mit Admin-Rechten aus, `exit` beendet.
+
+Bei einzelnen Befehlen (`linprint status` usw.) erscheinen oben Schriftzug und Status. Abschalten: `-q`,
+Umgebungsvariable `LINPRINT_NO_BANNER=1` oder `sudo linprint config set general.cli_banner false`.
+
+### Druckwarteschlange
+
+Ist ein Drucker nicht erreichbar (ausgeschaltet, Netzwerk weg, USB getrennt), antwortet LinPrint der
+Praxissoftware trotzdem mit Erfolg (`"status": "queued"`) und sendet den Auftrag automatisch erneut,
+sobald der Drucker wieder da ist. Aufträge für denselben Drucker bleiben in der richtigen Reihenfolge.
+
+- Inhalte liegen **nur im Arbeitsspeicher**, nie auf der SD-Karte (Patientendaten). Ein Neustart des Dienstes leert die Warteschlange.
+- Nach `queue.max_age_minutes` (Standard 30) wird ein Auftrag verworfen, damit nicht Stunden später veraltete Etiketten herauskommen.
+- „Papier leer“ oder „Druckkopf offen“ lösen keine Warteschlange aus – das puffert der Zebra selbst und druckt nach dem Beheben weiter.
+- Ausschalten: `sudo linprint config set queue.enabled false` (dann wieder Fehlermeldung an die Praxissoftware).
+- **Stromausfall / Neustart:** Wartende Aufträge gehen verloren und müssen am Arbeitsplatz erneut gedruckt werden (mit eingerichteten Benachrichtigungen meldet LinPrint den Neustart).
+
+### Drucker pro Arbeitsplatz
+
+```bash
+linprint station clients                                      # welche PCs haben gedruckt?
+sudo linprint station add Empfang 192.168.1.23 --label Empfang_ZD411
+sudo linprint station add Labor 192.168.1.32/28 --label Labor_ZD410 --document Buero_HP
+sudo linprint station add Arzt1 arzt1-pc --label Arzt1_ZD410 --always
+```
+
+Reihenfolge: angefragter Drucker → Arbeitsplatz → Standarddrucker. Mit `--always` gewinnt der
+Arbeitsplatz auch dann, wenn die Praxissoftware einen anderen Drucker schickt. Schickt sie einen
+**unbekannten** Druckernamen, nimmt LinPrint den Drucker des Arbeitsplatzes
+(`printers.unknown_fallback`, abschaltbar). `getPrinters` liefert jedem PC seine eigenen Standarddrucker.
+
+### Statusprüfung, „Erneut drucken“ und Vorschau
+
+- **Vor jedem Druck** fragt LinPrint den Zebra nach seinem Zustand (`printers.status_check`). Meldet er
+  „Papier leer“, „Druckkopf offen“ oder „Pausiert“, wird der Auftrag trotzdem gesendet – der Zebra
+  druckt ihn nach dem Beheben – und in der Auftragsliste steht z.B. „gesendet (Papier leer)“.
+  Wer den Auftrag stattdessen in LinPrint zurückhalten und bei Bedarf auf einen anderen Drucker
+  umleiten möchte: `sudo linprint config set queue.hold_on_problem true`.
+- **Erneut drucken:** Die Inhalte der letzten Aufträge bleiben `jobs.reprint_minutes` (Standard 10,
+  max. 120, `0` = aus) **nur im Arbeitsspeicher**, nie auf der SD-Karte. In der Auftragsliste
+  „Erneut drucken…“ wählen (gleicher oder anderer Drucker) oder `linprint reprint`.
+- **Vorschau:** Weboberfläche → „Etikett prüfen & drucken“: PDF/SVG wählen, Drucker wählen →
+  zeigt das Schwarz-Weiss-Bild in der Auflösung des Druckers mit Grösse in Punkten und mm.
+  Bei Aufträgen aus PDF/SVG gibt es in der Liste zusätzlich „Vorschau“. Alles lokal, kein Onlinedienst.
+
+### Überwachung und Benachrichtigungen
+
+`http://<pi>:33598/health` liefert ohne Login – und ohne Patientendaten – den Zustand:
+
+```json
+{"status": "ok", "version": "1.7.0", "uptime": 86400, "printers": 3, "unreachable": 0, "problems": 0, "queue": 0}
+```
+
+`status` ist `degraded`, sobald ein Drucker nicht erreichbar oder gestört ist oder Aufträge warten.
+Mit `/health?strict=1` antwortet LinPrint dann mit HTTP 503 – passend für Uptime Kuma, Checkmk oder
+ein Action1-Skript (`curl -fs http://linprint.local:33598/health?strict=1`).
+
+**Benachrichtigungen** (Weboberfläche → Benachrichtigungen, oder per Befehl):
+
+```bash
+sudo linprint config set alerts.webhook_url https://ntfy.sh/meine-praxis-drucker   # oder Teams/Slack/Discord
+sudo linprint config set alerts.email_to support@example.ch
+sudo linprint config set alerts.smtp_host mail.example.ch
+sudo linprint config set alerts.smtp_user linprint@example.ch
+sudo linprint config set alerts.smtp_password '…'
+linprint alerts test
+```
+
+Gemeldet werden: Drucker länger als `alerts.after_minutes` (Standard 10) gestört und wieder bereit,
+verworfene Aufträge aus der Warteschlange und der Start des Dienstes (z.B. nach Stromausfall).
+Die Meldungen enthalten nur Druckernamen und Zustand.
+
+### Zugriff auf die Druck-API einschränken
+
+```bash
+sudo linprint config set security.api_allow "192.168.1.0/24"           # Praxisnetz
+sudo linprint config set security.api_allow "192.168.1.23, empfang-pc"  # einzelne PCs
+```
+
+Da mednet im Browser des Praxis-PCs läuft, sind die **PCs der Arbeitsplätze** freizugeben (nicht ein
+mednet-Server). Andere Geräte erhalten HTTP 403. Die Weboberfläche und `/health` sind davon nicht
+betroffen. In der Weboberfläche gibt es dazu den Schalter **Nur HTTPS** – vorher in mednet die
+Adresse auf `https://…:33599` umstellen, sonst wird nicht mehr gedruckt.
+
+### SD-Karte schonen
+
+Startet der Pi von einer SD-Karte, schaltet der Installer den Schutz automatisch ein (im erweiterten Modus
+frei wählbar). Bei einer SSD ist er nicht nötig.
+
+```bash
+linprint sdcard              # Datenträger und Zustand anzeigen
+sudo linprint sdcard on      # einschalten (bei SSD: --force)
+sudo linprint sdcard off
+```
+
+Eingeschaltet liegen die LinPrint-Logs im Arbeitsspeicher (`/run/linprint`), das Systemprotokoll (journald)
+ebenfalls (max. 48 MB), und die Statistik wird nur alle 15 Minuten gespeichert. **Nach einem Neustart
+sind die Logs leer** – für die Fehlersuche bei Bedarf vorübergehend ausschalten.
+
+### Sprache
+
+Die Weboberfläche gibt es auf Deutsch, Französisch, Italienisch und Englisch. Umschalten oben rechts (wird
+im Browser gemerkt) oder auf der Anmeldeseite; die Voreinstellung für alle: `general.UI_LANGUAGE`.
+Die Texte stehen in `tools/i18n_source.py`; nach Änderungen `python3 tools/i18n_source.py` ausführen.
+
+### Statistik und Druckkopf
+
+`linprint stats` bzw. die Weboberfläche zeigen gedruckte Etiketten pro Drucker und Tag
+(`stats.json`, nur Zähler) sowie die Zähler des Zebra: gedruckte Länge **seit Einbau des
+Druckkopfs**, **seit der letzten Reinigung** und gesamt. Nach einer Reinigung bzw. einem
+Druckkopfwechsel den Zähler in der Weboberfläche zurücksetzen. Eine Warnschwelle lässt sich
+mit dem Wert aus dem Datenblatt/Servicevertrag setzen: `sudo linprint config set stats.head_warn_km 50`.
+
+### Sicherung und Hardwaretausch
+
+```bash
+sudo linprint backup create --encrypt          # → linprint-backup-<host>-<datum>.tar.gz.enc
+# neuer Pi: LinPrint installieren, dann
+sudo linprint backup restore linprint-backup-linprint-20261210.tar.gz.enc
+```
+
+Enthalten: `linprint.ini` (inkl. Passwort-Hash), Drucker, Arbeitsplätze, Statistik, HTTPS-Zertifikat
+und Schlüssel – deshalb verschlüsseln oder sicher aufbewahren. Keine Druckinhalte.
+
+### Zebra-Befehle
+
+```bash
+linprint zebra status Empfang           # Modell, Firmware, Status, Einstellungen
+linprint zebra calibrate Empfang        # Etiketten einmessen (nach Rollenwechsel)
+linprint zebra config-label Empfang     # Konfigurationsetikett drucken
+linprint zebra feed Empfang             # ein Etikett vorschieben
+linprint zebra pause|resume Empfang
+linprint zebra cancel Empfang           # alle Aufträge im Drucker löschen
+linprint zebra reset Empfang            # Drucker neu starten
+
+# Einstellungen setzen und dauerhaft im Drucker speichern
+linprint zebra settings Empfang --darkness 20 --speed 4 --media gap --method direct
+#   --darkness 0–30   --speed (ZD41x: 2–6 ips)   --media gap|mark|continuous
+#   --method direct|transfer   --width PUNKTE   --length PUNKTE
+
+# Beliebige ZPL-/SGD-Befehle
+linprint zebra send Empfang '! U1 getvar "ip.addr"'
+linprint zebra send Empfang --file etikett.zpl
+```
+
+**Druckbreite in Punkten** (2"-Drucker wie ZD410/ZD411): 203 dpi → `448`, 300 dpi → `672`.
+Etikettenlänge: Millimeter × 8 (203 dpi) bzw. × 11,8 (300 dpi).
+
+## Konfiguration
+
+Die Konfiguration liegt in `/opt/linprint/linprint.ini`. Am einfachsten ändert man sie per Befehl,
+weil die Werte dabei geprüft werden:
+
+```bash
+linprint config list                               # alle Einstellungen mit Erklärung
+sudo linprint config set logging.level DEBUG
+sudo linprint config set security.cors_origins https://praxis.example.ch
+```
+
+Die meisten Änderungen übernimmt der Dienst **ohne Neustart**. Bei Ports und Protokollen ist
+`sudo systemctl restart linprint` nötig.
+
+| Schlüssel | Standard | Beschreibung |
+|---|---|---|
+| `general.UI_LANGUAGE` | `de` | Sprache der Weboberfläche (de, en, fr, it) |
+| `logging.level` | `INFO` | DEBUG, INFO, WARNING, ERROR |
+| `logging.retention_days` | `7` | Aufbewahrung der Logdateien in Tagen |
+| `printers.label` | – | Standard-Etikettendrucker |
+| `printers.document` | – | Standard-Dokumentdrucker |
+| `network.bind` | `::` | Lausch-Adresse (`::` = alle, `127.0.0.1` = nur lokal) |
+| `network.http_enabled` | `true` | HTTP-Ports aktiv |
+| `network.https_enabled` | `true` | HTTPS-Ports aktiv |
+| `network.api_port_http` / `_https` | `33598` / `33599` | Druck-API |
+| `network.web_port_http` / `_https` | `33600` / `33601` | Weboberfläche |
+| `network.network_timeout` | `5` | Timeout für Netzwerkdrucker (s) |
+| `network.tls_autodetect` | `true` | HTTP und HTTPS auf jedem Port erkennen |
+| `security.web_login` | `true` | Login für die Weboberfläche |
+| `security.web_user` | – | Admin-Benutzername (Passwort: `linprint passwd`) |
+| `security.session_hours` | `12` | Gültigkeit eines Logins in Stunden |
+| `security.web_redirect_https` | `true` | Weboberfläche HTTP → HTTPS umleiten |
+| `security.cors_origins` | `*` | Erlaubte Browser-Origins für die API |
+| `security.api_key` | – | Optionales API-Token (Header `X-Api-Key`) |
+| `security.api_allow` | – | Druck-API nur für diese PCs/Netze (leer = alle) |
+| `printers.status_check` | `true` | Zebra-Status vor jedem Druck prüfen |
+| `queue.hold_on_problem` | `false` | Bei Papier leer usw. in LinPrint zurückhalten |
+| `jobs.reprint_minutes` | `10` | Inhalte für „Erneut drucken“ im Arbeitsspeicher (0 = aus) |
+| `alerts.*` | – | Webhook, E-Mail/SMTP, `after_minutes`, `on_start` (siehe Benachrichtigungen) |
+| `printers.unknown_fallback` | `true` | Unbekannter Druckername → Arbeitsplatz/Standard statt Fehler |
+| `general.cli_banner` | `true` | Schriftzug und Status bei jedem Befehl |
+| `queue.enabled` | `true` | Druckwarteschlange |
+| `queue.max_age_minutes` | `30` | Wartende Aufträge danach verwerfen |
+| `queue.retry_seconds` | `10` | Abstand der Sendeversuche |
+| `update.repo` | `LinPrint/LinPrint` | GitHub-Repository für Updates (leer = aus) |
+| `update.check` | `true` | Automatisch nach Updates suchen |
+| `stats.head_warn_km` | `0` | Warnschwelle Druckkopf in km (0 = aus) |
+| `system.sd_protect` | `false` | SD-Karte schonen (setzen mit `sudo linprint sdcard on`) |
+
+Drucker stehen in `/opt/linprint/config/printer.conf`:
+
+```json
+[
+  { "name": "Empfang", "conn": "network", "ip": "192.168.1.40", "port": "9100",
+    "language": "zpl", "dpi": 203, "model": "ZD411-203dpi ZPL" },
+  { "name": "Labor", "conn": "usb", "device": "/dev/usb/lp0", "usb_id": "ZD410-300dpi ZPL|",
+    "language": "zpl", "dpi": 300 }
+]
+```
+
+## Druck-API
+
+Basis-URL: `https://<pi>:33599/` (oder `http://<pi>:33598/`)
+
+| Methode | Pfad | Beschreibung |
+|---|---|---|
+| `GET` | `/getPrinters` | Alle Drucker und die Standarddrucker |
+| `GET` | `/status` | Dienststatus und Version |
+| `GET` | `/jobs` | Letzte Druckaufträge |
+| `POST` | `/print` | Drucken, das Format wird automatisch erkannt |
+| `POST` | `/printZPL` · `/printSVG` | Drucken auf den Etikettendrucker |
+| `POST` | `/printPDF` | Drucken auf den Dokumentdrucker |
+| `POST` | `/printRaw` | Daten unverändert senden |
+
+Ohne Druckerangabe gehen Etiketten (ZPL/SVG) an den Standard-Etikettendrucker und PDFs an
+den Standard-Dokumentdrucker. Ein PDF an `/printZPL` wird auf dem Etikettendrucker gedruckt
+und dafür in ZPL umgewandelt.
+
+**Parameter** (Query-String, Header, JSON oder Formularfeld):
+
+| Parameter | Header | Beschreibung |
+|---|---|---|
+| `printer` | `X-Printer` | Druckername (sonst Standarddrucker) |
+| `copies` | `X-Copies` | Anzahl Kopien (1–999) |
+| `type` | `X-Type` | `pdf`, `svg`, `zpl`, `raw` (sonst automatisch) |
+| `role` | – | `label` oder `document` (Wahl des Standarddruckers) |
+
+**Beispiele**
+
+```bash
+# ZPL direkt
+curl -k --data-binary '^XA^FO30,30^A0N,40,40^FDMuster Hans^FS^XZ' https://linprint.local:33599/printZPL
+
+# PDF-Etikett auf einen bestimmten Zebra, 2 Kopien
+curl -k --data-binary @etikett.pdf -H "Content-Type: application/pdf" \
+     "https://linprint.local:33599/print?printer=Empfang&copies=2"
+
+# SVG als Datei-Upload
+curl -k -F file=@etikett.svg https://linprint.local:33599/printSVG
+
+# JSON mit Base64
+curl -k -H "Content-Type: application/json" \
+     -d '{"printer":"Empfang","type":"pdf","data":"JVBERi0xLjQK..."}' https://linprint.local:33599/print
+```
+
+**Antwort**
+
+```json
+{ "success": true, "status": "ok",
+  "job": { "id": "3f9c1a2b7d4e", "printer": "Empfang", "type": "pdf", "copies": 2,
+           "status": "ok", "message": "An 192.168.1.40:9100 gesendet (12873 Bytes)" } }
+```
+
+Bei einem Fehler: HTTP `400` mit `{"success": false, "error": "…"}`.
+
+Die API sendet CORS- und Private-Network-Access-Header. Eine Web-Applikation kann sie deshalb
+direkt aus dem Browser aufrufen.
+
+**SVG-/PDF-Etiketten in der richtigen Grösse:** Die Seite sollte die Etikettengrösse in physischen
+Einheiten haben, z.B. `<svg width="50mm" height="25mm" …>` oder eine PDF-Seite mit 50 × 25 mm.
+LinPrint rastert sie in der Auflösung des Druckers.
+
+## Einbindung in die Praxissoftware
+
+LinPrint stellt eine lokale Druck-API in der Art von Windows-Druckdiensten wie *med2print*
+bereit: dieselben Standardports (`33598`/`33599`) und den Endpunkt `/getPrinters`.
+
+Beispiel für eine Web-Applikation, in der ein Druckdienst per URL eingetragen wird:
+
+1. In den Druckereinstellungen der Praxissoftware einen Drucker hinzufügen.
+2. Als URL des Druckdienstes eintragen: `https://<IP-des-Pi>:33598/` (wie bei med2print) oder `:33599/`
+3. Das Zertifikat des Pi auf den Arbeitsplätzen als vertrauenswürdig installieren (siehe unten).
+
+> ⚠️ **Wichtig:** Wie eine bestimmte Praxissoftware ihre Druckaufträge genau sendet, ist nicht
+> öffentlich dokumentiert. LinPrint akzeptiert viele Formen (Rohdaten, JSON, Base64,
+> Datei-Upload) unter `/print`, `/printPDF`, `/printZPL` und `/printSVG`. Vor dem produktiven
+> Einsatz bitte mit einem Testetikett prüfen. Falls nichts ankommt: den **Mitschnitt-Modus**
+> (siehe unten) einschalten, in der Praxissoftware drucken und das Ergebnis als Issue melden.
+
+**HTTP und HTTPS auf jedem Port:** LinPrint erkennt bei jeder Verbindung selbst, ob verschlüsselt
+wird. `https://…:33598/` (wie in der med2print-Dokumentation) funktioniert deshalb genauso wie
+`https://…:33599/`. Abschalten: `linprint config set network.tls_autodetect false`.
+Ist HTTP deaktiviert (`network.http_enabled false`), werden unverschlüsselte Anfragen abgewiesen.
+
+### Mitschnitt-Modus (Anbindung prüfen)
+
+Damit siehst du genau, was eine Praxissoftware an LinPrint schickt, ohne Patientendaten im Log:
+
+```bash
+sudo linprint capture on            # 60 Minuten aktiv (--minutes 15 für kürzer)
+# jetzt in der Praxissoftware Drucker anzeigen lassen und ein Etikett drucken
+linprint capture show               # Ergebnis anzeigen
+sudo linprint capture off
+```
+
+Oder in der Weboberfläche unter **Dienst → Mitschnitt → 60 Min. starten**. Das Ergebnis steht dann im Log.
+
+Beispiel:
+
+```
+MITSCHNITT POST /print [HTTPS Port 33598, von 192.168.1.23] Origin: https://app.example.ch | Content-Type: application/json
+  → JSON {"printerName": "Empfang", "labelData": "<Base64 data:application/pdf;base64, 18324 Zeichen, Inhalt: PDF>",
+          "patient": {"name": "<Text, 11 Zeichen>"}, "copies": 1} → Antwort 200
+MITSCHNITT POST /printZPL → ZPL, 65 Bytes: ^XA^FO20,20^A0N,30,30^FD<11 Zeichen>^FS^XZ → Antwort 200
+```
+
+Inhalte werden maskiert: Texte und Etikettenfelder (`^FD…^FS`) erscheinen nur mit ihrer Länge,
+Dokumente nur mit Format und Grösse. Sichtbar bleiben Pfad, Port, Herkunft und der Aufbau der
+Daten. Das reicht, um LinPrint an eine neue Software anzupassen. Der Modus schaltet sich nach
+Ablauf der Zeit selbst ab.
+
+Unbekannte Aufrufe werden auch ohne Mitschnitt im Log gemeldet
+(`Unbekannter Aufruf: POST /… – Details mit: linprint capture on`).
+
+**Druckdaten in beliebigen Feldern:** Schickt eine Software ihr Etikett in einem JSON-Feld, das
+LinPrint nicht kennt (z.B. `labelData`), durchsucht LinPrint das JSON automatisch nach einem PDF,
+SVG oder ZPL (als Text, Base64 oder `data:`-URL).
+
+### Zertifikat auf den Arbeitsplätzen verteilen
+
+LinPrint erstellt ein selbstsigniertes Zertifikat für `localhost`, den Hostnamen,
+`hostname.local` und alle IP-Adressen des Pi.
+
+```bash
+# Zertifikat vom Pi holen
+scp pi@linprint.local:/opt/linprint/config/https/server.crt linprint.crt
+```
+
+| System | Vorgehen |
+|---|---|
+| Windows (einzeln) | `linprint.crt` doppelklicken → *Zertifikat installieren* → *Lokaler Computer* → *Vertrauenswürdige Stammzertifizierungsstellen* |
+| Windows (Domäne) | per Gruppenrichtlinie (GPO) verteilen |
+| macOS | Schlüsselbundverwaltung → *System* → Zertifikat importieren → *Immer vertrauen* |
+| Linux | nach `/usr/local/share/ca-certificates/` kopieren, `sudo update-ca-certificates` |
+| Firefox | eigener Zertifikatsspeicher: *Einstellungen → Zertifikate → Importieren* (oder `security.enterprise_roots.enabled`) |
+
+Nach einer IP-Änderung des Pi: `sudo linprint cert --trust` und das neue Zertifikat verteilen.
+
+## Betrieb auf dem Raspberry Pi
+
+LinPrint ist für den Dauerbetrieb ausgelegt:
+
+- **Autostart:** startet beim Booten automatisch und wartet auf Netzwerk und CUPS.
+- **Watchdog:** systemd prüft den Dienst laufend und startet ihn bei Bedarf automatisch neu.
+- **Selbstheilend:** fehlt das Zertifikat, wird es neu erzeugt; ist ein Port belegt, wartet
+  der Dienst und versucht es erneut.
+- **Ohne Neustart:** Änderungen an Konfiguration und Druckern wirken sofort.
+- **USB-Drucker** werden auch nach dem Umstecken wiedergefunden (`/dev/usb/lp0` ↔ `lp1`).
+
+**Empfehlungen für die Praxis**
+
+- **Feste IP:** im Router eine DHCP-Reservierung für den Pi und für alle Netzwerk-Zebras
+  einrichten. Ändert sich die IP eines Druckers, findet LinPrint ihn sonst nicht mehr.
+- **Stromversorgung:** Original-Netzteil verwenden. Unterspannung ist die häufigste Ursache
+  für Abstürze und kaputte SD-Karten.
+- **SD-Karte schonen:** Markenkarte („Endurance“) oder USB-SSD. Optional
+  [log2ram](https://github.com/azlux/log2ram) installieren.
+- **Backup:** nur zwei Dinge sind wichtig:
+  ```bash
+  sudo tar czf linprint-backup.tgz -C /opt/linprint linprint.ini config
+  ```
+- **Updates:** Raspberry Pi OS regelmässig aktualisieren (`sudo apt update && sudo apt upgrade`),
+  optional mit `unattended-upgrades`.
+- **Temperatur:** `linprint doctor` zeigt die CPU-Temperatur. Im Gehäuse ohne Lüftung sind über
+  75 °C ein Warnzeichen.
+
+## Sicherheit & Datenschutz
+
+LinPrint verarbeitet in einer Arztpraxis unter Umständen **Patientendaten** (Namen, Geburtsdaten
+auf Etiketten). Deshalb gilt:
+
+- **Druckinhalte werden nie auf die SD-Karte geschrieben.** Sie liegen nur im Arbeitsspeicher bzw.
+  in einem privaten, sofort gelöschten Temp-Ordner: in der Warteschlange höchstens
+  `queue.max_age_minutes` (30), für „Erneut drucken“ höchstens `jobs.reprint_minutes` (10, abschaltbar).
+  Ein Neustart des Dienstes löscht alles. Die Jobliste enthält nur Zeit, Format, Drucker, PC und Ergebnis.
+- **Logs** enthalten keine Druckinhalte, nur Metadaten, Logins und Fehler.
+- Der Dienst läuft als eigener Benutzer `linprint` ohne Root-Rechte, mit systemd-Härtung
+  (`ProtectSystem`, `ProtectHome`, `PrivateTmp`, `NoNewPrivileges`).
+- Die Weboberfläche ist durch Login, HTTPS, Schutz gegen CSRF und Sperre nach Fehlversuchen
+  abgesichert.
+
+**Empfohlene Härtung für den Produktivbetrieb**
+
+```bash
+# Nur HTTPS verwenden
+sudo linprint config set network.http_enabled false
+# API nur für die Praxissoftware freigeben
+sudo linprint config set security.cors_origins https://praxis.example.ch
+# Optional: API-Token verlangen (die Praxissoftware muss dann X-Api-Key senden)
+sudo linprint config set security.api_key "$(openssl rand -hex 24)"
+sudo systemctl restart linprint
+```
+
+Den Pi zusätzlich nur im internen Praxisnetz betreiben und **nie** direkt ins Internet
+freigeben. Für SSH ein starkes Passwort oder SSH-Schlüssel verwenden.
+
+## Update & Deinstallation
+
+```bash
+cd linprint
+git pull
+sudo bash update.sh        # Konto, Drucker, Zertifikat und Einstellungen bleiben erhalten
+```
+
+`update.sh` legt eine Sicherung der alten Version an (`linprint.py.bak`) und startet den Dienst neu.
+
+**Update über GitHub-Releases (Weboberfläche oder `sudo linprint update`)**
+
+LinPrint holt Updates aus dem Repository **LinPrint/LinPrint** (`update.repo`, im erweiterten
+Installer änderbar). Es prüft alle 12 Stunden das neueste Release – dabei wird nur die Versionsnummer
+von GitHub abgefragt, es werden keine Daten gesendet – und zeigt einen Hinweis in der Weboberfläche.
+
+```bash
+linprint update --check      # nach neuer Version suchen
+sudo linprint update         # installieren
+sudo linprint config set update.repo ''    # Updates ausschalten
+```
+
+Eine neue Version veröffentlichen: `VERSION` in `linprint.py` erhöhen, committen, dann
+`git tag v1.7.1 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
+testet und erstellt das Release mit `linprint.py` und `linprint.py.sha256`. Vor dem Ersetzen werden
+Prüfsumme, Syntax und Versionsnummer kontrolliert; die alte Version bleibt als `linprint.py.bak`.
+
+> **Hinweis:** Die Update-Prüfung braucht ein **öffentliches** Repository (die GitHub-API liefert private
+> Releases nur mit Anmeldung). Bei einem privaten Repository Updates per `git pull && sudo bash update.sh`.
+
+```bash
+sudo bash uninstall.sh     # fragt nach, ob Konfiguration und Logs ebenfalls gelöscht werden
+```
+
+## Fehlerbehebung
+
+Zuerst immer:
+
+```bash
+linprint doctor
+linprint service logs        # Live-Log (Strg+C beendet)
+```
+
+| Problem | Lösung |
+|---|---|
+| Weboberfläche nicht erreichbar | `linprint service status` · Firewall: `sudo linprint firewall` · richtige Adresse `https://…:33601` |
+| Browser warnt vor Zertifikat | Zertifikat verteilen (siehe oben) oder einmalig bestätigen |
+| Login gesperrt | 5 Minuten warten (Sperre nach 5 Fehlversuchen) |
+| Passwort vergessen | `sudo linprint passwd` |
+| Zebra „Nicht erreichbar“ | IP prüfen: `linprint probe 192.168.1.40` · Drucker eingeschaltet? · anderes VLAN? |
+| Zebra „Papier leer“ / „Druckkopf offen“ | Rolle einlegen, Deckel schliessen, danach `linprint zebra calibrate NAME` |
+| Etiketten zu klein/gross oder verschoben | Auflösung prüfen (`linprint zebra status NAME`) · Etikettengrösse im PDF/SVG in mm · kalibrieren |
+| Es wird ein leeres Etikett gedruckt | Medium kalibrieren · Druckdichte erhöhen (`--darkness 22`) |
+| USB-Zebra wird nicht gefunden | `ls /dev/usb/` · anderes Kabel/Port · Drucker darf **nicht** zusätzlich als CUPS-Warteschlange eingerichtet sein |
+| Suche findet nichts | Netz von Hand angeben: `linprint discover --subnet 192.168.20.0/24` |
+| Dienst startet nicht | `journalctl -u linprint -b` · Port belegt? `ss -ltnp \| grep 3359` · `sudo linprint fix-permissions` |
+| Fehlersuche im Detail | `sudo systemctl stop linprint && sudo -u linprint linprint debug` |
+
+## Projektaufbau
+
+```
+linprint/
+├─ linprint.py            Programm (Dienst, Weboberfläche, CLI) – nur Python-Standardbibliothek
+├─ install.sh             Installer (Standard/Erweitert, Checkliste)
+├─ tests/                 Unit-Tests und simulierter Zebra-Drucker
+├─ tools/i18n_source.py   Übersetzungen (erzeugt config/i18n/*.json)
+├─ docs/                  Handbuch als PDF (LinPrint_Handbuch_1.7.pdf)
+├─ .github/workflows/     Tests bei jedem Hochladen (tests.yml), Release-Workflow (release.yml)
+├─ update.sh              Update
+├─ uninstall.sh           Deinstallation
+├─ linprint.ini.example   Beispielkonfiguration
+├─ config/i18n/           Übersetzungen der Weboberfläche (en, fr, it)
+└─ README.md
+
+/opt/linprint/            (nach der Installation)
+├─ linprint.py
+├─ linprint.ini           Konfiguration inkl. Passwort-Hash – nicht weitergeben
+├─ config/printer.conf    Drucker
+├─ config/stations.json   Arbeitsplätze
+├─ stats.json             Statistik (nur Zähler)
+├─ config/https/          Zertifikat und Schlüssel
+└─ logs/                  Logdateien (täglich rotiert)
+```
+
+Systemdateien: `/etc/systemd/system/linprint.service`, `/usr/local/bin/linprint`, `/etc/profile.d/linprint.sh` (SSH-Status).
+
+## Credits & Lizenz
+
+**LinPrint** wurde entwickelt von **adrithekid**.
+
+Lizenz: *noch festzulegen* (z.B. MIT). Bitte eine `LICENSE`-Datei ergänzen.
+
+LinPrint ist ein unabhängiges Projekt und steht in keiner Verbindung zu Zebra Technologies,
+med2print oder Herstellern von Praxissoftware. Zebra, ZPL, Link-OS und die Modellbezeichnungen
+sind Marken der Zebra Technologies Corp. Raspberry Pi ist eine Marke der Raspberry Pi Ltd.

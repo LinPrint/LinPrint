@@ -1,0 +1,37 @@
+# LinPrint – Beispielkonfiguration
+# Wird bei der Installation automatisch als /opt/linprint/linprint.ini angelegt.
+# Ändern am besten mit:  sudo linprint config set SCHLÜSSEL WERT   (Liste: linprint config list)
+
+[logging]
+level = INFO
+retention_days = 7
+
+[printers]
+document =
+label =
+
+[general]
+rootdir = /opt/linprint
+UI_LANGUAGE = de
+
+[network]
+# "::" = IPv4 und IPv6 auf allen Schnittstellen, "127.0.0.1" = nur lokal
+bind = ::
+http_enabled = true
+https_enabled = true
+api_port_http = 33598
+web_port_http = 33600
+api_port_https = 33599
+web_port_https = 33601
+network_timeout = 5
+
+[security]
+web_login = true
+# Benutzer und Passwort-Hash setzt:  sudo linprint passwd
+web_user =
+web_password_hash =
+session_hours = 12
+session_secret =
+web_redirect_https = true
+cors_origins = *
+api_key =
