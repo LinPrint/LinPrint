@@ -2044,12 +2044,20 @@ def check_update(cfg):
     try:
         rel = json.loads(_http_get(f"https://api.github.com/repos/{repo}/releases/latest",
                                    accept="application/vnd.github+json"))
+    except urllib.error.HTTPError as e:
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        if e.code == 404:  # Repository öffentlich, aber noch ohne Release (oder privat)
+            UPDATE.update(error="", info="Auf GitHub ist noch kein Release veröffentlicht – die installierte Version ist aktuell.",
+                          latest="", available=False, checked=now)
+        else:
+            UPDATE.update(error=f"Update-Prüfung fehlgeschlagen: {e}", info="", checked=now)
+        return UPDATE
     except Exception as e:
-        UPDATE.update(error=f"Update-Prüfung fehlgeschlagen: {e}", checked=datetime.datetime.now().isoformat(timespec="seconds"))
+        UPDATE.update(error=f"Update-Prüfung fehlgeschlagen: {e}", info="", checked=datetime.datetime.now().isoformat(timespec="seconds"))
         return UPDATE
     tag = (rel.get("tag_name") or "").lstrip("vV")
     assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets", [])}
-    UPDATE.update(latest=tag, checked=datetime.datetime.now().isoformat(timespec="seconds"),
+    UPDATE.update(info="", latest=tag, checked=datetime.datetime.now().isoformat(timespec="seconds"),
                   notes=(rel.get("body") or "")[:4000], url=assets.get("linprint.py", ""),
                   sha_url=assets.get("linprint.py.sha256", ""), html=rel.get("html_url", ""),
                   available=_vtuple(tag) > _vtuple(VERSION) and bool(assets.get("linprint.py")),
@@ -4261,7 +4269,7 @@ async function renderUpdate(check){const e=$("upd");if(check)e.innerHTML='<p cla
  if(!u.repo){e.innerHTML=`<p class="hint">Updates sind aus. Auf dem Gerät einmalig das GitHub-Repository eintragen:<br><code>sudo linprint config set update.repo LinPrint/LinPrint</code></p>`;return u}
  e.innerHTML=`<div class="kv"><span>Installiert</span><span>${esc(u.current)}</span><span>Neueste</span><span>${esc(u.latest||"–")}</span>
   <span>Repository</span><span><code>${esc(u.repo)}</code></span><span>Geprüft</span><span>${esc((u.checked||"noch nie").replace("T"," "))}</span></div>
-  ${u.error?`<div class="alert bad" style="margin-top:10px">${esc(u.error)}</div>`:""}
+  ${u.error?`<div class="alert bad" style="margin-top:10px">${esc(u.error)}</div>`:""}${u.info?`<div class="alert ok" style="margin-top:10px">${esc(u.info)}</div>`:""}
   ${u.available?`<div class="alert" style="margin-top:10px">Version ${esc(u.latest)} ist verfügbar.</div>${u.notes?`<h4>Änderungen</h4><div class="notes">${esc(u.notes)}</div>`:""}
    <div style="margin-top:10px"><button class="pri" id="upd-btn" onclick="doUpdate()">Jetzt aktualisieren</button></div>`:(u.latest?`<div class="alert ok" style="margin-top:10px">LinPrint ist aktuell.</div>`:"")}`;return u}
 const checkUpdate=()=>renderUpdate(true).then(load);
