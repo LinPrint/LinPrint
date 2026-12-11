@@ -36,9 +36,9 @@ die Adresse der Weboberfläche und das Admin-Passwort.
 **Als Debian-Paket** (ab 2.0, z.B. für NinjaOne – ohne Fragen, Zugangsdaten in `/root/linprint-zugang.txt`):
 
 ```bash
-wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.0_all.deb
-sudo apt install -y ./linprint_2.0.0_all.deb
-# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.0_all.deb
+wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.1_all.deb
+sudo apt install -y ./linprint_2.0.1_all.deb
+# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.1_all.deb
 ```
 
 **Ohne git** (ZIP von GitHub):
@@ -913,7 +913,7 @@ Alle Befehle laufen ohne Rückfragen und ohne Terminal; der Exit-Code zeigt Erfo
 
 | Aufgabe | Skript (als root) |
 |---|---|
-| Installieren | `apt-get install -y ./linprint_2.0.0_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
+| Installieren | `apt-get install -y ./linprint_2.0.1_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
 | Update | `linprint update --yes` oder `apt-get install -y ./linprint_X.Y.Z_all.deb` |
 | Bestimmte Version | `linprint update --version 2.0.0 --yes` |
 | Zustand überwachen | `linprint status --check` → eine Zeile, Exit-Code **0** OK, **1** Störung (Papier, Deckel, Warteschlange), **2** Dienst aus |

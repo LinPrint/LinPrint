@@ -1,6 +1,6 @@
 # LinPrint – Datenschutz (Schweiz DSG / EU DSGVO)
 
-Stand: LinPrint 2.0.0. Dieses Dokument beschreibt, welche Daten LinPrint verarbeitet, wo sie liegen,
+Stand: LinPrint 2.0.1. Dieses Dokument beschreibt, welche Daten LinPrint verarbeitet, wo sie liegen,
 wie lange sie bleiben und was das Gerät verlässt. Es ersetzt keine rechtliche Beurteilung; es ist die
 technische Grundlage für das Verzeichnis der Bearbeitungstätigkeiten der Praxis bzw. des IT-Dienstleisters.
 

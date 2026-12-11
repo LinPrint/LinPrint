@@ -13,6 +13,8 @@ T = [
     ('Als Standard für Etiketten', 'Default for labels', 'Par défaut pour les étiquettes', 'Predefinita per le etichette'),
     ('Als Standard für Dokumente', 'Default for documents', 'Par défaut pour les documents', 'Predefinita per i documenti'),
     ('Weitere Aktionen', 'More actions', 'Autres actions', 'Altre azioni'),
+    ('Alle aufklappen', 'Expand all', 'Tout déplier', 'Espandi tutto'),
+    ('Alle zuklappen', 'Collapse all', 'Tout replier', 'Comprimi tutto'),
     ('Konto & Passwort', 'Account & password', 'Compte et mot de passe', 'Account e password'),
     ('Menü', 'Menu', 'Menu', 'Menu'),
     ('Darstellung: Automatisch', 'Appearance: automatic', 'Apparence : automatique', 'Aspetto: automatico'),
