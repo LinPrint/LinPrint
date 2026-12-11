@@ -1,4 +1,5 @@
-# Hängt beim Tag v* (per git push oder „Draft a new release“ im Browser) linprint.py und Prüfsumme ans Release.
+# Hängt beim Tag v* (per git push oder „Draft a new release“ im Browser) linprint.py, das Debian-Paket
+# linprint_VERSION_all.deb und die Prüfsummen ans Release.
 # LinPrint-Installationen mit update.repo finden es automatisch (Weboberfläche → Update).
 name: Release
 on:
@@ -19,17 +20,22 @@ jobs:
         run: python3 -m unittest discover -s tests -v
       - name: Prüfsumme
         run: sha256sum linprint.py > linprint.py.sha256
+      - name: Debian-Paket bauen
+        run: |
+          bash packaging/build-deb.sh dist
+          dpkg-deb -I dist/linprint_*_all.deb
+          cp dist/linprint_*_all.deb dist/linprint_*_all.deb.sha256 .
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 --clobber
+            gh release upload "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 linprint_*_all.deb linprint_*_all.deb.sha256 --clobber
           else
             NOTES="docs/RELEASE_NOTES_${GITHUB_REF_NAME#v}.md"
             if [ -f "$NOTES" ]; then
-              gh release create "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 --title "LinPrint $GITHUB_REF_NAME" --notes-file "$NOTES"
+              gh release create "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 linprint_*_all.deb linprint_*_all.deb.sha256 --title "LinPrint $GITHUB_REF_NAME" --notes-file "$NOTES"
             else
-              gh release create "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 --title "LinPrint $GITHUB_REF_NAME" --generate-notes
+              gh release create "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 linprint_*_all.deb linprint_*_all.deb.sha256 --title "LinPrint $GITHUB_REF_NAME" --generate-notes
             fi
           fi

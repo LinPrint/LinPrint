@@ -59,7 +59,7 @@ from email.policy import HTTP as HTTP_POLICY
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "1.9.1"
+VERSION = "2.0.0"
 APP = "linprint"
 NAME = "LinPrint"
 AUTHOR = "adrithekid"
@@ -70,6 +70,8 @@ RAM_LOG_DIR = "/run/linprint"
 JOURNALD_DROPIN = "/etc/systemd/journald.conf.d/linprint-sd.conf"
 UNIT_PATH = "/etc/systemd/system/linprint.service"
 WRAPPER_PATH = "/usr/local/bin/linprint"
+DPKG_LIST = "/var/lib/dpkg/info/linprint.list"   # vorhanden = als .deb-Paket installiert
+ACCESS_FILE = "/root/linprint-zugang.txt"        # Zugangsdaten nach der Paket-Installation
 
 log = logging.getLogger(APP)
 
@@ -248,6 +250,7 @@ DEFAULTS = {
         "web_port_https": "33601",
         "network_timeout": "5",
         "tls_autodetect": "true",
+        "web_mode": "on",
     },
     "security": {
         "web_login": "true",
@@ -306,6 +309,8 @@ CONFIG_DOCS = {
     "network.web_port_http": ("Weboberfläche HTTP", "port", True),
     "network.web_port_https": ("Weboberfläche HTTPS", "port", True),
     "network.network_timeout": ("Timeout für Netzwerkdrucker in Sekunden", "int", False),
+    "network.web_mode": ("Weboberfläche: on = an, status = nur Statusseite (ohne Login), off = aus/Headless (sudo linprint web on|off)",
+                         "choice:on,status,off", True),
     "network.tls_autodetect": ("HTTP und HTTPS auf jedem Port automatisch erkennen (z.B. https://…:33598/)", "bool", True),
     "security.web_login": ("Login für die Weboberfläche verlangen (true/false)", "bool", False),
     "security.web_user": ("Admin-Benutzername (Passwort: linprint passwd)", "str", False),
@@ -2516,6 +2521,11 @@ def _http_get(url, limit=10 * 1024 * 1024, accept="*/*"):
     return data
 
 
+def _deb_assets(assets):
+    deb = next((n for n in assets if re.fullmatch(r"linprint_[0-9][\w.~+-]*_all\.deb", n or "")), "")
+    return {"deb_url": assets.get(deb, "") if deb else "", "deb_sha_url": assets.get(deb + ".sha256", "") if deb else ""}
+
+
 def check_update(cfg):
     repo = cfg.get("update", "repo", "").strip().strip("/")
     if not repo:
@@ -2538,6 +2548,7 @@ def check_update(cfg):
         return UPDATE
     tag = (rel.get("tag_name") or "").lstrip("vV")
     assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets", [])}
+    UPDATE.update(**_deb_assets(assets))
     UPDATE.update(info="", latest=tag, checked=datetime.datetime.now().isoformat(timespec="seconds"),
                   notes=(rel.get("body") or "")[:4000], url=assets.get("linprint.py", ""),
                   sha_url=assets.get("linprint.py.sha256", ""), html=rel.get("html_url", ""),
@@ -2620,7 +2631,7 @@ def restart_self_later(delay=1.5):
 # Sicherung und Wiederherstellung
 # --------------------------------------------------------------------------
 
-BACKUP_FILES = ["linprint.ini", "stats.json", "audit.db", "config/printer.conf", "config/stations.json",
+BACKUP_FILES = ["linprint.ini", "stats.json", "audit.db", "config/printer.conf", "config/stations.json", "config/praxis.json",
                 "config/https/server.crt", "config/https/server.key", "config/logo"]
 
 
@@ -2710,8 +2721,10 @@ def build_summary(cfg):
             "queue": len(QUEUE), "today": STATS.today_total(), "stations": len(load_stations(cfg)),
             "capture": capture_active(cfg),
             "update": {"available": UPDATE.get("available"), "latest": UPDATE.get("latest")},
-            "web": f"{'https' if https else 'http'}://{socket.gethostname()}.local:"
-                   f"{cfg.get('network', 'web_port_https' if https else 'web_port_http')}"}
+            "web_mode": web_mode(cfg), "packaged": is_packaged(),
+            "web": (f"{'https' if https else 'http'}://{socket.gethostname()}.local:"
+                    f"{cfg.get('network', 'web_port_https' if https else 'web_port_http')}"
+                    + ("/status" if web_mode(cfg) == "status" else "")) if web_mode(cfg) != "off" else "Weboberfläche aus (Headless)"}
 
 
 # ==========================================================================
@@ -3409,11 +3422,15 @@ def doctor(cfg):
     else:
         add("warn", "systemd", "nicht vorhanden – Autostart manuell einrichten")
 
-    if cfg.getbool("security", "web_login"):
+    wm = web_mode(cfg)
+    add("ok", "Weboberfläche", WEB_MODE_TEXT[wm] + ("" if wm == "on" else " → einschalten: sudo linprint web on"))
+    if is_packaged():
+        add("ok", "Installation", "Debian-Paket (apt/dpkg)")
+    if cfg.getbool("security", "web_login") and wm == "on":
         has = bool(cfg.get("security", "web_user") and cfg.get("security", "web_password_hash"))
         add("ok" if has else "error", "Login Weboberfläche",
             f"Benutzer '{cfg.get('security', 'web_user')}'" if has else "kein Passwort gesetzt → sudo linprint passwd")
-    else:
+    elif wm == "on":
         add("warn", "Login Weboberfläche", "deaktiviert (security.web_login = false)")
 
     ids = service_ids()
@@ -3440,7 +3457,7 @@ def doctor(cfg):
 
     for name, key, sect in (("API HTTP", "api_port_http", "http_enabled"), ("Web HTTP", "web_port_http", "http_enabled"),
                             ("API HTTPS", "api_port_https", "https_enabled"), ("Web HTTPS", "web_port_https", "https_enabled")):
-        if cfg.getbool("network", sect):
+        if cfg.getbool("network", sect) and not (name.startswith("Web") and wm == "off"):
             port = cfg.getint("network", key)
             up = tcp_reachable("127.0.0.1", port, 1)
             add("ok" if up else "warn", f"Port {port} ({name})", "erreichbar" if up else "nicht erreichbar")
@@ -4052,6 +4069,7 @@ class WebHandler(BaseHandler):
         return True
 
     PUBLIC = ("/favicon.svg", "/favicon.ico", "/logo", "/status", "/status/", "/status/api")
+    status_only = False  # Headless mit Statusseite (sudo linprint web off --keep-status)
 
     def do_GET(self):
         path, q = self.route()
@@ -4065,6 +4083,9 @@ class WebHandler(BaseHandler):
                 return self.send_body(404, b"Kein Zertifikat vorhanden", "text/plain; charset=utf-8")
             return self.send_body(200, pem, "application/x-x509-ca-cert",
                                   {"Content-Disposition": f'attachment; filename="linprint-{socket.gethostname()}.crt"'})
+        if self.status_only:  # nur Statusseite: keine Anmeldung, keine Verwaltung über das Netz
+            return self.redirect("/status") if path == "/" else self.send_body(
+                404, b"Weboberflaeche ausgeschaltet (Headless) - nur /status ist erreichbar", "text/plain; charset=utf-8")
         if self.maybe_redirect_https():
             return
         if path == "/login":
@@ -4143,6 +4164,8 @@ class WebHandler(BaseHandler):
         path, _ = self.route()
         if path == "/status/api/action":
             return self.status_action()
+        if self.status_only:
+            return self.send_json({"ok": False, "error": "web interface disabled"}, 404)
         if path == "/login":
             return self.handle_login()
         if path == "/logout":
@@ -5500,12 +5523,18 @@ def serve(cfg, debug=False):
         except (OSError, ssl.SSLError) as e:
             log.error("HTTPS kann nicht gestartet werden: %s", e)
     # (Name, Handler, Port, TLS-Kontext, unverschlüsselt erlaubt)
+    mode = web_mode(cfg)
+    web = WebHandler if mode == "on" else type("StatusHandler", (WebHandler,), {"status_only": True})
     if http_on:
-        plan += [("API", ApiHandler, cfg.getint("network", "api_port_http"), ctx if auto else None, True),
-                 ("Web", WebHandler, cfg.getint("network", "web_port_http"), ctx if auto else None, True)]
+        plan += [("API", ApiHandler, cfg.getint("network", "api_port_http"), ctx if auto else None, True)]
+        if mode != "off":
+            plan += [("Web", web, cfg.getint("network", "web_port_http"), ctx if auto else None, True)]
     if ctx:
-        plan += [("API", ApiHandler, cfg.getint("network", "api_port_https"), ctx, http_on and auto),
-                 ("Web", WebHandler, cfg.getint("network", "web_port_https"), ctx, http_on and auto)]
+        plan += [("API", ApiHandler, cfg.getint("network", "api_port_https"), ctx, http_on and auto)]
+        if mode != "off":
+            plan += [("Web", web, cfg.getint("network", "web_port_https"), ctx, http_on and auto)]
+    if mode != "on":
+        log.info("Weboberfläche %s (sudo linprint web on)", "aus – nur Statusseite" if mode == "status" else "aus (Headless)")
     if not plan:
         log.error("Kein Listener aktiv – Abbruch")
         sys.exit(1)
@@ -6052,13 +6081,236 @@ def need_root(action):
         raise SystemExit(f"'{action}' benötigt root-Rechte – bitte mit sudo ausführen:  sudo linprint {action}")
 
 
-def configured_ports(cfg):
+WEB_MODES = ("on", "status", "off")
+
+
+def web_mode(cfg):
+    m = (cfg.get("network", "web_mode", "on") or "on").strip().lower()
+    return m if m in WEB_MODES else "on"
+
+
+def web_ports(cfg):
     ports = []
     if cfg.getbool("network", "http_enabled"):
-        ports += [cfg.getint("network", "api_port_http"), cfg.getint("network", "web_port_http")]
+        ports.append(cfg.getint("network", "web_port_http"))
     if cfg.getbool("network", "https_enabled"):
-        ports += [cfg.getint("network", "api_port_https"), cfg.getint("network", "web_port_https")]
+        ports.append(cfg.getint("network", "web_port_https"))
     return ports
+
+
+def configured_ports(cfg):
+    """Ports, die LinPrint öffnet (Firewall): Druck-API immer, Weboberfläche nur wenn nicht Headless."""
+    ports = []
+    if cfg.getbool("network", "http_enabled"):
+        ports.append(cfg.getint("network", "api_port_http"))
+    if cfg.getbool("network", "https_enabled"):
+        ports.append(cfg.getint("network", "api_port_https"))
+    return ports + (web_ports(cfg) if web_mode(cfg) != "off" else [])
+
+
+# --------------------------------------------------------------------------
+# Praxis-Stammdaten (Grundlage für Support-Tickets in 2.1; Name = general.site_name)
+# --------------------------------------------------------------------------
+
+PRAXIS_FIELDS = [  # Schlüssel, Bezeichnung, Shell-Namen
+    ("name", "Praxisname", ("name", "praxis", "praxisname")),
+    ("address", "Adresse", ("adresse", "address")),
+    ("phone", "Telefon", ("telefon", "tel", "phone")),
+    ("email", "E-Mail", ("email", "e-mail", "mail")),
+    ("contact", "Ansprechperson", ("ansprechperson", "kontakt", "contact")),
+    ("customer_no", "Kunden-/Vertragsnr.", ("kundennummer", "vertragsnummer", "kunde", "customer_no")),
+    ("glpi_entity", "GLPI-Entität", ("glpi-entitaet", "glpi-entität", "entitaet", "entität", "glpi_entity")),
+    ("glpi_location", "GLPI-Standort", ("glpi-standort", "standort", "glpi_location")),
+]
+DOCTOR_FIELDS = [("name", "Name"), ("specialty", "Fachrichtung"), ("zsr", "ZSR-Nr."), ("gln", "GLN"), ("sender", "Einsender-Nr.")]
+
+
+def praxis_path(cfg):
+    return os.path.join(cfg.config_dir, "praxis.json")
+
+
+def load_praxis(cfg):
+    try:
+        with open(praxis_path(cfg), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    out = {k: str(d.get(k, "") or "") for k, _, _ in PRAXIS_FIELDS if k != "name"}
+    out["name"] = cfg.get("general", "site_name", "") or ""
+    out["doctors"] = [{k: str(x.get(k, "") or "") for k, _ in DOCTOR_FIELDS}
+                      for x in d.get("doctors", []) if isinstance(x, dict) and x.get("name")]
+    return out
+
+
+def _clean_doctor(x):
+    doc = {k: re.sub(r"\s+", " ", str(x.get(k, "") or "")).strip()[:120] for k, _ in DOCTOR_FIELDS}
+    if not doc["name"]:
+        raise ValueError("Ärztin/Arzt: Name fehlt")
+    doc["zsr"] = doc["zsr"].upper().replace(".", "").replace(" ", "")
+    if doc["zsr"] and not re.fullmatch(r"[A-Z]\d{6}", doc["zsr"]):
+        raise ValueError(f"ZSR-Nummer '{doc['zsr']}': ein Buchstabe und 6 Ziffern, z.B. A123456")
+    doc["gln"] = doc["gln"].replace(" ", "")
+    if doc["gln"] and not re.fullmatch(r"\d{13}", doc["gln"]):
+        raise ValueError(f"GLN '{doc['gln']}': 13 Ziffern, z.B. 7601000000000")
+    return doc
+
+
+def save_praxis(cfg, data):
+    """Prüft und speichert die Praxis-Stammdaten. Gibt die gespeicherten Daten zurück."""
+    cur = load_praxis(cfg)
+    for k, _, _ in PRAXIS_FIELDS:
+        if k in data:
+            v = str(data.get(k) or "").strip()
+            limit = 300 if k == "address" else 120
+            if len(v) > limit:
+                raise ValueError(f"{k}: zu lang (max. {limit} Zeichen)")
+            cur[k] = v.replace("\r", "") if k == "address" else re.sub(r"\s+", " ", v)
+    if cur["email"] and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", cur["email"]):
+        raise ValueError("E-Mail-Adresse ungültig")
+    if "doctors" in data:
+        if not isinstance(data["doctors"], list) or len(data["doctors"]) > 50:
+            raise ValueError("Liste der Ärztinnen/Ärzte ungültig (max. 50)")
+        cur["doctors"] = [_clean_doctor(x) for x in data["doctors"] if isinstance(x, dict) and any(x.values())]
+    cfg.set("general", "site_name", cur["name"])
+    cfg.save()
+    os.makedirs(cfg.config_dir, exist_ok=True)
+    tmp = praxis_path(cfg) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({k: v for k, v in cur.items() if k != "name"}, f, indent=2, ensure_ascii=False)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, praxis_path(cfg))
+    own(praxis_path(cfg))
+    return cur
+
+
+def praxis_lines(d):
+    L = [color("1", "Praxis-Stammdaten")]
+    for k, label, names in PRAXIS_FIELDS:
+        v = d.get(k) or color("2", "–")
+        L.append(f"  {label + ':':<22}{str(v).replace(chr(10), ', ')}" + color("2", f"   ({names[0]})"))
+    L.append("")
+    L.append(color("1", f"Ärztinnen/Ärzte ({len(d['doctors'])})"))
+    for i, doc in enumerate(d["doctors"], 1):
+        extra = " · ".join(f"{lab} {doc[k]}" for k, lab in DOCTOR_FIELDS[2:] if doc[k])
+        L.append(f"  {i}) {doc['name']}" + (f" – {doc['specialty']}" if doc["specialty"] else "") + color("2", f"   {extra}" if extra else ""))
+    if not d["doctors"]:
+        L.append(color("2", "  noch keine – sudo linprint praxis arzt add \"Dr. med. Muster\" --fach Allgemeinmedizin"))
+    return L
+
+
+def cmd_praxis(cfg, args):
+    d = load_praxis(cfg)
+    if args.action == "show":
+        print("\n".join(praxis_lines(d)))
+        print(color("2", "\n  Ändern: sudo linprint praxis set FELD WERT  ·  sudo linprint praxis arzt add|remove …"))
+        return
+    need_root(f"praxis {args.action}")
+    if args.action == "set":
+        if len(args.values) < 1:
+            raise SystemExit("Beispiel: sudo linprint praxis set telefon \"044 123 45 67\"  (leerer Wert löscht)")
+        name = args.values[0].lower()
+        key = next((k for k, _, names in PRAXIS_FIELDS if name in names), None)
+        if not key:
+            raise SystemExit("Unbekanntes Feld. Möglich: " + ", ".join(n[0] for _, _, n in PRAXIS_FIELDS))
+        save_praxis(cfg, {key: " ".join(args.values[1:])})
+        ok(f"{dict((k, l) for k, l, _ in PRAXIS_FIELDS)[key]} gespeichert")
+        return
+    sub = (args.values[0].lower() if args.values else "list")
+    if sub in ("add", "neu"):
+        if len(args.values) < 2:
+            raise SystemExit('Beispiel: sudo linprint praxis arzt add "Dr. med. Muster" --fach Allgemeinmedizin --gln 7601000000000')
+        doc = {"name": " ".join(args.values[1:]), "specialty": args.fach or "", "zsr": args.zsr or "",
+               "gln": args.gln or "", "sender": args.einsender or ""}
+        save_praxis(cfg, {"doctors": d["doctors"] + [doc]})
+        ok(f"{doc['name']} hinzugefügt")
+    elif sub in ("remove", "rm", "delete", "entfernen"):
+        if len(args.values) < 2:
+            raise SystemExit("Beispiel: sudo linprint praxis arzt remove 2   (Nummer aus: linprint praxis)")
+        what = " ".join(args.values[1:])
+        idx = int(what) - 1 if what.isdigit() else next((i for i, x in enumerate(d["doctors"]) if x["name"].lower() == what.lower()), -1)
+        if not 0 <= idx < len(d["doctors"]):
+            raise SystemExit(f"'{what}' nicht gefunden – Liste: linprint praxis")
+        gone = d["doctors"].pop(idx)
+        save_praxis(cfg, {"doctors": d["doctors"]})
+        ok(f"{gone['name']} entfernt")
+    else:
+        print("\n".join(praxis_lines(d)[len(PRAXIS_FIELDS) + 2:]))
+
+
+# --------------------------------------------------------------------------
+# Shell-Ergänzungen: Praxis-Logo, Etikett-Vorschau als PNG
+# --------------------------------------------------------------------------
+
+def cmd_logo(cfg, args):
+    info = logo_info(cfg)
+    if args.action == "status":
+        print("Praxis-Logo: " + (f"gesetzt ({info['type']}, {_bytes(os.path.getsize(logo_path(cfg)))})" if info else "keins (LinPrint-Logo)"))
+        print(color("2", "Ändern: sudo linprint logo set DATEI (PNG/JPG/WebP/SVG, max. 512 KB) · sudo linprint logo remove"))
+        return
+    need_root(f"logo {args.action}")
+    if args.action == "set":
+        if not args.file:
+            raise SystemExit("Datei angeben: sudo linprint logo set /pfad/logo.png")
+        with open(args.file, "rb") as f:
+            save_logo(cfg, f.read(LOGO_MAX + 1))
+        cfg.save()
+        ok("Praxis-Logo gesetzt – erscheint oben links in Weboberfläche, Anmeldung und Statusseite")
+    else:
+        remove_logo(cfg)
+        cfg.save()
+        ok("Praxis-Logo entfernt")
+
+
+def cmd_preview(cfg, args):
+    with open(args.file, "rb") as f:
+        data = f.read(MAX_BODY)
+    dpi = args.dpi or 203
+    pages = preview_pages(data, args.type, dpi=dpi, max_pages=args.pages)
+    if not pages:
+        raise SystemExit("Keine Seite erkannt")
+    base = args.out or os.path.splitext(os.path.basename(args.file))[0] + "-vorschau.png"
+    for i, (w, h, png) in enumerate(pages, 1):
+        out = base if len(pages) == 1 else re.sub(r"(\.png)?$", f"-{i}.png", base, count=1)
+        with open(out, "wb") as f:
+            f.write(png)
+        mm = lambda px: px * 25.4 / dpi
+        ok(f"{out}  ({w}×{h} Punkte ≈ {mm(w):.0f}×{mm(h):.0f} mm bei {dpi} dpi)")
+    print(color("2", "  So sieht der Zebra das Etikett (schwarz/weiss, wie bei der Umwandlung)."))
+
+
+WEB_MODE_TEXT = {"on": "an", "status": "aus – nur Statusseite (ohne Login)", "off": "aus (Headless)"}
+
+
+def cmd_web(cfg, args):
+    """Weboberfläche ein-/ausschalten, ohne Neuinstallation (Headless-Modus)."""
+    cur = web_mode(cfg)
+    if args.action == "status":
+        print(f"Weboberfläche:  {WEB_MODE_TEXT[cur]}")
+        if cur != "off":
+            print(f"Ports:          {', '.join(map(str, web_ports(cfg)))}" + ("  (nur /status)" if cur == "status" else ""))
+        print("Druck-API:      " + ", ".join(map(str, [p for p in configured_ports(cfg) if p not in web_ports(cfg)])) + " (immer an)")
+        print(color("2", "Ändern: sudo linprint web on | off | off --keep-status"))
+        return
+    need_root(f"web {args.action}")
+    new = "on" if args.action == "on" else ("status" if args.keep_status else "off")
+    if new == cur:
+        print(f"Weboberfläche ist bereits {WEB_MODE_TEXT[cur]}.")
+        return
+    cfg.set("network", "web_mode", new)
+    cfg.save()
+    if new == "off":
+        _firewall_close(web_ports(cfg))
+    elif shutil.which("ufw") or shutil.which("firewall-cmd"):
+        firewall_open(cfg)
+    if service_state()[1] == "active":
+        systemctl("restart", "linprint")
+    ok(f"Weboberfläche {WEB_MODE_TEXT[new]}")
+    if new == "off":
+        print("    · Ports " + ", ".join(map(str, web_ports(cfg))) + " geschlossen, kein Admin-Login im Netz")
+        print("    · Druck-API, Warteschlange, Arbeitsplätze, Statistik und alle Shell-Befehle laufen weiter")
+    elif new == "status":
+        print("    · nur die Statusseite (ohne Login) ist erreichbar, z.B. für das Tablet am Empfang")
 
 
 def firewall_open(cfg):
@@ -6141,9 +6393,10 @@ def service_install(cfg, quiet=False):
     for grp in filter(None, ("lp", cups_admin_group())):
         _run(["usermod", "-aG", grp, SERVICE_USER])
     own_tree(cfg.root)
-    with open(WRAPPER_PATH, "w") as f:
-        f.write(f'#!/bin/sh\nLINPRINT_ROOT="{cfg.root}" exec {sys.executable} "{target}" "$@"\n')
-    os.chmod(WRAPPER_PATH, 0o755)
+    if not is_packaged():  # beim Debian-Paket kommt der Befehl als /usr/bin/linprint
+        with open(WRAPPER_PATH, "w") as f:
+            f.write(f'#!/bin/sh\nLINPRINT_ROOT="{cfg.root}" exec {sys.executable} "{target}" "$@"\n')
+        os.chmod(WRAPPER_PATH, 0o755)
     with open(UNIT_PATH, "w") as f:
         f.write(unit_text(cfg))
     subprocess.run(["systemctl", "daemon-reload"], check=True)
@@ -6724,7 +6977,7 @@ def fetch_releases(cfg):
         assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets", [])}
         if rel.get("draft") or not assets.get("linprint.py"):
             continue
-        out.append({"tag": (rel.get("tag_name") or "").lstrip("vV"), "url": assets["linprint.py"],
+        out.append({**_deb_assets(assets), "tag": (rel.get("tag_name") or "").lstrip("vV"), "url": assets["linprint.py"],
                     "sha_url": assets.get("linprint.py.sha256", ""), "notes": (rel.get("body") or "")[:4000],
                     "date": (rel.get("published_at") or "")[:10], "prerelease": bool(rel.get("prerelease"))})
     out.sort(key=lambda r: _vtuple(r["tag"]), reverse=True)
@@ -6761,6 +7014,8 @@ def install_release(cfg, rel, progress=False, report=None):
             bar.update(pct, text)
         if report:
             report(pct, text)
+    if is_packaged() and is_root() and rel.get("deb_url"):
+        return install_deb(cfg, rel, step, bar)
     step(1, f"Verbinde mit GitHub – Version {rel['tag']}")
     data = _download(rel["url"], step, lo=2, hi=60) if (bar or report) else _http_get(rel["url"])
     if rel.get("sha_url"):
@@ -6848,6 +7103,45 @@ def _downgrade_warning(cur, tag):
     print("     · Funktionen der neueren Version fallen weg; Einstellungen, Drucker und Statistik bleiben erhalten.")
     print("     · Einstellungen, die nur die neuere Version kennt, werden ignoriert (nicht gelöscht).")
     print("     · Die automatische Update-Prüfung meldet danach wieder die neueste Version.\n")
+
+
+def install_deb(cfg, rel, step, bar=None):
+    """Debian-Paket aus dem Release installieren (apt löst Abhängigkeiten, postinst startet den Dienst neu)."""
+    step(1, f"Verbinde mit GitHub – Paket {rel['tag']}")
+    data = _download(rel["deb_url"], step, lo=2, hi=55, limit=50 * 1024 * 1024)
+    if rel.get("deb_sha_url"):
+        step(58, "Prüfsumme prüfen (SHA-256)")
+        expected = _http_get(rel["deb_sha_url"], limit=4096).decode("ascii", "replace").split()[0].lower()
+        if hashlib.sha256(data).hexdigest() != expected:
+            if bar:
+                print()
+            raise PrintError("Prüfsumme stimmt nicht – Installation abgebrochen")
+    target = os.path.join(cfg.root, "linprint.py")
+    if os.path.exists(target):
+        shutil.copy2(target, target + ".bak")
+    tmpdir = tempfile.mkdtemp(prefix="linprint-")
+    path = os.path.join(tmpdir, f"linprint_{rel['tag']}_all.deb")
+    try:
+        with open(path, "wb") as f:
+            f.write(data)
+        os.chmod(tmpdir, 0o755)
+        os.chmod(path, 0o644)  # apt liest lokale Pakete als Benutzer _apt
+        step(65, "Paket installieren (apt)")
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LINPRINT_NO_BANNER="1")
+        r = subprocess.run(["apt-get", "install", "-y", "--allow-downgrades", "-o", "DPkg::Lock::Timeout=300", path],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=900)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    if r.returncode != 0:
+        if bar:
+            print()
+        tail = "\n".join(r.stdout.decode("utf-8", "replace").strip().splitlines()[-8:])
+        raise PrintError(f"apt-get meldet einen Fehler:\n{tail}")
+    new = file_version(target)
+    step(90, f"Version {new} installiert (Debian-Paket)")
+    if bar:
+        INSTALL_BAR[0] = (bar, f"Version {new} installiert (Debian-Paket, vorherige Version: {target}.bak)")
+    return new
 
 
 def cmd_update(cfg, args):
@@ -6996,6 +7290,14 @@ def cmd_uninstall(cfg, args):
         a = input(f"  Zum Bestätigen {color('1', 'DEINSTALLIEREN')} eintippen: ").strip()
         if a != "DEINSTALLIEREN":
             raise SystemExit("Abgebrochen – nichts verändert.")
+    if is_packaged():  # Debian-Paket: apt entfernt Dateien, prerm/postrm räumen auf
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        r = subprocess.run(["apt-get", "purge" if purge else "remove", "-y", "linprint"], env=env)
+        if r.returncode != 0:
+            raise SystemExit("apt-get konnte LinPrint nicht entfernen (siehe oben).")
+        ok("LinPrint wurde entfernt." + ("" if purge else f" Einstellungen und Statistik liegen noch in {cfg.root} "
+                                         "(alles löschen: sudo apt purge linprint)."))
+        return
     ports = configured_ports(cfg)
     steps = [
         ("Dienst wird gestoppt", lambda: systemctl("disable", "--now", "linprint")),
@@ -7046,6 +7348,107 @@ def _firewall_close(ports):
         for p in ports:
             _run(["firewall-cmd", "--permanent", f"--remove-port={p}/tcp"])
         _run(["firewall-cmd", "--reload"])
+
+
+# --------------------------------------------------------------------------
+# .deb-Paket: Einrichtung nach dem Installieren, Aufräumen vor dem Entfernen
+# (aufgerufen von postinst/prerm, siehe packaging/; gleicher Code wie install.sh)
+# --------------------------------------------------------------------------
+
+def is_packaged():
+    return os.path.exists(DPKG_LIST)
+
+
+def _pkg_write_access(cfg, user, pw):
+    ip = primary_ip() or "<IP>"
+    https = cfg.getbool("network", "https_enabled")
+    port = cfg.get("network", "web_port_https" if https else "web_port_http")
+    proto = "https" if https else "http"
+    text = (f"LinPrint {VERSION} – Zugangsdaten (nach dem Notieren löschen: sudo rm {ACCESS_FILE})\n"
+            f"Weboberfläche: {proto}://{socket.gethostname()}.local:{port}  oder  {proto}://{ip}:{port}\n"
+            f"Benutzer:      {user}\nPasswort:      {pw}\n"
+            f"Druck-API:     http://{ip}:{cfg.get('network', 'api_port_http')}/\n")
+    try:
+        fd = os.open(ACCESS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+    except OSError:
+        pass
+    return text
+
+
+def pkg_configure(cfg, old_version=""):
+    """postinst configure: Benutzer, Einstellungen, Konto, Zertifikat, Firewall, Dienst.
+    LINPRINT_PKG_DEFER=1 (install.sh): nur Dateien/Rechte – der Installer übernimmt den Rest.
+    LINPRINT_WEB=off|status beim ersten Installieren: ohne Weboberfläche (Headless)."""
+    fresh = not os.path.exists(cfg.ini_path)
+    ensure_layout(cfg)
+    os.chmod(cfg.root, 0o750)  # Passwort-Hash und Schlüssel nur für root und den Dienst
+    if not service_ids():
+        _run(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin",
+              "--home-dir", cfg.root, "--user-group", SERVICE_USER])
+    for grp in filter(None, ("lp", cups_admin_group())):
+        _run(["usermod", "-aG", grp, SERVICE_USER])
+    if os.path.exists(WRAPPER_PATH) and "LINPRINT_ROOT" in _read(WRAPPER_PATH):
+        os.remove(WRAPPER_PATH)  # alter Befehl aus install.sh – das Paket bringt /usr/bin/linprint
+    if os.environ.get("LINPRINT_PKG_DEFER"):
+        own_tree(cfg.root)
+        return
+    print(f"LinPrint {VERSION}: " + (f"Update von {old_version}" if old_version else
+                                     "Einrichtung" if fresh else "bestehende Installation übernommen (Einstellungen bleiben)"))
+    if fresh:
+        mode = (os.environ.get("LINPRINT_WEB") or "").strip().lower()
+        if mode in WEB_MODES:
+            cfg.set("network", "web_mode", mode)
+            cfg.save()
+    if not cfg.get("security", "web_password_hash"):
+        pw = secrets.token_urlsafe(9)
+        user = cfg.get("security", "web_user") or "admin"
+        set_account(cfg, user, pw)
+        print(textwrap.indent(_pkg_write_access(cfg, user, pw), "  "))
+    if cfg.getbool("network", "https_enabled") and not os.path.exists(cfg.cert_file):
+        try:
+            generate_cert(cfg)
+            trust_cert(cfg.cert_file)
+            print("  HTTPS-Zertifikat erstellt (10 Jahre gültig)")
+        except Exception as e:
+            print(f"  Hinweis: Zertifikat konnte nicht erstellt werden ({e}) – später: sudo linprint cert --trust")
+    if fresh:
+        fw = firewall_open(cfg)
+        if fw:
+            print("  Firewall: " + fw.split(": ", 1)[-1])
+        try:
+            set_motd(True)
+        except OSError:
+            pass
+    own_tree(cfg.root)
+    if systemd_running():
+        if service_install(cfg, quiet=True):
+            print("  Dienst läuft (systemd, Autostart)")
+    else:
+        print("  systemd läuft nicht (Container?) – Dienst manuell starten: linprint run")
+
+
+def pkg_remove(cfg, purge=False):
+    """prerm remove: Dienst stoppen und alles ausserhalb von /opt/linprint entfernen."""
+    systemctl("disable", "--now", "linprint")
+    for path in (UNIT_PATH, MOTD_PATH, WRAPPER_PATH):
+        if os.path.exists(path):
+            os.remove(path)
+    if os.path.exists(JOURNALD_DROPIN):
+        os.remove(JOURNALD_DROPIN)
+        systemctl("restart", "systemd-journald")
+    _untrust_cert()
+    _firewall_close(sorted(set(configured_ports(cfg)) | set(web_ports(cfg))))
+    systemctl("daemon-reload")
+
+
+def cmd_pkg(cfg, args):
+    need_root("pkg")
+    if args.action == "configure":
+        pkg_configure(cfg, args.old or "")
+    elif args.action == "remove":
+        pkg_remove(cfg)
 
 
 # --------------------------------------------------------------------------
@@ -8694,6 +9097,28 @@ def build_parser():
     p.add_argument("--days", type=int, default=3650)
     p.add_argument("--san", action="append", help="zusätzlicher Hostname/IP")
     add("firewall", "Ports in der Firewall freigeben")
+    p = add("web", "Weboberfläche ein-/ausschalten (Headless-Modus)")
+    p.add_argument("action", nargs="?", default="status", choices=["on", "off", "status"])
+    p.add_argument("--keep-status", action="store_true", help="bei 'off': Statusseite (ohne Login) weiter anbieten")
+    p = add("praxis", "Praxis-Stammdaten anzeigen/ändern (Name, Adresse, Ärzte …)")
+    p.add_argument("action", nargs="?", default="show", choices=["show", "set", "arzt"])
+    p.add_argument("values", nargs="*", metavar="FELD WERT | add NAME | remove NR")
+    p.add_argument("--fach", help="Fachrichtung (bei 'arzt add')")
+    p.add_argument("--zsr", help="ZSR-Nummer, z.B. A123456")
+    p.add_argument("--gln", help="GLN (13 Ziffern)")
+    p.add_argument("--einsender", help="Einsender-Nummer (Labor)")
+    p = add("logo", "Praxis-Logo setzen/entfernen")
+    p.add_argument("action", nargs="?", default="status", choices=["status", "set", "remove"])
+    p.add_argument("file", nargs="?", help="bei 'set': PNG/JPG/WebP/SVG, max. 512 KB")
+    p = add("preview", "Etikett-Vorschau als PNG (PDF/SVG wie der Zebra es druckt)")
+    p.add_argument("file", help="PDF- oder SVG-Datei")
+    p.add_argument("--out", help="Zieldatei (Standard: NAME-vorschau.png)")
+    p.add_argument("--dpi", type=int, help="203 (Standard), 300 oder 600")
+    p.add_argument("--type", choices=["pdf", "svg"], help="Format (Standard: automatisch)")
+    p.add_argument("--pages", type=int, default=4, help="höchstens so viele Seiten (Standard 4)")
+    p = sub.add_parser("pkg")  # intern: von den .deb-Skripten aufgerufen (ohne Hilfeeintrag)
+    p.add_argument("action", choices=["configure", "remove"])
+    p.add_argument("old", nargs="?", default="")
     add("fix-permissions", "Dateirechte reparieren")
     add("run", "Dienst starten (systemd)")
     add("debug", "Im Vordergrund mit Debug-Ausgabe")
@@ -8914,7 +9339,8 @@ CLI_AUDIT = {  # Befehl → Aktion im Audit-Log (nur ändernde Befehle, nur mit 
     "capture": "SETTINGS_CHANGED", "motd": "SETTINGS_CHANGED", "firewall": "SETTINGS_CHANGED",
     "cert": "SETTINGS_CHANGED", "setup": "SETTINGS_CHANGED", "service": "SETTINGS_CHANGED",
     "queue": "QUEUE_ACTION", "backup": "BACKUP_RESTORED", "update": "UPDATE_INSTALLED",
-    "downgrade": "UPDATE_INSTALLED", "net": "SETTINGS_CHANGED", "port": "SETTINGS_CHANGED",
+    "downgrade": "UPDATE_INSTALLED", "net": "SETTINGS_CHANGED", "port": "SETTINGS_CHANGED", "web": "SETTINGS_CHANGED",
+    "praxis": "SETTINGS_CHANGED", "logo": "SETTINGS_CHANGED",
 }
 
 
@@ -8946,7 +9372,7 @@ def main(argv=None):
         print(f"{NAME} {VERSION} by {AUTHOR}")
         return
     cfg = Config(args.root or find_root())
-    if (args.cmd not in ("run", "debug", "setup", "status", "service", "capture") and not args.quiet
+    if (args.cmd not in ("run", "debug", "setup", "status", "service", "capture", "pkg") and not args.quiet
             and sys.stdout.isatty() and not os.environ.get("LINPRINT_NO_BANNER") and cfg.getbool("general", "cli_banner")):
         try:
             print_header(cfg)
@@ -8973,12 +9399,14 @@ def main(argv=None):
         "last": lambda: cmd_last(cfg, args), "top": lambda: cmd_top(cfg, args), "analyse": lambda: cmd_top(cfg, args),
         "most": lambda: cmd_top(cfg, args), "show": lambda: cmd_show(cfg, args),
         "reprint": lambda: cmd_reprint(cfg, args), "sdcard": lambda: cmd_sdcard(cfg, args), "alerts": lambda: cmd_alerts(cfg, args),
-        "firewall": lambda: cmd_firewall(cfg, args), "fix-permissions": lambda: cmd_fix_permissions(cfg, args),
+        "firewall": lambda: cmd_firewall(cfg, args), "web": lambda: cmd_web(cfg, args),
+        "praxis": lambda: cmd_praxis(cfg, args), "logo": lambda: cmd_logo(cfg, args), "preview": lambda: cmd_preview(cfg, args), "pkg": lambda: cmd_pkg(cfg, args),
+        "fix-permissions": lambda: cmd_fix_permissions(cfg, args),
     }
     cli_action = CLI_AUDIT.get(args.cmd)
     if args.cmd == "config" and not (len(args.args) >= 2 and args.args[0] != "get"):
         cli_action = None  # nur Änderungen protokollieren
-    if args.cmd in ("service", "capture", "sdcard", "motd", "queue", "station", "backup", "zebra", "net", "port") and \
+    if args.cmd in ("service", "capture", "sdcard", "motd", "web", "praxis", "logo", "queue", "station", "backup", "zebra", "net", "port") and \
             getattr(args, "action", "") in ("status", "list", "show", "clients", "create", "info", "logs", "test"):
         cli_action = None
     cli_user = "cli:" + (os.environ.get("SUDO_USER") or getpass.getuser())

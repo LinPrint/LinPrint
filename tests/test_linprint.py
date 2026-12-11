@@ -742,5 +742,68 @@ class SupportConsole18(unittest.TestCase):
         self.assertEqual(self.cfg.get("printers", "label"), "Empfang")  # bleibt beim ersten
 
 
+class V20Tests(Base):
+    """2.0: Headless-Modus, Praxis-Stammdaten, Debian-Paket."""
+
+    def test_web_mode_ports(self):
+        self.assertEqual(lp.web_mode(self.cfg), "on")
+        self.assertEqual(sorted(lp.configured_ports(self.cfg)), [33598, 33599, 33600, 33601])
+        self.cfg.set("network", "web_mode", "off")
+        self.assertEqual(sorted(lp.configured_ports(self.cfg)), [33598, 33599])  # Druck-API bleibt offen
+        self.cfg.set("network", "web_mode", "status")
+        self.assertIn(33601, lp.configured_ports(self.cfg))
+        self.cfg.set("network", "web_mode", "quatsch")
+        self.assertEqual(lp.web_mode(self.cfg), "on")
+
+    def test_status_only_handler(self):
+        import http.client
+        self.cfg.set("network", "https_enabled", "false"); self.cfg.save()
+        h = type("S", (lp.WebHandler,), {"cfg": self.cfg, "status_only": True})
+        srv = lp.make_server("127.0.0.1", 0, h)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        port = srv.server_address[1]
+
+        def req(method, path):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request(method, path, body=b"{}" if method == "POST" else None,
+                      headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"})
+            r = c.getresponse(); r.read(); c.close()
+            return r.status, r.getheader("Location")
+        self.assertEqual(req("GET", "/status")[0], 200)
+        self.assertEqual(req("GET", "/"), (303, "/status"))
+        self.assertEqual(req("GET", "/login")[0], 404)
+        self.assertEqual(req("POST", "/login")[0], 404)
+        self.assertEqual(req("POST", "/ui/api/security")[0], 404)
+
+    def test_praxis_roundtrip_and_validation(self):
+        d = lp.save_praxis(self.cfg, {"name": "Praxis am See", "phone": "044 123 45 67", "email": "info@praxis.ch",
+                                      "doctors": [{"name": "Dr. A", "zsr": "a 123.456", "gln": "7601 000 000 001"}]})
+        self.assertEqual(self.cfg.get("general", "site_name"), "Praxis am See")  # Name = Statusseite
+        again = lp.load_praxis(lp.Config(self.tmp.name))
+        self.assertEqual(again["phone"], "044 123 45 67")
+        self.assertEqual(again["doctors"][0]["zsr"], "A123456")
+        self.assertEqual(again["doctors"][0]["gln"], "7601000000001")
+        self.assertEqual(d["doctors"], again["doctors"])
+        for bad in ({"email": "kein-mail"}, {"doctors": [{"name": "X", "gln": "123"}]},
+                    {"doctors": [{"name": "X", "zsr": "12345"}]}, {"doctors": [{"specialty": "ohne Name"}]}):
+            with self.assertRaises(ValueError):
+                lp.save_praxis(self.cfg, bad)
+        self.assertIn("config/praxis.json", lp.BACKUP_FILES)
+
+    def test_deb_assets(self):
+        a = lp._deb_assets({"linprint.py": "u1", "linprint_2.0.0_all.deb": "u2", "linprint_2.0.0_all.deb.sha256": "u3"})
+        self.assertEqual(a, {"deb_url": "u2", "deb_sha_url": "u3"})
+        self.assertEqual(lp._deb_assets({"linprint.py": "u1"})["deb_url"], "")
+
+    def test_parser_new_commands(self):
+        ap, _ = lp.build_parser()
+        self.assertEqual(ap.parse_args(["web", "off", "--keep-status"]).keep_status, True)
+        a = ap.parse_args(["praxis", "arzt", "add", "Dr.", "Muster", "--gln", "7601000000001"])
+        self.assertEqual((a.action, a.values, a.gln), ("arzt", ["add", "Dr.", "Muster"], "7601000000001"))
+        self.assertEqual(ap.parse_args(["preview", "x.pdf", "--dpi", "300"]).dpi, 300)
+        self.assertEqual(ap.parse_args(["pkg", "configure", "1.9.1"]).old, "1.9.1")
+
+
 if __name__ == "__main__":
     unittest.main()

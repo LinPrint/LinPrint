@@ -11,6 +11,21 @@ echo "${O}LinPrint Update${N} ${D}· by adrithekid${N}"
 OLD=$(python3 "$TARGET/linprint.py" version 2>/dev/null || echo "?")
 NEW=$(python3 "$SRC/linprint.py" version)
 echo "  $OLD  →  $NEW"
+
+# Ab 2.0: Update als Debian-Paket (apt löst Abhängigkeiten, postinst startet den Dienst neu)
+if [[ "$TARGET" == /opt/linprint && -f "$SRC/packaging/build-deb.sh" ]] && command -v dpkg-deb >/dev/null && command -v apt-get >/dev/null; then
+  VER=$(grep -m1 '^VERSION = ' "$SRC/linprint.py" | cut -d'"' -f2)
+  DEB=$(ls -1 "$SRC"/linprint_"${VER}"_all.deb 2>/dev/null | head -1 || true)
+  if [[ -z "$DEB" ]]; then
+    TMP=$(mktemp -d); DEB=$(bash "$SRC/packaging/build-deb.sh" "$TMP" | tail -1); chmod 755 "$TMP"; chmod 644 "$DEB"
+  fi
+  [[ -f "$TARGET/linprint.py" ]] && cp "$TARGET/linprint.py" "$TARGET/linprint.py.bak"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades -o DPkg::Lock::Timeout=300 "$DEB"
+  echo
+  linprint doctor || true
+  echo "  Zurück zur alten Version:  sudo linprint rollback"
+  exit 0
+fi
 systemctl stop linprint 2>/dev/null || true
 cp "$TARGET/linprint.py" "$TARGET/linprint.py.bak"
 install -m 755 "$SRC/linprint.py" "$TARGET/linprint.py"

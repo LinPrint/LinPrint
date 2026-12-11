@@ -1,0 +1,11 @@
+#!/bin/sh
+# LinPrint: "apt purge linprint" löscht Einstellungen, Statistik, Zertifikat, Logs und den Dienst-Benutzer.
+# "apt remove linprint" lässt /opt/linprint (Einstellungen) stehen – neu installieren übernimmt sie.
+set -e
+case "$1" in
+  purge)
+    rm -rf /opt/linprint /run/linprint /root/linprint-zugang.txt
+    if id linprint >/dev/null 2>&1; then userdel linprint >/dev/null 2>&1 || true; fi
+    ;;
+esac
+exit 0

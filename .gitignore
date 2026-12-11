@@ -11,3 +11,4 @@ config/stations.json
 stats.json
 fake_zebra_out/
 audit.db
+dist/

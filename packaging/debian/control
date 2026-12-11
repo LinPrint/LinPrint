@@ -1,0 +1,19 @@
+Package: linprint
+Version: @VERSION@
+Architecture: all
+Maintainer: adrithekid <linprint@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: python3 (>= 3.8), openssl, poppler-utils, librsvg2-bin, ca-certificates
+Recommends: avahi-daemon, avahi-utils, curl
+Suggests: cups, cups-client
+Section: net
+Priority: optional
+Homepage: https://github.com/LinPrint/LinPrint
+Description: Etiketten-Druckdienst für Zebra & CUPS (Arztpraxen)
+ LinPrint nimmt Druckaufträge (PDF, SVG, ZPL) aus dem Browser bzw. dem
+ Befundportal über eine HTTP(S)-API an und druckt sie auf Zebra-
+ Etikettendruckern (Netzwerk oder USB) oder CUPS-Druckern. Mit Weboberfläche
+ (abschaltbar), Statusseite, Warteschlange, Arbeitsplätzen und Statistik.
+ .
+ Einstellungen liegen in /opt/linprint und bleiben beim Entfernen erhalten;
+ "apt purge linprint" löscht alles.

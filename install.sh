@@ -6,12 +6,17 @@
 #   sudo bash install.sh --advanced      direkt in den erweiterten Modus
 #   sudo bash install.sh --verbose       alle Ausgaben live anzeigen (Fehlersuche)
 #   sudo bash install.sh --with-cups     zusätzlich CUPS für Büro-/Dokumentdrucker
+#   sudo bash install.sh --no-web        ohne Weboberfläche (Headless, später: sudo linprint web on)
+#   sudo bash install.sh --with-web      mit Weboberfläche, ohne nachzufragen (Standard)
+#
+# Ab 2.0 wird LinPrint als Debian-Paket (linprint_VERSION_all.deb) installiert; ohne Fragen z.B. für NinjaOne:
+#   sudo bash install.sh --yes   oder   sudo apt install -y ./linprint_VERSION_all.deb
 set -Eeuo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LP_VERSION="$(grep -m1 '^VERSION = ' "$SRC/linprint.py" 2>/dev/null | cut -d'"' -f2 || echo '?')"
 LOG="/var/log/linprint-install.log"
-MODE=""; VERBOSE=0; CUPS_ARG=""
+MODE=""; VERBOSE=0; CUPS_ARG=""; WEB_ARG=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -20,7 +25,9 @@ while [[ $# -gt 0 ]]; do
     -v|--verbose)  VERBOSE=1 ;;
     --with-cups)   CUPS_ARG=yes ;;
     --no-cups)     CUPS_ARG=no ;;
-    -h|--help)     sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --no-web)      WEB_ARG=nein ;;
+    --with-web)    WEB_ARG=ja ;;
+    -h|--help)     sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unbekannte Option: $1 (Hilfe: bash install.sh --help)" >&2; exit 1 ;;
   esac; shift
 done
@@ -219,6 +226,7 @@ TARGET=/opt/linprint; CUPS=nein; HTTPS=ja; TLS_AUTO=ja
 API_HTTP=33598; API_HTTPS=33599; WEB_HTTP=33600; WEB_HTTPS=33601
 ADMIN_USER=admin; ADMIN_PW=""; FIREWALL=ja; MOTD=ja; SEARCH=ja; UPDATE_REPO="LinPrint/LinPrint"; UI_LANG=de; LOGLEVEL=INFO
 SDPROT=nein; [[ "$STORAGE" == "SD-Karte" ]] && SDPROT=ja        # SSD: nicht nötig
+WEB=${WEB_ARG:-ja}
 [[ "$CUPS_ARG" == yes ]] && CUPS=ja
 
 if [[ -z "$MODE" ]]; then
@@ -237,6 +245,7 @@ if [[ "$MODE" == advanced ]]; then
   echo " ${BD}Erweiterte Einstellungen${CL} ${DM}(Enter übernimmt den Vorschlag)${CL}"
   ask TARGET "Installationsordner" "$TARGET" is_path
   [[ -z "$CUPS_ARG" ]] && ask_yn CUPS "CUPS für Büro-/Dokumentdrucker installieren? (j/n)" nein
+  [[ -z "$WEB_ARG" ]] && ask_yn WEB "Weboberfläche installieren? (j/n – nein = Headless, Bedienung nur per Shell)" ja
   ask_yn HTTPS "HTTPS aktivieren (empfohlen)? (j/n)" ja
   ask API_HTTP "Druck-API Port (HTTP, Befundportal: 33598)" "$API_HTTP" is_port
   [[ $HTTPS == ja ]] && ask API_HTTPS "Druck-API Port (HTTPS)" "$API_HTTPS" is_port
@@ -269,7 +278,8 @@ show "Installationsart"        "$([[ $MODE == advanced ]] && echo Erweitert || e
 show "Installationsordner"     "$TARGET"
 show "Druck-API (Befundportal)"      "$API_HTTP$([[ $TLS_AUTO == ja && $HTTPS == ja ]] && echo ' (HTTP + HTTPS)')"
 [[ $HTTPS == ja ]] && show "Druck-API HTTPS" "$API_HTTPS"
-show "Weboberfläche"           "$([[ $HTTPS == ja ]] && echo "https :$WEB_HTTPS · http :$WEB_HTTP" || echo "http :$WEB_HTTP")"
+if [[ $WEB == ja ]]; then show "Weboberfläche" "$([[ $HTTPS == ja ]] && echo "https :$WEB_HTTPS · http :$WEB_HTTP" || echo "http :$WEB_HTTP")"
+else show "Weboberfläche" "nein (Headless – später: sudo linprint web on)"; fi
 show "HTTPS"                   "$HTTPS"
 show "CUPS (Dokumentdrucker)"  "$CUPS"
 show "Admin-Konto"             "$ADMIN_USER ($([[ -n $ADMIN_PW ]] && echo 'eigenes Passwort' || echo 'zufälliges Passwort'))"
@@ -290,6 +300,7 @@ fi
 # ------------------------------------------------------------------- Installation
 STEPS=12   # feste Schritte; optionale kommen dazu
 for opt in "$CUPS" "$HTTPS" "$FIREWALL" "$SDPROT" "$MOTD"; do [[ $opt == ja ]] && STEPS=$((STEPS + 1)); done
+[[ $WEB == ja ]] || STEPS=$((STEPS - 1))   # keine Prüfung der Weboberfläche
 pb_init "$STEPS"
 msg_info "System wird geprüft"
 msg_ok "System geprüft: ${SYS}"
@@ -361,20 +372,40 @@ PYV=$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,8) else 1)' || { HINT="Python 3.8 oder neuer nötig."; false; }
 msg_ok "Python ${PYV}"
 
-msg_info "Dateien werden kopiert"
-install -d -m 750 "$TARGET" "$TARGET/config" "$TARGET/config/https" "$TARGET/config/i18n" "$TARGET/logs"
-install -m 755 "$SRC/linprint.py" "$TARGET/linprint.py"
-[[ -f "$SRC/README.md" ]] && install -m 644 "$SRC/README.md" "$TARGET/README.md"
-cp -n "$SRC/config/i18n/"*.json "$TARGET/config/i18n/" 2>/dev/null || true
-[[ -f "$TARGET/config/printer.conf" ]] || echo "[]" > "$TARGET/config/printer.conf"
-cat > /usr/local/bin/linprint <<EOF
+DEB=""
+if [[ "$TARGET" == /opt/linprint ]]; then
+  # Ab 2.0: als Debian-Paket installieren (fertiges .deb neben install.sh oder hier gebaut)
+  DEB=$(ls -1 "$SRC"/linprint_"${LP_VERSION}"_all.deb 2>/dev/null | head -1 || true)
+  if [[ -z "$DEB" && -f "$SRC/packaging/build-deb.sh" ]] && command -v dpkg-deb >/dev/null; then
+    PB_TOTAL=$((PB_TOTAL + 1))
+    msg_info "Debian-Paket wird gebaut"
+    DEB=$(bash "$SRC/packaging/build-deb.sh" "$(mktemp -d)" 2>>"$LOG" | tail -1)
+    chmod 755 "$(dirname "$DEB")"; chmod 644 "$DEB"
+    msg_ok "Debian-Paket gebaut ${DM}($(basename "$DEB"))${CL}"
+  fi
+fi
+if [[ -n "$DEB" ]]; then
+  msg_info "LinPrint wird installiert (Debian-Paket)"
+  HINT="Eine andere Paketinstallation läuft evtl. noch – kurz warten und erneut starten."
+  LINPRINT_PKG_DEFER=1 run apt-get "${APT_LOCK[@]}" install -y "$DEB"
+  HINT=""
+  msg_ok "LinPrint ${LP_VERSION} als Paket installiert ${DM}(${TARGET}, Befehl linprint, entfernen: sudo apt remove linprint)${CL}"
+else
+  msg_info "Dateien werden kopiert"
+  install -d -m 750 "$TARGET" "$TARGET/config" "$TARGET/config/https" "$TARGET/config/i18n" "$TARGET/logs"
+  install -m 755 "$SRC/linprint.py" "$TARGET/linprint.py"
+  [[ -f "$SRC/README.md" ]] && install -m 644 "$SRC/README.md" "$TARGET/README.md"
+  cp -n "$SRC/config/i18n/"*.json "$TARGET/config/i18n/" 2>/dev/null || true
+  [[ -f "$TARGET/config/printer.conf" ]] || echo "[]" > "$TARGET/config/printer.conf"
+  cat > /usr/local/bin/linprint <<EOF
 #!/bin/sh
 # Installation ist nur für root lesbar (Passwort-Hash, Schlüssel) → ohne Rechte automatisch per sudo
 if [ "\$(id -u)" != 0 ] && [ ! -r "$TARGET/linprint.py" ]; then exec sudo "\$0" "\$@"; fi
 LINPRINT_ROOT="$TARGET" exec python3 "$TARGET/linprint.py" "\$@"
 EOF
-chmod 755 /usr/local/bin/linprint
-msg_ok "LinPrint ${LP_VERSION} nach ${BL}${TARGET}${CL} kopiert, Befehl ${BD}linprint${CL} eingerichtet"
+  chmod 755 /usr/local/bin/linprint
+  msg_ok "LinPrint ${LP_VERSION} nach ${BL}${TARGET}${CL} kopiert, Befehl ${BD}linprint${CL} eingerichtet"
+fi
 
 msg_info "Einstellungen werden gespeichert"
 export LINPRINT_NO_BANNER=1
@@ -387,6 +418,7 @@ run lp config set network.web_port_https "$WEB_HTTPS"
 run lp config set general.UI_LANGUAGE "$UI_LANG"
 run lp config set logging.level "$LOGLEVEL"
 run lp config set update.repo "$UPDATE_REPO"
+run lp config set network.web_mode "$([[ $WEB == ja ]] && echo on || echo off)"
 msg_ok "Einstellungen gespeichert ${DM}(${TARGET}/linprint.ini)${CL}"
 
 msg_info "Admin-Konto wird angelegt"
@@ -420,6 +452,8 @@ if [[ $SDPROT == ja ]]; then
   msg_ok "SD-Karte geschont ${DM}(Logs im Arbeitsspeicher, Statistik alle 15 Min.)${CL}"
 fi
 
+PORT=$([[ $HTTPS == ja ]] && echo "$WEB_HTTPS" || echo "$WEB_HTTP")
+if [[ $WEB == ja ]]; then
 msg_info "Weboberfläche wird geprüft"
 PORT=$([[ $HTTPS == ja ]] && echo "$WEB_HTTPS" || echo "$WEB_HTTP")
 for _ in $(seq 1 20); do
@@ -430,6 +464,7 @@ if curl -ks -o /dev/null --max-time 2 "$([[ $HTTPS == ja ]] && echo https || ech
   msg_ok "Weboberfläche antwortet auf Port ${PORT}"
 else
   msg_warn "Weboberfläche antwortet (noch) nicht – später prüfen: linprint doctor"
+fi
 fi
 msg_info "Druck-API wird geprüft"
 if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${API_HTTP}/getPrinters"; then
@@ -460,8 +495,12 @@ echo
 printf '  %b━━━%b━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%b\n' "$OR" $'\e[38;5;240m' "$CL"
 echo "  ${GN}✓ LinPrint wurde erfolgreich installiert!${CL}"
 echo
-show "Weboberfläche" "${PROTO}://${HOST}.local:${PORT}"
-show "" "${PROTO}://${IP:-<IP>}:${PORT}"
+if [[ $WEB == ja ]]; then
+  show "Weboberfläche" "${PROTO}://${HOST}.local:${PORT}"
+  show "" "${PROTO}://${IP:-<IP>}:${PORT}"
+else
+  show "Weboberfläche" "aus (Headless) – einschalten: sudo linprint web on"
+fi
 show "Benutzer" "$ADMIN_USER"
 [[ -n "$GENERATED" ]] && show "Passwort" "$ADMIN_PW" && echo "   ${DM}(bitte notieren – ändern mit: sudo linprint passwd)${CL}"
 show "Druck-API für das Befundportal" "http://${IP:-<IP>}:${API_HTTP}/"

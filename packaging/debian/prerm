@@ -1,0 +1,10 @@
+#!/bin/sh
+# LinPrint: vor dem Entfernen Dienst stoppen, Firewall/Zertifikat/Anmeldeanzeige zurücksetzen.
+# Bei einem Update bleibt der Dienst bis zum Neustart durch postinst in Betrieb.
+set -e
+case "$1" in
+  remove|deconfigure)
+    LINPRINT_ROOT=/opt/linprint LINPRINT_NO_BANNER=1 python3 /opt/linprint/linprint.py -q pkg remove || true
+    ;;
+esac
+exit 0

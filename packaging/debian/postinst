@@ -1,0 +1,11 @@
+#!/bin/sh
+# LinPrint: Einrichtung nach dem Installieren/Update (Benutzer, Konto, Zertifikat, Firewall, Dienst)
+#   LINPRINT_WEB=off   beim ersten Installieren ohne Weboberfläche (Headless), =status nur Statusseite
+set -e
+case "$1" in
+  configure)
+    LINPRINT_ROOT=/opt/linprint LINPRINT_NO_BANNER=1 python3 /opt/linprint/linprint.py -q pkg configure "${2:-}" || {
+      echo "LinPrint: Einrichtung unvollständig – Details: sudo linprint doctor" >&2; }
+    ;;
+esac
+exit 0
