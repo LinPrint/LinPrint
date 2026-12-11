@@ -13,6 +13,8 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by adrithekid*
 
+📘 **[Handbuch 1.9 (PDF)](docs/LinPrint_Handbuch_1.9.pdf)** · [Release-Notizen 1.9.0](docs/RELEASE_NOTES_1.9.0.md)
+
 </div>
 
 ---
@@ -125,9 +127,12 @@ sucht und richtet man Drucker ein, überwacht sie (Papier leer, Druckkopf offen 
 | 🛡️ **IP-Freigabe** | Druck-API nur für die Praxis-PCs/das Praxisnetz; „Nur HTTPS“ per Klick |
 | 🔔 **Benachrichtigungen** | Webhook (Teams, Slack, Discord, ntfy) oder E-Mail bei Dauerstörung, verworfenen Aufträgen und Neustart |
 | ❤️ **/health** | Monitoring für Checkmk, Uptime Kuma, Action1 – ohne Patientendaten |
-| 🟢 **Einfache Ansicht** | Umschalter oben: „Einfach“ zeigt nur Drucker (grosse Karten mit klaren Hinweisen, Testetikett, Kalibrieren), Warteschlange und „Erneut drucken“; „Erweitert“ alles. Voreinstellung `general.default_view` |
-| 🎯 **Ein-Drucker-Ansicht** | Hat die Praxis nur einen Etikettendrucker (die meisten), zeigt die einfache Ansicht nur ihn: grosse Ampel mit Zustand, Schritt-für-Schritt-Hilfe bei Störungen, Knöpfe für Testetikett, Kalibrieren und „Letztes Etikett nochmals“, heute gedruckt, letzter Druck, Warteschlange und wer heute druckt. Der erste Drucker wird automatisch Standard; in der Konsole kann der Druckername weggelassen werden (`linprint show printer`, `ping`, `printer test`) |
+| 🟢 **Einfache Ansicht** | Umschalter oben: „Einfach“ zeigt einen Gesamt-Balken, eine Zeile pro Drucker (Bereit / Achtung / Druckt nicht) mit Hilfe mit Bild, heute gedruckte Etiketten, Warteschlange, letzte Drucke und „Mein letztes Etikett nochmals drucken“; „Erweitert“ alles. Voreinstellung `general.default_view` |
+| 🎯 **Ein-Drucker-Ansicht** | Hat die Praxis nur einen Etikettendrucker (die meisten), zeigt die einfache Ansicht nur ihn: grosser Statuspunkt mit Zustand, Schritt-für-Schritt-Hilfe bei Störungen, Knöpfe für Testetikett, Kalibrieren und „Letztes Etikett nochmals“, heute gedruckt, letzter Druck, Warteschlange und wer heute druckt. Der erste Drucker wird automatisch Standard; in der Konsole kann der Druckername weggelassen werden (`linprint show printer`, `ping`, `printer test`) |
 | 🔀 **Ansicht automatisch** | Ein Drucker → einfache Ansicht mit Karte **Einrichtung** (Druckqualität, Drucker ersetzen, Adresse ändern, Passwort, Sicherung, Updates); mehrere Drucker → erweiterte Ansicht wie bisher. Umschalten von Hand bleibt möglich und gilt, bis sich die Anzahl Drucker ändert. Immer erweitert: `sudo linprint config set general.default_view advanced` |
+| 🚦 **Statusseite ohne Login** | `http://<pi>:33600/status` – farbiger Balken über die ganze Breite und eine Zeile pro Drucker (Störungen zuoberst) für ein Tablet oder einen Bildschirm am Empfang, aktualisiert sich selbst. Nur Name und Zustand, keine Inhalte oder IPs. Optional Testetikett/Fortsetzen |
+| ⏱️ **Abmeldung bei Inaktivität** | Nach 15 Minuten ohne Bedienung (nur Klicks/Eingaben zählen, nicht die automatische Aktualisierung); eine Minute vorher „Angemeldet bleiben“. `security.idle_minutes` |
+| 🎨 **Personalisieren** | LinPrint-Logo oben links (Weboberfläche, Login, Statusseite); optional eigenes Praxis-Logo und Praxisname |
 | 💻 **Konsole** | `linprint` startet eine Konsole: Kopf und Systemübersicht (CPU, RAM, Speicher, IP, Laufzeit) einmal, danach Befehle direkt eingeben (`status`, `queue`, `sudo …`), `exit` beendet |
 | 🌍 **Sprachen** | Weboberfläche auf Deutsch, Französisch, Italienisch und Englisch – umschaltbar oben rechts, auch auf der Anmeldeseite |
 | 📱 **Handy & Tablet** | Weboberfläche passt sich an: auf dem Handy als Karten, alle Knöpfe erreichbar |
@@ -270,11 +275,17 @@ Der Einrichtungsassistent lässt sich jederzeit erneut starten: `sudo linprint s
 | **Statistik** | Etiketten heute / 7 / 30 Tage / gesamt, Verlauf 14 Tage, Druckkopf-Zähler · *Reinigung erfasst* · *Neuer Druckkopf* |
 | **Letzte Druckaufträge** | Zeit, Typ, Drucker, PC, Ergebnis (ohne Druckinhalte) |
 | **Sicherung** | Sicherung herunterladen (optional mit Passwort) · Wiederherstellen |
-| **Update** | installierte/neueste Version, Änderungen, *Jetzt aktualisieren* |
+| **Update** | installierte/neueste Version, Änderungen, *Jetzt aktualisieren* mit Ladebalken und allen Schritten |
 | **◐ Auto / ☀ Hell / ☾ Dunkel** | Darstellung (Knopf oben rechts, wird im Browser gemerkt) |
 | **Diagnose** | gleiche Prüfungen wie `linprint doctor` |
 | **Log** | die letzten 300 Logzeilen |
 | **Konto** | Benutzername und Passwort ändern |
+| **Personalisieren & Statusseite** | Praxisname, eigenes Logo (PNG/JPG/WebP/SVG, max. 512 KB), Statusseite und ihre Knöpfe ein/aus |
+
+**Statusseite ohne Login:** `http://<pi>.local:33600/status` (auch über HTTP, damit Tablets keine Zertifikatswarnung zeigen).
+Sie zeigt oben einen farbigen Balken („Alle Drucker bereit“ bzw. „1 von 2 Druckern druckt nicht“) und darunter eine Zeile
+pro Drucker mit Zustand und Hilfe-Bild – Störungen zuoberst – und aktualisiert sich alle 10 Sekunden. Erlaubt sind höchstens *Testetikett* und *Fortsetzen* (eine Aktion pro Gerät alle 5 s, im Audit-Log als
+`status:<IP>`). Ausschalten: `sudo linprint config set general.status_page false`.
 
 ## Login & Admin-Konto
 
@@ -442,7 +453,7 @@ Arbeitsplatz auch dann, wenn die Praxissoftware einen anderen Drucker schickt. S
 `http://<pi>:33598/health` liefert ohne Login – und ohne Patientendaten – den Zustand:
 
 ```json
-{"status": "ok", "version": "1.7.0", "uptime": 86400, "printers": 3, "unreachable": 0, "problems": 0, "queue": 0}
+{"status": "ok", "version": "1.9.0", "uptime": 86400, "printers": 3, "unreachable": 0, "problems": 0, "queue": 0}
 ```
 
 `status` ist `degraded`, sobald ein Drucker nicht erreichbar oder gestört ist oder Aufträge warten.
@@ -593,6 +604,9 @@ Die meisten Änderungen übernimmt der Dienst **ohne Neustart**. Bei Ports und P
 | `alerts.*` | – | Webhook, E-Mail/SMTP, `after_minutes`, `on_start` (siehe Benachrichtigungen) |
 | `printers.unknown_fallback` | `true` | Unbekannter Druckername → Arbeitsplatz/Standard statt Fehler |
 | `general.cli_banner` | `true` | Schriftzug und Status bei jedem Befehl |
+| `general.site_name` | – | Name der Praxis neben dem Logo |
+| `general.status_page` | `true` | Statusseite ohne Login unter `/status` |
+| `general.status_actions` | `true` | Testetikett und „Fortsetzen“ auf der Statusseite erlauben |
 | `queue.enabled` | `true` | Druckwarteschlange |
 | `queue.max_age_minutes` | `30` | Wartende Aufträge danach verwerfen |
 | `queue.retry_seconds` | `10` | Abstand der Sendeversuche |
@@ -832,14 +846,14 @@ von GitHub abgefragt, es werden keine Daten gesendet – und zeigt einen Hinweis
 linprint update --check            # nach neuer Version suchen
 linprint update --list             # alle veröffentlichten Versionen
 sudo linprint update               # neueste installieren (mit Fortschrittsbalken)
-sudo linprint update --version 1.8.0
+sudo linprint update --version 1.9.0
 sudo linprint downgrade            # ältere Version auswählen (mit Warnung)
 sudo linprint rollback             # ohne Internet zurück zu linprint.py.bak (nochmals = wieder vorwärts)
 sudo linprint config set update.repo ''    # Updates ausschalten
 ```
 
 Eine neue Version veröffentlichen: `VERSION` in `linprint.py` erhöhen, committen, dann
-`git tag v1.7.1 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
+`git tag v1.9.1 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
 testet und erstellt das Release mit `linprint.py` und `linprint.py.sha256`. Vor dem Ersetzen werden
 Prüfsumme, Syntax und Versionsnummer kontrolliert; die alte Version bleibt als `linprint.py.bak`.
 

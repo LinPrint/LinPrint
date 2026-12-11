@@ -391,6 +391,57 @@ class AuditTests(Base):
 
 
 
+class BuiltinI18nTests(Base):
+    """Nach einem Update fehlen neue Texte in den alten Sprachdateien – die eingebauten Übersetzungen springen ein."""
+
+    def test_builtin_fallback(self):
+        d = os.path.join(self.cfg.config_dir, "i18n")
+        os.makedirs(d, exist_ok=True)
+        for l in ("fr", "it", "en"):
+            try:
+                os.remove(os.path.join(d, f"{l}.json"))
+            except OSError:
+                pass
+        lp._I18N.clear()
+        self.assertEqual(lp.tr(self.cfg, "fr", "Angemeldet bleiben"), "Rester connecté")
+        with open(os.path.join(d, "it.json"), "w", encoding="utf-8") as f:
+            json.dump({"language": "it", "strings": {"Speichern": "Salva (alt)"}}, f)
+        lp._I18N.clear()
+        self.assertEqual(lp.tr(self.cfg, "it", "Speichern"), "Salva (alt)")          # Datei hat Vorrang
+        self.assertEqual(lp.tr(self.cfg, "it", "Angemeldet bleiben"), "Resta connesso")  # fehlt → eingebaut
+
+
+class IdleLogoutTests(Base):
+    """Abmeldung nach Inaktivität: nur echte Bedienung zählt, Auto-Aktualisierung nicht."""
+
+    def test_idle_logout(self):
+        lp.set_account(self.cfg, "admin", "geheim123")
+        self.cfg.set("security", "idle_minutes", "15")
+        tok = lp.make_session(self.cfg, "admin")
+        now = [1_000_000.0]
+        real = lp.time.time
+        lp.time.time = lambda: now[0]
+        try:
+            self.assertEqual(lp.check_session(self.cfg, tok, touch=True), "admin")
+            now[0] += 10 * 60
+            self.assertEqual(lp.check_session(self.cfg, tok), "admin")      # Polling: zählt nicht
+            self.assertEqual(lp.session_idle_left(self.cfg, tok), 5 * 60)
+            now[0] += 6 * 60
+            self.assertIsNone(lp.check_session(self.cfg, tok))              # 16 Min ohne Bedienung
+            tok2 = lp.make_session(self.cfg, "admin")
+            lp.check_session(self.cfg, tok2, touch=True)
+            now[0] += 14 * 60
+            lp.check_session(self.cfg, tok2, touch=True)                    # Klick verlängert
+            now[0] += 14 * 60
+            self.assertEqual(lp.check_session(self.cfg, tok2), "admin")
+            self.cfg.set("security", "idle_minutes", "0")                   # aus
+            now[0] += 3600
+            self.assertEqual(lp.check_session(self.cfg, tok2), "admin")
+            self.assertIsNone(lp.session_idle_left(self.cfg, tok2))
+        finally:
+            lp.time.time = real
+
+
 class LoginLoopTests(Base):
     """Altes Cookie nach Neuinstallation darf keine Umleitungsschleife erzeugen."""
 
@@ -418,18 +469,80 @@ class LoginLoopTests(Base):
         finally:
             srv.shutdown(); srv.server_close()
 
+
+class StatusPageTests(Base):
+    """1.8: Statusseite ohne Login, Ampel, Logo."""
+
+    def _srv(self):
+        import threading
+        self.cfg.set("network", "https_enabled", "false"); self.cfg.save()
+        h = type("W", (lp.WebHandler,), {"cfg": self.cfg})
+        srv = lp.make_server("127.0.0.1", 0, h)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        return srv.server_address[1]
+
+    def _req(self, port, method, path, body=None):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request(method, path, body=body, headers={"Content-Type": "application/json"} if body else {})
+        r = c.getresponse(); data = r.read(); c.close()
+        return r.status, data
+
+    def test_light(self):
+        self.assertEqual(lp.printer_light({"status": "Available"})[0], "ok")
+        self.assertEqual(lp.printer_light({"status": "Warning", "status_text": "Papier leer"})[:2], ("bad", "paper"))
+        self.assertEqual(lp.printer_light({"status": "Unreachable"})[:2], ("bad", "offline"))
+        self.assertEqual(lp.printer_light({"status": "Warning", "status_text": "Etwas Neues"})[0], "warn")
+
+    def test_status_public_without_ips(self):
+        self.add("Empfang", 9)  # Port 9: nicht erreichbar
+        lp.STATUS_CACHE["time"] = 0
+        port = self._srv()
+        st, html_ = self._req(port, "GET", "/status")
+        self.assertEqual(st, 200); self.assertIn(b"lamp3", html_)
+        st, data = self._req(port, "GET", "/status/api")
+        d = json.loads(data)
+        self.assertEqual(st, 200); self.assertEqual(d["printers"][0]["light"], "bad")
+        self.assertNotIn("127.0.0.1", data.decode())
+        self.assertEqual(self._req(port, "GET", "/")[0], 303)  # Rest bleibt geschützt
+        self.cfg.set("general", "status_page", "false"); self.cfg.save()
+        self.assertEqual(self._req(port, "GET", "/status/api")[0], 404)
+
+    def test_status_action_guard(self):
+        self.add("Empfang", 9)
+        port = self._srv()
+        st1, _ = self._req(port, "POST", "/status/api/action", json.dumps({"name": "Nix", "action": "resume"}))
+        st2, _ = self._req(port, "POST", "/status/api/action", json.dumps({"name": "Empfang", "action": "resume"}))
+        self.assertEqual((st1, st2), (400, 429))
+        self.cfg.set("general", "status_actions", "false"); self.cfg.save()
+        self.assertEqual(self._req(port, "POST", "/status/api/action", json.dumps({"name": "Empfang", "action": "test"}))[0], 403)
+
+    def test_logo(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+        lp.save_logo(self.cfg, png)
+        self.assertEqual(lp.logo_info(self.cfg)["type"], "image/png")
+        self.assertIn('src="/logo?v=', lp.brand_html(self.cfg))
+        with self.assertRaises(ValueError):
+            lp.save_logo(self.cfg, b"<svg onload=alert(1)></svg>")
+        with self.assertRaises(ValueError):
+            lp.save_logo(self.cfg, b"GIF89a")
+        lp.remove_logo(self.cfg)
+        self.assertIsNone(lp.logo_info(self.cfg))
+        self.assertIn("Lin<span>Print</span>", lp.brand_html(self.cfg))
+
 class BannerTests(unittest.TestCase):
     def test_header_fits_terminal(self):
         import re as _re
         plain = lambda x: _re.sub(r"\x1b\[[0-9;]*m", "", x)
-        for cols in (60, 72, 80, 100, 101, 140):
+        for cols in (60, 72, 80, 100, 111, 140):
             lines = lp.header_lines(cols)
             widths = {len(plain(l)) for l in lines}
             self.assertLessEqual(max(widths), cols, cols)
             if cols >= 76:
                 self.assertEqual(len(widths), 1, f"Rahmen ungleichmässig bei {cols}")
         self.assertIn(lp.HEADER_BARCODE, plain("".join(lp.header_lines(120))))
-        self.assertNotIn(lp.HEADER_BARCODE, plain("".join(lp.header_lines(100))))
+        self.assertNotIn(lp.HEADER_BARCODE, plain("".join(lp.header_lines(110))))
 
     def test_system_info(self):
         cfg = lp.Config(os.path.join(HERE, ".."))

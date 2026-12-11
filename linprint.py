@@ -59,7 +59,7 @@ from email.policy import HTTP as HTTP_POLICY
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 APP = "linprint"
 NAME = "LinPrint"
 AUTHOR = "adrithekid"
@@ -86,7 +86,7 @@ def color(code, text):
 
 
 def print_banner(subtitle=""):
-    print(color("38;5;208", BANNER.rstrip("\n")))
+    print(color("38;5;36", BANNER.rstrip("\n")))
     print(color("2", f"  Zebra- & CUPS-Druckdienst · v{VERSION} · by {AUTHOR}"))
     if subtitle:
         print(color("1", f"\n  {subtitle}"))
@@ -231,7 +231,8 @@ DEFAULTS = {
     "jobs": {"reprint_minutes": "10"},
     "alerts": {"webhook_url": "", "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": "587",
                "smtp_user": "", "smtp_password": "", "smtp_starttls": "true", "after_minutes": "10", "on_start": "true"},
-    "general": {"rootdir": "", "UI_LANGUAGE": "de", "cli_banner": "true", "default_view": "auto"},
+    "general": {"rootdir": "", "UI_LANGUAGE": "de", "cli_banner": "true", "default_view": "auto",
+                "site_name": "", "logo_type": "", "status_page": "true", "status_actions": "true"},
     "queue": {"enabled": "true", "max_age_minutes": "30", "retry_seconds": "10", "hold_on_problem": "false"},
     "update": {"repo": "LinPrint/LinPrint", "check": "true"},
     "stats": {"head_warn_km": "0"},
@@ -253,6 +254,7 @@ DEFAULTS = {
         "web_user": "",
         "web_password_hash": "",
         "session_hours": "12",
+        "idle_minutes": "15",
         "session_secret": "",
         "web_redirect_https": "true",
         "cors_origins": "*",
@@ -270,6 +272,9 @@ CONFIG_DOCS = {
     "printers.label": ("Standard-Etikettendrucker (ZPL/SVG ohne Druckerangabe)", "str", False),
     "printers.unknown_fallback": ("Unbekannter Druckername in der Anfrage → Arbeitsplatz/Standard verwenden statt Fehler", "bool", False),
     "general.default_view": ("Ansicht der Weboberfläche: auto (ein Drucker → einfach, mehrere → erweitert) oder advanced (immer erweitert)", "choice:auto,simple,advanced", False),
+    "general.site_name": ("Name der Praxis neben dem Logo (Weboberfläche, Statusseite)", "str", False),
+    "general.status_page": ("Statusseite ohne Login unter /status (nur Druckername und Zustand) (true/false)", "bool", False),
+    "general.status_actions": ("Auf der Statusseite Testetikett und „Fortsetzen“ erlauben (true/false)", "bool", False),
     "general.cli_banner": ("Schriftzug und Status bei jedem linprint-Befehl anzeigen (true/false)", "bool", False),
     "system.sd_protect": ("SD-Karte schonen: Logs im Arbeitsspeicher, Statistik seltener speichern (sudo linprint sdcard on|off)", "bool", True),
     "printers.status_check": ("Zebra-Status vor jedem Druck prüfen und im Auftrag vermerken (Papier leer, Deckel offen …)", "bool", False),
@@ -305,6 +310,7 @@ CONFIG_DOCS = {
     "security.web_login": ("Login für die Weboberfläche verlangen (true/false)", "bool", False),
     "security.web_user": ("Admin-Benutzername (Passwort: linprint passwd)", "str", False),
     "security.session_hours": ("Wie lange ein Login gültig bleibt (Stunden)", "int", False),
+    "security.idle_minutes": ("Abmeldung nach so vielen Minuten ohne Bedienung (0 = aus)", "int", False),
     "security.web_redirect_https": ("Weboberfläche von HTTP auf HTTPS umleiten (true/false)", "bool", False),
     "security.cors_origins": ("Erlaubte Browser-Origins für die API, kommagetrennt ('*' = alle)", "str", False),
     "security.api_key": ("Optionales API-Token (Header X-Api-Key); leer = aus", "str", False),
@@ -478,24 +484,32 @@ def hash_password(pw, salt=None):
 
 
 UI_LANGS = {"de": "Deutsch", "fr": "Français", "it": "Italiano", "en": "English"}
+# I18N-BEGIN (erzeugt von tools/i18n_source.py – nicht von Hand ändern)
+I18N_BUILTIN = json.loads(r"""{"en":{"Alle Drucker bereit":"All printers ready","Drucker ist bereit":"Printer is ready","Drucker druckt nicht":"Printer is not printing","{0} von {1} Druckern druckt nicht":"{0} of {1} printers is not printing","{0} von {1} Druckern drucken nicht":"{0} of {1} printers are not printing","Noch angemeldet?":"Still there?","Aus Sicherheitsgründen werden Sie abgemeldet in":"For security reasons you will be signed out in","Angemeldet bleiben":"Stay signed in","Sie wurden nach längerer Inaktivität automatisch abgemeldet.":"You were signed out automatically after a period of inactivity.","Achtung":"Attention","Druckt nicht":"Not printing","Alles bereit":"All ready","Kein Drucker eingerichtet":"No printer set up","1 Drucker druckt nicht":"1 printer is not printing","{0} Drucker drucken nicht":"{0} printers are not printing","Drucker brauchen Aufmerksamkeit":"Printers need attention","Aufträge warten":"Jobs are waiting","Drucker bereit":"Printers ready","Wartend":"Waiting","Gesendet":"Sent","Büro (CUPS)":"Office (CUPS)","Aktualisiert {0}":"Updated {0}","LinPrint ist nicht erreichbar – Anzeige vom {0}":"LinPrint is not reachable – showing data from {0}","Vollbild":"Full screen","Statusseite":"Status page","Bitte kurz warten und erneut versuchen.":"Please wait a moment and try again.","Druckt gerade.":"Printing right now.","Die Statusseite ist ausgeschaltet.":"The status page is turned off.","Logo zu gross (max. 512 KB)":"Logo too large (max. 512 KB)","Das Logo muss ein PNG-, JPG-, WebP- oder SVG-Bild sein":"The logo must be a PNG, JPG, WebP or SVG image","Das SVG enthält Skripte – bitte als PNG speichern":"The SVG contains scripts – please save it as PNG","Übersicht":"Overview","Statusseite ↗":"Status page ↗","Letzte Drucke":"Recent prints","↻ Mein letztes Etikett nochmals drucken":"↻ Reprint my last label","Gedruckt":"Printed","Wartet":"Waiting","Wird gesendet":"Sending","Nochmals drucken":"Print again","Noch keine Druckaufträge.":"No print jobs yet.","Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte. „Nochmals drucken“ ist {0} Minuten lang möglich.":"Only time, workstation and printer – no content. “Print again” is available for {0} minutes.","Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte.":"Only time, workstation and printer – no content.","Personalisieren & Statusseite":"Personalise & status page","Name der Praxis (optional, erscheint neben dem Logo)":"Practice name (optional, shown next to the logo)","Eigenes Logo (optional: PNG, JPG, WebP oder SVG, max. 512 KB)":"Own logo (optional: PNG, JPG, WebP or SVG, max. 512 KB)","Eigenes Logo entfernen":"Remove own logo","Statusseite ohne Login einschalten":"Enable status page without login","Auf der Statusseite Testetikett und „Fortsetzen“ erlauben":"Allow test label and “Resume” on the status page","Die Statusseite zeigt nur Druckername und Zustand – keine Druckinhalte, IP-Adressen oder Einstellungen. Ideal für ein Tablet oder einen Bildschirm am Empfang.":"The status page only shows printer name and state – no print content, IP addresses or settings. Ideal for a tablet or screen at reception.","Dienst aktiv":"Service running","Testmodus":"Test mode","{0} wartend":"{0} waiting","Update {0} verfügbar":"Update {0} available","Konto":"Account","Abmelden":"Log out","◐ Auto":"◐ Auto","☀ Hell":"☀ Light","☾ Dunkel":"☾ Dark","Darstellung: automatisch / hell / dunkel":"Appearance: auto / light / dark","Sprache":"Language","z.B. {0}":"e.g. {0}","LinPrint – Druckerverwaltung":"LinPrint – Printer management","Speichern":"Save","Abbrechen":"Cancel","Schliessen":"Close","Entfernen":"Remove","Löschen":"Delete","Bearbeiten":"Edit","Hinzufügen":"Add","Prüfen":"Check","Senden":"Send","Suchen":"Search","Drucken":"Print","Vorschau":"Preview","Neu laden":"Reload","Gespeichert":"Saved","Entfernt":"Removed","ja":"yes","nein":"no","ja / ja":"yes / yes","aus":"off","aktiv":"active","immer":"always","Info":"Info","Name":"Name","Status":"Status","Zeit":"Time","Typ":"Type","Quelle":"Source","Fehler":"Error","Drucker":"Printer","Etikett":"Label","Dokument":"Document","Verbindung":"Connection","Adresse":"Address","Gerät":"Device","Port":"Port","Netzwerk":"Network","USB":"USB","Passwort":"Password","Benutzername":"Username","– keiner –":"– none –","– Standard –":"– default –","dieser PC":"this PC","vor {0}":"{0} ago","{0} s":"{0} s","{0} Min":"{0} min","seit {0}":"since {0}","Prüfe…":"Checking…","prüfe…":"checking…","Wirklich ausführen?":"Really execute?","Anmelden":"Log in","Druckerverwaltung":"Printer management","LinPrint – Anmelden":"LinPrint – Log in","{0} · Druckerverwaltung":"{0} · Printer management","Benutzername oder Passwort falsch.":"Wrong username or password.","Zu viele Fehlversuche – bitte {0} Sekunden warten.":"Too many failed attempts – please wait {0} seconds.","Es ist noch kein Admin-Konto eingerichtet.":"No admin account has been set up yet.","Auf dem Gerät ausführen:":"Run on the device:","Unverschlüsselte Verbindung – bitte HTTPS verwenden.":"Unencrypted connection – please use HTTPS.","Standarddrucker":"Default printers","Etikettendrucker (ZPL/SVG)":"Label printer (ZPL/SVG)","Dokumentdrucker (PDF)":"Document printer (PDF)","Etikettendrucker":"Label printer","Dokumentdrucker":"Document printer","Dienst":"Service","Autostart":"Autostart","nicht eingerichtet":"not set up","API-Adresse":"API address","(für das Befundportal; nimmt auch https an)":"(for the portal; also accepts https)","Heute gedruckt":"Printed today","{0} Etiketten/Seiten":"{0} labels/pages","PDF→ZPL / SVG":"PDF→ZPL / SVG","Mitschnitt":"Capture","60 Min. starten":"Start for 60 min","Stoppen":"Stop","bis {0}":"until {0}","Protokolliert alle Anfragen an die Druck-API (ohne Patientendaten)":"Logs all requests to the print API (without patient data)","Mitschnitt läuft – jetzt im Befundportal drucken, Ergebnis unten im Log":"Capture running – print from the portal now, result in the log below","Mitschnitt beendet":"Capture stopped","Speicher":"Storage","Warteschlange":"Queue","Alle jetzt senden":"Send all now","Alle löschen":"Delete all","Alle wartenden Aufträge löschen?":"Delete all waiting jobs?","Drucker nicht erreichbar – LinPrint sendet automatisch erneut. Aufträge älter als {0} Min. werden verworfen. Inhalte liegen nur im Arbeitsspeicher.":"Printer not reachable – LinPrint resends automatically. Jobs older than {0} min are discarded. Contents are kept in memory only.","Seit":"Since","Jetzt senden":"Send now","Umleiten an…":"Redirect to…","{0} Versuch(e)":"{0} attempt(s)","Wird sofort erneut gesendet":"Will be resent immediately","Auftrag gelöscht":"Job deleted","{0} Auftrag/Aufträge gelöscht":"{0} job(s) deleted","Umgeleitet an {0}":"Redirected to {0}","Zebra- und Etikettendrucker":"Zebra and label printers","Standard Etikett":"Default label","Standard Dokument":"Default document","Verwalten":"Manage","Testetikett":"Test label","Testseite":"Test page","als Etikett":"as label","als Dokument":"as document","Bereit":"Ready","✓ Bereit":"✓ Ready","Erreichbar":"Reachable","erreichbar":"reachable","Nicht erreichbar":"Not reachable","Verbunden":"Connected","Nicht verbunden":"Not connected","Papier leer":"Paper out","Druckkopf offen":"Head open","Farbband leer":"Ribbon out","Pausiert":"Paused","Puffer voll":"Buffer full","Druckkopf zu heiss":"Head too hot","Druckkopf zu kalt":"Head too cold","Druckt":"Printing","Deaktiviert":"Disabled","unverändert":"unchanged","Noch kein Drucker eingerichtet – unten „Suchen“ klicken.":"No printer set up yet – click “Search” below.","Drucker entfernen? {0}":"Remove printer? {0}","Gesendet: {0}":"Sent: {0}","In der Warteschlange: {0}":"Queued: {0}","Zebra verwalten: {0}":"Manage Zebra: {0}","Verbinde mit dem Drucker…":"Connecting to the printer…","Verbinde…":"Connecting…","Drucker nicht erreichbar: {0}":"Printer not reachable: {0}","Status nicht verfügbar":"Status not available","Modell":"Model","Firmware":"Firmware","Auflösung":"Resolution","Gerätename":"Device name","Seriennummer":"Serial number","Druckdichte (0–30)":"Darkness (0–30)","Geschwindigkeit (ips)":"Speed (ips)","Druckverfahren":"Print method","Medienerkennung":"Media sensing","Druckbreite (Punkte)":"Print width (dots)","Etikettenlänge (Punkte)":"Label length (dots)","Gedruckte Länge":"Printed length","Aktionen":"Actions","Kalibrieren":"Calibrate","Vorschub":"Feed","Konfig-Etikett":"Config label","Pause":"Pause","Fortsetzen":"Resume","Aufträge löschen":"Cancel jobs","Neustart":"Restart","Einstellungen":"Settings","Thermodirekt":"Direct thermal","Thermotransfer":"Thermal transfer","Medium":"Media","Etiketten mit Lücke":"Gap labels","Schwarze Markierung":"Black mark","Endlos":"Continuous","Im Drucker speichern":"Save in printer","ZPL-/SGD-Konsole":"ZPL/SGD console","Befehl gesendet":"Command sent","Einstellungen gespeichert":"Settings saved","(keine Antwort)":"(no answer)","Drucker suchen":"Find printers","Netzwerk(e)":"Network(s)","automatisch: {0}":"automatic: {0}","Suchen (Netzwerk + USB)":"Search (network + USB)","Einzelne IP prüfen":"Check single IP","Manuell hinzufügen…":"Add manually…","Suche läuft in {0} und an USB …":"Searching in {0} and on USB …","{0} Gerät(e) gefunden.":"{0} device(s) found.","Gefunden über":"Found via","Netzwerk-Scan":"Network scan","eingerichtet: {0}":"set up: {0}","Zebra/Etikett":"Zebra/label","Hinzufügen…":"Add…","Ergebnis für {0}:":"Result for {0}:","{0}: keine Druckerports erreichbar":"{0}: no printer ports reachable","Drucker hinzufügen":"Add printer","Drucker manuell hinzufügen":"Add printer manually","Hinzufügen: {0}":"Add: {0}","Zebra / direkt (empfohlen)":"Zebra / direct (recommended)","CUPS-Warteschlange":"CUPS queue","IP-Adresse":"IP address","Verbindung testen":"Test connection","USB-Gerät":"USB device","Druckersprache":"Printer language","ZPL (Zebra) – PDF/SVG werden umgewandelt":"ZPL (Zebra) – PDF/SVG are converted","Unverändert senden":"Send unchanged","automatisch erkennen":"detect automatically","Geräte-URI":"Device URI","Treiber":"Driver","Treiber suchen, z.B. Brother":"Search driver, e.g. Brother","Beschreibung":"Description","Standort":"Location","Als Standard verwenden":"Use as default","Driverless (IPP Everywhere / AirPrint) – empfohlen":"Driverless (IPP Everywhere / AirPrint) – recommended","Raw – Daten unverändert":"Raw – data unchanged","Für Zebra-Drucker (ZD410, ZD411, ZD421, …). Die Auflösung wird automatisch vom Drucker gelesen.":"For Zebra printers (ZD410, ZD411, ZD421, …). The resolution is read from the printer automatically.","Für Büro-/Dokumentdrucker. „Driverless“ passt für die meisten neueren Geräte.":"For office/document printers. “Driverless” suits most newer devices.","Bitte IP-Adresse eingeben":"Please enter an IP address","✓ erreichbar":"✓ reachable","Ports {0}":"Ports {0}","✗ Port {0} auf {1} nicht erreichbar":"✗ Port {0} on {1} not reachable","– IP, Kabel, Drucker eingeschaltet?":"– IP, cable, printer switched on?","kein USB-Drucker gefunden":"no USB printer found","Kein Gerät unter /dev/usb/lp*. Drucker eingeschaltet und per USB verbunden?":"No device under /dev/usb/lp*. Printer switched on and connected via USB?","unbekannt":"unknown","Wird eingerichtet…":"Setting up…","Hinzugefügt ({0} dpi)":"Added ({0} dpi)","Angelegt als {0}":"Created as {0}","{0} Treiber gefunden":"{0} driver(s) found","Etikett prüfen & drucken":"Check & print label","PDF oder SVG (z.B. eine Vorlage aus dem Befundportal) wählen: Die Vorschau zeigt genau das Bild, das nach der Umwandlung an den Zebra geht – in dessen Auflösung, ohne Papier zu verbrauchen.":"Choose a PDF or SVG (e.g. a template from the portal): the preview shows exactly the image sent to the Zebra after conversion – at its resolution, without using paper.","Datei (PDF/SVG)":"File (PDF/SVG)","Bitte eine PDF- oder SVG-Datei wählen":"Please choose a PDF or SVG file","Bitte eine Datei wählen":"Please choose a file","Seite {0}: {1} Punkte · {2} mm · {3} dpi":"Page {0}: {1} dots · {2} mm · {3} dpi","Seite {0}: {1} Punkte · {2} mm":"Page {0}: {1} dots · {2} mm","So geht es an {0} ({1} dpi). Weiss = nicht gedruckt.":"This is what goes to {0} ({1} dpi). White = not printed.","Vorschau des Auftrags":"Job preview","Büro-/Dokumentdrucker (CUPS)":"Office/document printers (CUPS)","CUPS ist nicht installiert (nur für Büro-/Dokumentdrucker nötig:":"CUPS is not installed (only needed for office/document printers:","Keine CUPS-Drucker.":"No CUPS printers.","Arbeitsplätze":"Workstations","Arbeitsplatz":"Workstation","Arbeitsplatz hinzufügen…":"Add workstation…","Arbeitsplatz hinzufügen":"Add workstation","Arbeitsplatz bearbeiten":"Edit workstation","Jeder PC druckt auf „seinen“ Drucker – erkannt an der IP-Adresse. Gilt, wenn das Befundportal keinen oder einen unbekannten Drucker schickt; mit „immer“ auch dann, wenn ein anderer Drucker angefragt wird. Dein PC:":"Each PC prints to “its” printer – recognised by its IP address. Applies when the portal sends no or an unknown printer; with “always” also when another printer is requested. Your PC:","Regel":"Rule","wenn nichts angegeben":"if none specified","Noch keine Arbeitsplätze – alle PCs drucken auf die Standarddrucker.":"No workstations yet – all PCs print to the default printers.","Zuletzt gesehene PCs":"Recently seen PCs","PC (IP)":"PC (IP)","Zuletzt":"Last seen","{0} · {1} Anfragen":"{0} · {1} requests","nicht zugeordnet":"not assigned","Zuordnen…":"Assign…","Seit dem Start hat noch kein PC gedruckt.":"No PC has printed since startup.","Unbekannter Druckername → Drucker des Arbeitsplatzes bzw. Standarddrucker verwenden (statt Fehlermeldung)":"Unknown printer name → use the workstation's printer or the default printer (instead of an error)","IP-Adresse, Netz oder Hostname":"IP address, network or hostname","immer diese Drucker verwenden (auch wenn das Befundportal einen anderen Drucker schickt)":"always use these printers (even if the portal sends another printer)","Netz-Schreibweise für mehrere PCs:":"Network notation for several PCs:",". Die genauere Angabe gewinnt (einzelne IP vor Netz).":". The more specific entry wins (single IP before network).","z.B. Empfang":"e.g. Reception","Arbeitsplatz gespeichert":"Workstation saved","Arbeitsplatz entfernen?":"Remove workstation?","Arbeitsplatz {0}":"Workstation {0}","'{0}' unbekannt → {1}":"'{0}' unknown → {1}","Statistik":"Statistics","Heute":"Today","7 Tage":"7 days","30 Tage":"30 days","Gesamt":"Total","Verlauf":"History","letzte 14 Tage":"last 14 days","Zähler (Zebra)":"Counters (Zebra)","Druckkopf:":"Print head:","seit Reinigung {0} · gesamt {1} · {2} Etiketten":"since cleaning {0} · total {1} · {2} labels","seit Reinigung {0} · gesamt {1}":"since cleaning {0} · total {1}","Reinigung erfasst":"Cleaning done","Neuer Druckkopf":"New print head","Noch keine Etiketten gedruckt.":"No labels printed yet.","Zähler zurückgesetzt":"Counter reset","Druckkopf-Zähler auf 0 setzen? (nur nach dem Einbau eines neuen Druckkopfs)":"Reset the print-head counter to 0? (only after installing a new print head)","Zähler „seit Reinigung“ auf 0 setzen?":"Reset the “since cleaning” counter to 0?","Letzte Druckaufträge":"Recent print jobs","Noch keine Aufträge.":"No jobs yet.","gedruckt":"printed","wartet":"waiting","verworfen":"discarded","gelöscht":"deleted","läuft":"running","gesendet ({0})":"sent ({0})","Erneut drucken…":"Print again…","auf {0}":"on {0}","Erneut gesendet an {0}":"Sent again to {0}","An {0} gesendet ({1} Bytes)":"Sent to {0} ({1} bytes)","An {0} gesendet ({1} Bytes) – Drucker meldet: {2}, druckt nach dem Beheben":"Sent to {0} ({1} bytes) – printer reports: {2}, prints once fixed","{0} nicht erreichbar ({1})":"{0} not reachable ({1})","{0} – wartet in der Warteschlange (max. {1} Min.)":"{0} – waiting in queue (max. {1} min)","wartet hinter älteren Aufträgen für diesen Drucker":"waiting behind older jobs for this printer","aus der Warteschlange gedruckt – {0}":"printed from queue – {0}","nachgedruckt nach {0} Fehlversuch(en) – {1}":"printed after {0} failed attempt(s) – {1}","verworfen: Drucker war {0} Min. nicht erreichbar":"discarded: printer was unreachable for {0} min","aus der Warteschlange gelöscht":"deleted from queue","Warteschlange geleert":"queue cleared","Drucker meldet: {0}":"printer reports: {0}","Drucker meldet: {0} – wartet in der Warteschlange (max. {1} Min.)":"printer reports: {0} – waiting in queue (max. {1} min)","Sicherheit & Druckverhalten":"Security & printing behaviour","Druck-API nur für diese PCs/Netze (leer = alle)":"Print API only for these PCs/networks (empty = all)","z.B. 192.168.1.0/24, empfang-pc":"e.g. 192.168.1.0/24, reception-pc","Andere Geräte erhalten „403“. Die Weboberfläche ist davon nicht betroffen.":"Other devices receive “403”. The web interface is not affected.","Derzeit darf jedes Gerät im Netz drucken.":"Currently every device on the network may print.","(API-Token aktiv)":"(API token active)","Empfohlen: Praxisnetz eintragen, z.B.":"Recommended: enter the practice network, e.g.","Nur HTTPS (HTTP-Ports schliessen)":"HTTPS only (close HTTP ports)","Zebra-Status vor jedem Druck prüfen (Papier leer, Deckel offen … im Auftrag vermerken)":"Check Zebra status before each print (record paper out, head open … in the job)","Bei Papier leer / Deckel offen Aufträge in LinPrint zurückhalten (umleitbar) statt im Drucker warten lassen":"On paper out / head open, hold jobs in LinPrint (redirectable) instead of letting them wait in the printer","„Erneut drucken“: Inhalte so lange im Arbeitsspeicher halten (Minuten, 0 = aus)":"“Print again”: keep contents in memory this long (minutes, 0 = off)","Dienst startet neu…":"Service is restarting…","HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.":"Reopen HTTP ports? The service restarts briefly.","Benachrichtigungen":"Notifications","Test senden":"Send test","Meldung an den IT-Support, wenn ein Drucker länger gestört ist, Aufträge verworfen wurden oder der Pi neu gestartet hat. Ohne Patientendaten.":"Notifies IT support when a printer has a lasting fault, jobs were discarded or the Pi restarted. No patient data.","Webhook (Teams, Slack, Discord, ntfy …)":"Webhook (Teams, Slack, Discord, ntfy …)","E-Mail an":"E-mail to","Absender":"Sender","SMTP-Server":"SMTP server","SMTP-Benutzer":"SMTP user","SMTP-Passwort":"SMTP password","(gespeichert – leer lassen)":"(saved – leave empty)","Melden nach (Minuten)":"Notify after (minutes)","Meldung bei Neustart":"Notify on restart","Zuletzt gesendet":"Last sent","Testmeldung gesendet":"Test message sent","Testmeldung":"Test message","Störung: {0}":"Fault: {0}","Wieder bereit: {0}":"Ready again: {0}","Auftrag verworfen: {0}":"Job discarded: {0}","Dienst gestartet":"Service started","Sicherung":"Backup","Einstellungen, Drucker, Arbeitsplätze, Statistik und HTTPS-Zertifikat als eine Datei – für Hardwaretausch oder einen neuen Pi. Druckinhalte sind nie enthalten.":"Settings, printers, workstations, statistics and HTTPS certificate as one file – for hardware replacement or a new Pi. Print contents are never included.","Passwort (optional, verschlüsselt die Datei)":"Password (optional, encrypts the file)","Sicherung herunterladen":"Download backup","Wiederherstellen":"Restore","Sicherungsdatei":"Backup file","Bitte eine Sicherungsdatei wählen":"Please choose a backup file","Alle aktuellen Einstellungen, Drucker und Arbeitsplätze werden durch die Sicherung ersetzt. Fortfahren?":"All current settings, printers and workstations will be replaced by the backup. Continue?","Sicherung heruntergeladen":"Backup downloaded","Sicherung heruntergeladen (verschlüsselt)":"Backup downloaded (encrypted)","Sicherung heruntergeladen – enthält Passwort-Hash und HTTPS-Schlüssel, sicher aufbewahren":"Backup downloaded – contains password hash and HTTPS key, keep it safe","Update":"Update","Jetzt prüfen":"Check now","prüfe GitHub…":"checking GitHub…","Updates sind aus. Auf dem Gerät einmalig das GitHub-Repository eintragen:":"Updates are off. Enter the GitHub repository once on the device:","Installiert":"Installed","Neueste":"Latest","Repository":"Repository","Geprüft":"Checked","noch nie":"never","Version {0} ist verfügbar.":"Version {0} is available.","Änderungen":"Changes","Jetzt aktualisieren":"Update now","LinPrint ist aktuell.":"LinPrint is up to date.","Auf GitHub ist noch kein Release veröffentlicht – die installierte Version ist aktuell.":"No release has been published on GitHub yet – the installed version is up to date.","Wird installiert…":"Installing…","Update installieren? Der Druckdienst ist dabei einige Sekunden nicht erreichbar.":"Install update? The print service will be unavailable for a few seconds.","Ansicht: Einfach":"View: Simple","Ansicht: Erweitert":"View: Advanced","Einfache oder erweiterte Ansicht":"Simple or advanced view","Alles in Ordnung.":"Everything is fine.","Neue Etikettenrolle einlegen und die Klappe schliessen. Wartende Etiketten druckt der Drucker danach selbst.":"Insert a new label roll and close the cover. The printer then prints waiting labels by itself.","Klappe des Druckers schliessen.":"Close the printer cover.","Neues Farbband einlegen.":"Insert a new ribbon.","Der Drucker ist pausiert – „Fortsetzen“ drücken.":"The printer is paused – press “Resume”.","Drucker eingeschaltet? Netzwerk- bzw. USB-Kabel prüfen. Aufträge warten so lange in der Warteschlange.":"Is the printer switched on? Check the network or USB cable. Jobs wait in the queue meanwhile.","Der Drucker meldet eine Störung – Klappe, Etikettenrolle und Farbband prüfen.":"The printer reports a fault – check cover, label roll and ribbon.","Noch kein Drucker eingerichtet – oben auf „Ansicht“ klicken (erweiterte Ansicht) und unter „Drucker suchen“ hinzufügen.":"No printer set up yet – click “View” at the top (advanced view) and add one under “Find printers”.","Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor":"Calibration started – the printer briefly feeds labels","Fortgesetzt":"Resumed","Logs":"Logs","Systemlog":"System log","Alle":"All","Admin":"Admin","Druckaufträge und Admin-Änderungen (letzte 100) – nur Metadaten, nie Druckinhalte oder Passwörter.":"Print jobs and admin changes (last 100) – metadata only, never print contents or passwords.","Benutzer":"User","Bereich":"Area","Aktion":"Action","Details":"Details","OK":"OK","Noch keine Einträge.":"No entries yet.","Druckauftrag":"Print job","Konto geändert":"Account changed","Drucker angelegt":"Printer created","Drucker entfernt":"Printer removed","Drucker geändert":"Printer changed","Arbeitsplatz entfernt":"Workstation removed","Einstellung geändert":"Setting changed","Sicherung erstellt":"Backup created","Sicherung wiederhergestellt":"Backup restored","Update installiert":"Update installed","Diagnose":"Diagnostics","Log":"Log","Python":"Python","Konfiguration":"Configuration","Hardware":"Hardware","CPU-Temperatur":"CPU temperature","Installationsordner":"Installation folder","Zugriff Druck-API":"Print API access","nur {0}":"only {0}","mit API-Token":"with API token","Login Weboberfläche":"Web interface login","Benutzer '{0}'":"User '{0}'","Dateirechte":"File permissions","in Ordnung":"OK","USB-Zugriff (Gruppe lp)":"USB access (group lp)","Dienst-Benutzer":"Service user","HTTPS-Zertifikat":"HTTPS certificate","gültig bis {0} ({1} Tage)":"valid until {0} ({1} days)","Zertifikat-Adressen":"Certificate addresses","Zertifikate":"Certificates","nicht installiert (nur nötig für Büro-/Dokumentdrucker)":"not installed (only needed for office/document printers)","Bonjour-Suche":"Bonjour search","fehlt (Paket avahi-utils)":"missing (package avahi-utils)","Drucker {0}":"Printer {0}","nicht gesetzt":"not set","gestoppt":"stopped","fehlgeschlagen":"failed","Port {0} (API HTTP)":"Port {0} (API HTTP)","Port {0} (API HTTPS)":"Port {0} (API HTTPS)","Port {0} (Web HTTP)":"Port {0} (Web HTTP)","Port {0} (Web HTTPS)":"Port {0} (Web HTTPS)","nicht erreichbar":"not reachable","Datenträger":"Storage device","SD-Karte, Schutz aktiv":"SD card, protection active","SSD/Festplatte":"SSD/hard disk","Admin-Konto":"Admin account","Aktuelles Passwort":"Current password","Neues Passwort":"New password","Wiederholen":"Repeat","Passwort anzeigen":"Show password","Mindestens 8 Zeichen. Nach dem Ändern werden alle anderen Anmeldungen beendet.":"At least 8 characters. After changing, all other sessions are ended.","Passwort vergessen? Auf dem Gerät:":"Forgot your password? On the device:","Konto gespeichert":"Account saved","Stärke: {0}":"Strength: {0}","zu kurz":"too short","schwach":"weak","mittel":"medium","gut":"good","stark":"strong","sehr stark":"very strong","Wiederholung stimmt nicht überein":"repetition does not match","Aktuelles Passwort ist falsch":"Current password is wrong","Die neuen Passwörter stimmen nicht überein":"The new passwords do not match","Es läuft bereits eine Suche":"A search is already running","Mindestens einen Drucker wählen":"Choose at least one printer","Name des Arbeitsplatzes fehlt oder ist zu lang":"Workstation name missing or too long","IP-Adresse, Netz oder Hostname fehlt":"IP address, network or hostname missing","Auftrag nicht mehr verfügbar (Inhalte werden nur kurz im Arbeitsspeicher gehalten)":"Job no longer available (contents are kept in memory only briefly)","Vorschau gibt es für PDF und SVG (ZPL wird unverändert gesendet)":"Preview is available for PDF and SVG (ZPL is sent unchanged)","Auftrag nicht (mehr) in der Warteschlange":"Job no longer in the queue","Warteschlange ist voll":"Queue is full","HTTPS ist ausgeschaltet – zuerst HTTPS aktivieren":"HTTPS is off – enable HTTPS first","Falsches Passwort oder beschädigte Datei":"Wrong password or damaged file","Leeres Dokument":"Empty document","Unbekanntes Format – erlaubt sind pdf, svg, zpl, raw":"Unknown format – allowed are pdf, svg, zpl, raw","Keine gültige LinPrint-Sicherung":"Not a valid LinPrint backup"},"fr":{"Alle Drucker bereit":"Toutes les imprimantes sont prêtes","Drucker ist bereit":"L’imprimante est prête","Drucker druckt nicht":"L’imprimante n’imprime pas","{0} von {1} Druckern druckt nicht":"{0} imprimante sur {1} n’imprime pas","{0} von {1} Druckern drucken nicht":"{0} imprimantes sur {1} n’impriment pas","Noch angemeldet?":"Toujours là ?","Aus Sicherheitsgründen werden Sie abgemeldet in":"Pour des raisons de sécurité, vous serez déconnecté dans","Angemeldet bleiben":"Rester connecté","Sie wurden nach längerer Inaktivität automatisch abgemeldet.":"Vous avez été déconnecté automatiquement après une période d’inactivité.","Achtung":"Attention","Druckt nicht":"N’imprime pas","Alles bereit":"Tout est prêt","Kein Drucker eingerichtet":"Aucune imprimante configurée","1 Drucker druckt nicht":"1 imprimante n’imprime pas","{0} Drucker drucken nicht":"{0} imprimantes n’impriment pas","Drucker brauchen Aufmerksamkeit":"Les imprimantes demandent votre attention","Aufträge warten":"Des travaux sont en attente","Drucker bereit":"Imprimantes prêtes","Wartend":"En attente","Gesendet":"Envoyé","Büro (CUPS)":"Bureau (CUPS)","Aktualisiert {0}":"Mis à jour {0}","LinPrint ist nicht erreichbar – Anzeige vom {0}":"LinPrint n’est pas joignable – affichage de {0}","Vollbild":"Plein écran","Statusseite":"Page d’état","Bitte kurz warten und erneut versuchen.":"Veuillez patienter un instant et réessayer.","Druckt gerade.":"Impression en cours.","Die Statusseite ist ausgeschaltet.":"La page d’état est désactivée.","Logo zu gross (max. 512 KB)":"Logo trop volumineux (max. 512 Ko)","Das Logo muss ein PNG-, JPG-, WebP- oder SVG-Bild sein":"Le logo doit être une image PNG, JPG, WebP ou SVG","Das SVG enthält Skripte – bitte als PNG speichern":"Le SVG contient des scripts – veuillez l’enregistrer en PNG","Übersicht":"Vue d’ensemble","Statusseite ↗":"Page d’état ↗","Letzte Drucke":"Dernières impressions","↻ Mein letztes Etikett nochmals drucken":"↻ Réimprimer ma dernière étiquette","Gedruckt":"Imprimé","Wartet":"En attente","Wird gesendet":"Envoi en cours","Nochmals drucken":"Réimprimer","Noch keine Druckaufträge.":"Aucun travail d’impression pour l’instant.","Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte. „Nochmals drucken“ ist {0} Minuten lang möglich.":"Uniquement l’heure, le poste et l’imprimante – aucun contenu. « Réimprimer » est possible pendant {0} minutes.","Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte.":"Uniquement l’heure, le poste et l’imprimante – aucun contenu.","Personalisieren & Statusseite":"Personnaliser & page d’état","Name der Praxis (optional, erscheint neben dem Logo)":"Nom du cabinet (facultatif, affiché à côté du logo)","Eigenes Logo (optional: PNG, JPG, WebP oder SVG, max. 512 KB)":"Logo personnalisé (facoltatif : PNG, JPG, WebP ou SVG, max. 512 Ko)","Eigenes Logo entfernen":"Supprimer le logo personnalisé","Statusseite ohne Login einschalten":"Activer la page d’état sans connexion","Auf der Statusseite Testetikett und „Fortsetzen“ erlauben":"Autoriser l’étiquette de test et « Reprendre » sur la page d’état","Die Statusseite zeigt nur Druckername und Zustand – keine Druckinhalte, IP-Adressen oder Einstellungen. Ideal für ein Tablet oder einen Bildschirm am Empfang.":"La page d’état n’affiche que le nom et l’état des imprimantes – aucun contenu, adresse IP ou réglage. Idéal pour une tablette ou un écran à l’accueil.","Dienst aktiv":"Service actif","Testmodus":"Mode test","{0} wartend":"{0} en attente","Update {0} verfügbar":"Mise à jour {0} disponible","Konto":"Compte","Abmelden":"Se déconnecter","◐ Auto":"◐ Auto","☀ Hell":"☀ Clair","☾ Dunkel":"☾ Sombre","Darstellung: automatisch / hell / dunkel":"Affichage : auto / clair / sombre","Sprache":"Langue","z.B. {0}":"p. ex. {0}","LinPrint – Druckerverwaltung":"LinPrint – Gestion des imprimantes","Speichern":"Enregistrer","Abbrechen":"Annuler","Schliessen":"Fermer","Entfernen":"Supprimer","Löschen":"Supprimer","Bearbeiten":"Modifier","Hinzufügen":"Ajouter","Prüfen":"Vérifier","Senden":"Envoyer","Suchen":"Rechercher","Drucken":"Imprimer","Vorschau":"Aperçu","Neu laden":"Recharger","Gespeichert":"Enregistré","Entfernt":"Supprimé","ja":"oui","nein":"non","ja / ja":"oui / oui","aus":"désactivé","aktiv":"actif","immer":"toujours","Info":"Info","Name":"Nom","Status":"État","Zeit":"Heure","Typ":"Type","Quelle":"Source","Fehler":"Erreur","Drucker":"Imprimante","Etikett":"Étiquette","Dokument":"Document","Verbindung":"Connexion","Adresse":"Adresse","Gerät":"Appareil","Port":"Port","Netzwerk":"Réseau","USB":"USB","Passwort":"Mot de passe","Benutzername":"Nom d'utilisateur","– keiner –":"– aucune –","– Standard –":"– par défaut –","dieser PC":"ce PC","vor {0}":"il y a {0}","{0} s":"{0} s","{0} Min":"{0} min","seit {0}":"depuis le {0}","Prüfe…":"Vérification…","prüfe…":"vérification…","Wirklich ausführen?":"Vraiment exécuter ?","Anmelden":"Se connecter","Druckerverwaltung":"Gestion des imprimantes","LinPrint – Anmelden":"LinPrint – Connexion","{0} · Druckerverwaltung":"{0} · Gestion des imprimantes","Benutzername oder Passwort falsch.":"Nom d'utilisateur ou mot de passe incorrect.","Zu viele Fehlversuche – bitte {0} Sekunden warten.":"Trop de tentatives – veuillez patienter {0} secondes.","Es ist noch kein Admin-Konto eingerichtet.":"Aucun compte administrateur n'est encore configuré.","Auf dem Gerät ausführen:":"Exécuter sur l'appareil :","Unverschlüsselte Verbindung – bitte HTTPS verwenden.":"Connexion non chiffrée – veuillez utiliser HTTPS.","Standarddrucker":"Imprimantes par défaut","Etikettendrucker (ZPL/SVG)":"Imprimante d'étiquettes (ZPL/SVG)","Dokumentdrucker (PDF)":"Imprimante de documents (PDF)","Etikettendrucker":"Imprimante d'étiquettes","Dokumentdrucker":"Imprimante de documents","Dienst":"Service","Autostart":"Démarrage automatique","nicht eingerichtet":"non configuré","API-Adresse":"Adresse de l'API","(für das Befundportal; nimmt auch https an)":"(pour le portail ; accepte aussi https)","Heute gedruckt":"Imprimé aujourd'hui","{0} Etiketten/Seiten":"{0} étiquettes/pages","PDF→ZPL / SVG":"PDF→ZPL / SVG","Mitschnitt":"Enregistrement","60 Min. starten":"Démarrer 60 min","Stoppen":"Arrêter","bis {0}":"jusqu'à {0}","Protokolliert alle Anfragen an die Druck-API (ohne Patientendaten)":"Journalise toutes les requêtes à l'API d'impression (sans données patients)","Mitschnitt läuft – jetzt im Befundportal drucken, Ergebnis unten im Log":"Enregistrement en cours – imprimez maintenant depuis le portail, résultat dans le journal ci-dessous","Mitschnitt beendet":"Enregistrement terminé","Speicher":"Stockage","Warteschlange":"File d'attente","Alle jetzt senden":"Tout envoyer maintenant","Alle löschen":"Tout supprimer","Alle wartenden Aufträge löschen?":"Supprimer tous les travaux en attente ?","Drucker nicht erreichbar – LinPrint sendet automatisch erneut. Aufträge älter als {0} Min. werden verworfen. Inhalte liegen nur im Arbeitsspeicher.":"Imprimante injoignable – LinPrint renvoie automatiquement. Les travaux de plus de {0} min sont abandonnés. Le contenu reste uniquement en mémoire vive.","Seit":"Depuis","Jetzt senden":"Envoyer maintenant","Umleiten an…":"Rediriger vers…","{0} Versuch(e)":"{0} tentative(s)","Wird sofort erneut gesendet":"Sera renvoyé immédiatement","Auftrag gelöscht":"Travail supprimé","{0} Auftrag/Aufträge gelöscht":"{0} travail/travaux supprimé(s)","Umgeleitet an {0}":"Redirigé vers {0}","Zebra- und Etikettendrucker":"Imprimantes Zebra et d'étiquettes","Standard Etikett":"Étiquette par défaut","Standard Dokument":"Document par défaut","Verwalten":"Gérer","Testetikett":"Étiquette de test","Testseite":"Page de test","als Etikett":"pour étiquettes","als Dokument":"pour documents","Bereit":"Prête","✓ Bereit":"✓ Prête","Erreichbar":"Joignable","erreichbar":"joignable","Nicht erreichbar":"Injoignable","Verbunden":"Connectée","Nicht verbunden":"Non connectée","Papier leer":"Plus de papier","Druckkopf offen":"Tête ouverte","Farbband leer":"Ruban vide","Pausiert":"En pause","Puffer voll":"Mémoire tampon pleine","Druckkopf zu heiss":"Tête trop chaude","Druckkopf zu kalt":"Tête trop froide","Druckt":"Impression","Deaktiviert":"Désactivée","unverändert":"inchangé","Noch kein Drucker eingerichtet – unten „Suchen“ klicken.":"Aucune imprimante configurée – cliquez sur « Rechercher » ci-dessous.","Drucker entfernen? {0}":"Supprimer l'imprimante ? {0}","Gesendet: {0}":"Envoyé : {0}","In der Warteschlange: {0}":"En file d'attente : {0}","Zebra verwalten: {0}":"Gérer la Zebra : {0}","Verbinde mit dem Drucker…":"Connexion à l'imprimante…","Verbinde…":"Connexion…","Drucker nicht erreichbar: {0}":"Imprimante injoignable : {0}","Status nicht verfügbar":"État non disponible","Modell":"Modèle","Firmware":"Firmware","Auflösung":"Résolution","Gerätename":"Nom de l'appareil","Seriennummer":"Numéro de série","Druckdichte (0–30)":"Densité d'impression (0–30)","Geschwindigkeit (ips)":"Vitesse (ips)","Druckverfahren":"Méthode d'impression","Medienerkennung":"Détection du support","Druckbreite (Punkte)":"Largeur d'impression (points)","Etikettenlänge (Punkte)":"Longueur d'étiquette (points)","Gedruckte Länge":"Longueur imprimée","Aktionen":"Actions","Kalibrieren":"Calibrer","Vorschub":"Avance","Konfig-Etikett":"Étiquette de config.","Pause":"Pause","Fortsetzen":"Reprendre","Aufträge löschen":"Annuler les travaux","Neustart":"Redémarrer","Einstellungen":"Paramètres","Thermodirekt":"Thermique directe","Thermotransfer":"Transfert thermique","Medium":"Support","Etiketten mit Lücke":"Étiquettes avec espace","Schwarze Markierung":"Marque noire","Endlos":"Continu","Im Drucker speichern":"Enregistrer dans l'imprimante","ZPL-/SGD-Konsole":"Console ZPL/SGD","Befehl gesendet":"Commande envoyée","Einstellungen gespeichert":"Paramètres enregistrés","(keine Antwort)":"(pas de réponse)","Drucker suchen":"Rechercher des imprimantes","Netzwerk(e)":"Réseau(x)","automatisch: {0}":"automatique : {0}","Suchen (Netzwerk + USB)":"Rechercher (réseau + USB)","Einzelne IP prüfen":"Vérifier une IP","Manuell hinzufügen…":"Ajouter manuellement…","Suche läuft in {0} und an USB …":"Recherche dans {0} et sur USB …","{0} Gerät(e) gefunden.":"{0} appareil(s) trouvé(s).","Gefunden über":"Trouvé via","Netzwerk-Scan":"Scan réseau","eingerichtet: {0}":"configurée : {0}","Zebra/Etikett":"Zebra/étiquette","Hinzufügen…":"Ajouter…","Ergebnis für {0}:":"Résultat pour {0} :","{0}: keine Druckerports erreichbar":"{0} : aucun port d'imprimante joignable","Drucker hinzufügen":"Ajouter une imprimante","Drucker manuell hinzufügen":"Ajouter une imprimante manuellement","Hinzufügen: {0}":"Ajouter : {0}","Zebra / direkt (empfohlen)":"Zebra / directe (recommandé)","CUPS-Warteschlange":"File CUPS","IP-Adresse":"Adresse IP","Verbindung testen":"Tester la connexion","USB-Gerät":"Appareil USB","Druckersprache":"Langage de l'imprimante","ZPL (Zebra) – PDF/SVG werden umgewandelt":"ZPL (Zebra) – PDF/SVG sont convertis","Unverändert senden":"Envoyer tel quel","automatisch erkennen":"détecter automatiquement","Geräte-URI":"URI de l'appareil","Treiber":"Pilote","Treiber suchen, z.B. Brother":"Rechercher un pilote, p. ex. Brother","Beschreibung":"Description","Standort":"Emplacement","Als Standard verwenden":"Utiliser par défaut","Driverless (IPP Everywhere / AirPrint) – empfohlen":"Sans pilote (IPP Everywhere / AirPrint) – recommandé","Raw – Daten unverändert":"Raw – données inchangées","Für Zebra-Drucker (ZD410, ZD411, ZD421, …). Die Auflösung wird automatisch vom Drucker gelesen.":"Pour les imprimantes Zebra (ZD410, ZD411, ZD421, …). La résolution est lue automatiquement dans l'imprimante.","Für Büro-/Dokumentdrucker. „Driverless“ passt für die meisten neueren Geräte.":"Pour les imprimantes de bureau/documents. « Sans pilote » convient à la plupart des appareils récents.","Bitte IP-Adresse eingeben":"Veuillez saisir une adresse IP","✓ erreichbar":"✓ joignable","Ports {0}":"Ports {0}","✗ Port {0} auf {1} nicht erreichbar":"✗ Port {0} sur {1} injoignable","– IP, Kabel, Drucker eingeschaltet?":"– IP, câble, imprimante allumée ?","kein USB-Drucker gefunden":"aucune imprimante USB trouvée","Kein Gerät unter /dev/usb/lp*. Drucker eingeschaltet und per USB verbunden?":"Aucun appareil sous /dev/usb/lp*. Imprimante allumée et connectée en USB ?","unbekannt":"inconnu","Wird eingerichtet…":"Configuration…","Hinzugefügt ({0} dpi)":"Ajoutée ({0} dpi)","Angelegt als {0}":"Créée sous {0}","{0} Treiber gefunden":"{0} pilote(s) trouvé(s)","Etikett prüfen & drucken":"Vérifier et imprimer une étiquette","PDF oder SVG (z.B. eine Vorlage aus dem Befundportal) wählen: Die Vorschau zeigt genau das Bild, das nach der Umwandlung an den Zebra geht – in dessen Auflösung, ohne Papier zu verbrauchen.":"Choisissez un PDF ou SVG (p. ex. un modèle du portail) : l'aperçu montre exactement l'image envoyée à la Zebra après conversion – dans sa résolution, sans consommer de papier.","Datei (PDF/SVG)":"Fichier (PDF/SVG)","Bitte eine PDF- oder SVG-Datei wählen":"Veuillez choisir un fichier PDF ou SVG","Bitte eine Datei wählen":"Veuillez choisir un fichier","Seite {0}: {1} Punkte · {2} mm · {3} dpi":"Page {0} : {1} points · {2} mm · {3} dpi","Seite {0}: {1} Punkte · {2} mm":"Page {0} : {1} points · {2} mm","So geht es an {0} ({1} dpi). Weiss = nicht gedruckt.":"Voici ce qui est envoyé à {0} ({1} dpi). Blanc = non imprimé.","Vorschau des Auftrags":"Aperçu du travail","Büro-/Dokumentdrucker (CUPS)":"Imprimantes de bureau/documents (CUPS)","CUPS ist nicht installiert (nur für Büro-/Dokumentdrucker nötig:":"CUPS n'est pas installé (nécessaire uniquement pour les imprimantes de bureau/documents :","Keine CUPS-Drucker.":"Aucune imprimante CUPS.","Arbeitsplätze":"Postes de travail","Arbeitsplatz":"Poste de travail","Arbeitsplatz hinzufügen…":"Ajouter un poste…","Arbeitsplatz hinzufügen":"Ajouter un poste","Arbeitsplatz bearbeiten":"Modifier le poste","Jeder PC druckt auf „seinen“ Drucker – erkannt an der IP-Adresse. Gilt, wenn das Befundportal keinen oder einen unbekannten Drucker schickt; mit „immer“ auch dann, wenn ein anderer Drucker angefragt wird. Dein PC:":"Chaque PC imprime sur « son » imprimante – reconnu par son adresse IP. S'applique lorsque le portail n'indique aucune imprimante ou une imprimante inconnue ; avec « toujours », aussi lorsqu'une autre imprimante est demandée. Votre PC :","Regel":"Règle","wenn nichts angegeben":"si rien n'est indiqué","Noch keine Arbeitsplätze – alle PCs drucken auf die Standarddrucker.":"Aucun poste pour l'instant – tous les PC impriment sur les imprimantes par défaut.","Zuletzt gesehene PCs":"PC vus récemment","PC (IP)":"PC (IP)","Zuletzt":"Dernière fois","{0} · {1} Anfragen":"{0} · {1} requêtes","nicht zugeordnet":"non attribué","Zuordnen…":"Attribuer…","Seit dem Start hat noch kein PC gedruckt.":"Aucun PC n'a imprimé depuis le démarrage.","Unbekannter Druckername → Drucker des Arbeitsplatzes bzw. Standarddrucker verwenden (statt Fehlermeldung)":"Nom d'imprimante inconnu → utiliser l'imprimante du poste ou l'imprimante par défaut (au lieu d'une erreur)","IP-Adresse, Netz oder Hostname":"Adresse IP, réseau ou nom d'hôte","immer diese Drucker verwenden (auch wenn das Befundportal einen anderen Drucker schickt)":"toujours utiliser ces imprimantes (même si le portail en indique une autre)","Netz-Schreibweise für mehrere PCs:":"Notation réseau pour plusieurs PC :",". Die genauere Angabe gewinnt (einzelne IP vor Netz).":". L'indication la plus précise l'emporte (IP unique avant réseau).","z.B. Empfang":"p. ex. Réception","Arbeitsplatz gespeichert":"Poste enregistré","Arbeitsplatz entfernen?":"Supprimer le poste ?","Arbeitsplatz {0}":"Poste {0}","'{0}' unbekannt → {1}":"« {0} » inconnue → {1}","Statistik":"Statistiques","Heute":"Aujourd'hui","7 Tage":"7 jours","30 Tage":"30 jours","Gesamt":"Total","Verlauf":"Historique","letzte 14 Tage":"14 derniers jours","Zähler (Zebra)":"Compteurs (Zebra)","Druckkopf:":"Tête d'impression :","seit Reinigung {0} · gesamt {1} · {2} Etiketten":"depuis nettoyage {0} · total {1} · {2} étiquettes","seit Reinigung {0} · gesamt {1}":"depuis nettoyage {0} · total {1}","Reinigung erfasst":"Nettoyage effectué","Neuer Druckkopf":"Nouvelle tête","Noch keine Etiketten gedruckt.":"Aucune étiquette imprimée pour l'instant.","Zähler zurückgesetzt":"Compteur remis à zéro","Druckkopf-Zähler auf 0 setzen? (nur nach dem Einbau eines neuen Druckkopfs)":"Remettre le compteur de tête à 0 ? (uniquement après montage d'une nouvelle tête)","Zähler „seit Reinigung“ auf 0 setzen?":"Remettre le compteur « depuis nettoyage » à 0 ?","Letzte Druckaufträge":"Derniers travaux d'impression","Noch keine Aufträge.":"Aucun travail pour l'instant.","gedruckt":"imprimé","wartet":"en attente","verworfen":"abandonné","gelöscht":"supprimé","läuft":"en cours","gesendet ({0})":"envoyé ({0})","Erneut drucken…":"Réimprimer…","auf {0}":"sur {0}","Erneut gesendet an {0}":"Renvoyé à {0}","An {0} gesendet ({1} Bytes)":"Envoyé à {0} ({1} octets)","An {0} gesendet ({1} Bytes) – Drucker meldet: {2}, druckt nach dem Beheben":"Envoyé à {0} ({1} octets) – l'imprimante signale : {2}, imprime après correction","{0} nicht erreichbar ({1})":"{0} injoignable ({1})","{0} – wartet in der Warteschlange (max. {1} Min.)":"{0} – en file d'attente (max. {1} min)","wartet hinter älteren Aufträgen für diesen Drucker":"en attente derrière des travaux plus anciens pour cette imprimante","aus der Warteschlange gedruckt – {0}":"imprimé depuis la file – {0}","nachgedruckt nach {0} Fehlversuch(en) – {1}":"imprimé après {0} échec(s) – {1}","verworfen: Drucker war {0} Min. nicht erreichbar":"abandonné : imprimante injoignable pendant {0} min","aus der Warteschlange gelöscht":"supprimé de la file","Warteschlange geleert":"file vidée","Drucker meldet: {0}":"l'imprimante signale : {0}","Drucker meldet: {0} – wartet in der Warteschlange (max. {1} Min.)":"l'imprimante signale : {0} – en file d'attente (max. {1} min)","Sicherheit & Druckverhalten":"Sécurité et comportement d'impression","Druck-API nur für diese PCs/Netze (leer = alle)":"API d'impression uniquement pour ces PC/réseaux (vide = tous)","z.B. 192.168.1.0/24, empfang-pc":"p. ex. 192.168.1.0/24, pc-reception","Andere Geräte erhalten „403“. Die Weboberfläche ist davon nicht betroffen.":"Les autres appareils reçoivent « 403 ». L'interface web n'est pas concernée.","Derzeit darf jedes Gerät im Netz drucken.":"Actuellement, tout appareil du réseau peut imprimer.","(API-Token aktiv)":"(jeton API actif)","Empfohlen: Praxisnetz eintragen, z.B.":"Recommandé : indiquer le réseau du cabinet, p. ex.","Nur HTTPS (HTTP-Ports schliessen)":"HTTPS uniquement (fermer les ports HTTP)","Zebra-Status vor jedem Druck prüfen (Papier leer, Deckel offen … im Auftrag vermerken)":"Vérifier l'état de la Zebra avant chaque impression (noter plus de papier, tête ouverte … dans le travail)","Bei Papier leer / Deckel offen Aufträge in LinPrint zurückhalten (umleitbar) statt im Drucker warten lassen":"En cas de papier vide / tête ouverte, retenir les travaux dans LinPrint (redirigeables) au lieu de les laisser attendre dans l'imprimante","„Erneut drucken“: Inhalte so lange im Arbeitsspeicher halten (Minuten, 0 = aus)":"« Réimprimer » : conserver le contenu en mémoire vive pendant (minutes, 0 = désactivé)","Dienst startet neu…":"Le service redémarre…","HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.":"Rouvrir les ports HTTP ? Le service redémarre brièvement.","Benachrichtigungen":"Notifications","Test senden":"Envoyer un test","Meldung an den IT-Support, wenn ein Drucker länger gestört ist, Aufträge verworfen wurden oder der Pi neu gestartet hat. Ohne Patientendaten.":"Avertit le support informatique lorsqu'une imprimante est en panne durablement, que des travaux ont été abandonnés ou que le Pi a redémarré. Sans données patients.","Webhook (Teams, Slack, Discord, ntfy …)":"Webhook (Teams, Slack, Discord, ntfy …)","E-Mail an":"E-mail à","Absender":"Expéditeur","SMTP-Server":"Serveur SMTP","SMTP-Benutzer":"Utilisateur SMTP","SMTP-Passwort":"Mot de passe SMTP","(gespeichert – leer lassen)":"(enregistré – laisser vide)","Melden nach (Minuten)":"Signaler après (minutes)","Meldung bei Neustart":"Avertir au redémarrage","Zuletzt gesendet":"Derniers envois","Testmeldung gesendet":"Message de test envoyé","Testmeldung":"Message de test","Störung: {0}":"Panne : {0}","Wieder bereit: {0}":"De nouveau prête : {0}","Auftrag verworfen: {0}":"Travail abandonné : {0}","Dienst gestartet":"Service démarré","Sicherung":"Sauvegarde","Einstellungen, Drucker, Arbeitsplätze, Statistik und HTTPS-Zertifikat als eine Datei – für Hardwaretausch oder einen neuen Pi. Druckinhalte sind nie enthalten.":"Paramètres, imprimantes, postes, statistiques et certificat HTTPS dans un seul fichier – pour un remplacement de matériel ou un nouveau Pi. Le contenu des impressions n'est jamais inclus.","Passwort (optional, verschlüsselt die Datei)":"Mot de passe (facultatif, chiffre le fichier)","Sicherung herunterladen":"Télécharger la sauvegarde","Wiederherstellen":"Restaurer","Sicherungsdatei":"Fichier de sauvegarde","Bitte eine Sicherungsdatei wählen":"Veuillez choisir un fichier de sauvegarde","Alle aktuellen Einstellungen, Drucker und Arbeitsplätze werden durch die Sicherung ersetzt. Fortfahren?":"Tous les paramètres, imprimantes et postes actuels seront remplacés par la sauvegarde. Continuer ?","Sicherung heruntergeladen":"Sauvegarde téléchargée","Sicherung heruntergeladen (verschlüsselt)":"Sauvegarde téléchargée (chiffrée)","Sicherung heruntergeladen – enthält Passwort-Hash und HTTPS-Schlüssel, sicher aufbewahren":"Sauvegarde téléchargée – contient le hachage du mot de passe et la clé HTTPS, à conserver en lieu sûr","Update":"Mise à jour","Jetzt prüfen":"Vérifier maintenant","prüfe GitHub…":"vérification de GitHub…","Updates sind aus. Auf dem Gerät einmalig das GitHub-Repository eintragen:":"Les mises à jour sont désactivées. Indiquer une fois le dépôt GitHub sur l'appareil :","Installiert":"Installée","Neueste":"Dernière","Repository":"Dépôt","Geprüft":"Vérifié","noch nie":"jamais","Version {0} ist verfügbar.":"La version {0} est disponible.","Änderungen":"Modifications","Jetzt aktualisieren":"Mettre à jour maintenant","LinPrint ist aktuell.":"LinPrint est à jour.","Auf GitHub ist noch kein Release veröffentlicht – die installierte Version ist aktuell.":"Aucune version n’a encore été publiée sur GitHub – la version installée est à jour.","Wird installiert…":"Installation…","Update installieren? Der Druckdienst ist dabei einige Sekunden nicht erreichbar.":"Installer la mise à jour ? Le service d'impression sera indisponible quelques secondes.","Ansicht: Einfach":"Vue : simple","Ansicht: Erweitert":"Vue : avancée","Einfache oder erweiterte Ansicht":"Vue simple ou avancée","Alles in Ordnung.":"Tout est en ordre.","Neue Etikettenrolle einlegen und die Klappe schliessen. Wartende Etiketten druckt der Drucker danach selbst.":"Insérez un nouveau rouleau d'étiquettes et fermez le capot. L'imprimante imprime ensuite elle-même les étiquettes en attente.","Klappe des Druckers schliessen.":"Fermez le capot de l'imprimante.","Neues Farbband einlegen.":"Insérez un nouveau ruban.","Der Drucker ist pausiert – „Fortsetzen“ drücken.":"L'imprimante est en pause – appuyez sur « Reprendre ».","Drucker eingeschaltet? Netzwerk- bzw. USB-Kabel prüfen. Aufträge warten so lange in der Warteschlange.":"L'imprimante est-elle allumée ? Vérifiez le câble réseau ou USB. Les travaux attendent entre-temps dans la file.","Der Drucker meldet eine Störung – Klappe, Etikettenrolle und Farbband prüfen.":"L'imprimante signale une panne – vérifiez le capot, le rouleau d'étiquettes et le ruban.","Noch kein Drucker eingerichtet – oben auf „Ansicht“ klicken (erweiterte Ansicht) und unter „Drucker suchen“ hinzufügen.":"Aucune imprimante configurée – cliquez sur « Vue » en haut (vue avancée) et ajoutez-en une sous « Rechercher des imprimantes ».","Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor":"Calibrage démarré – l'imprimante fait brièvement avancer des étiquettes","Fortgesetzt":"Repris","Logs":"Journaux","Systemlog":"Journal système","Alle":"Tous","Admin":"Admin","Druckaufträge und Admin-Änderungen (letzte 100) – nur Metadaten, nie Druckinhalte oder Passwörter.":"Travaux d'impression et modifications admin (100 derniers) – métadonnées uniquement, jamais de contenu ni de mots de passe.","Benutzer":"Utilisateur","Bereich":"Domaine","Aktion":"Action","Details":"Détails","OK":"OK","Noch keine Einträge.":"Aucune entrée pour l'instant.","Druckauftrag":"Travail d'impression","Konto geändert":"Compte modifié","Drucker angelegt":"Imprimante créée","Drucker entfernt":"Imprimante supprimée","Drucker geändert":"Imprimante modifiée","Arbeitsplatz entfernt":"Poste supprimé","Einstellung geändert":"Paramètre modifié","Sicherung erstellt":"Sauvegarde créée","Sicherung wiederhergestellt":"Sauvegarde restaurée","Update installiert":"Mise à jour installée","Diagnose":"Diagnostic","Log":"Journal","Python":"Python","Konfiguration":"Configuration","Hardware":"Matériel","CPU-Temperatur":"Température CPU","Installationsordner":"Dossier d'installation","Zugriff Druck-API":"Accès à l'API d'impression","nur {0}":"uniquement {0}","mit API-Token":"avec jeton API","Login Weboberfläche":"Connexion interface web","Benutzer '{0}'":"Utilisateur « {0} »","Dateirechte":"Droits des fichiers","in Ordnung":"en ordre","USB-Zugriff (Gruppe lp)":"Accès USB (groupe lp)","Dienst-Benutzer":"Utilisateur du service","HTTPS-Zertifikat":"Certificat HTTPS","gültig bis {0} ({1} Tage)":"valable jusqu'au {0} ({1} jours)","Zertifikat-Adressen":"Adresses du certificat","Zertifikate":"Certificats","nicht installiert (nur nötig für Büro-/Dokumentdrucker)":"non installé (nécessaire uniquement pour les imprimantes de bureau/documents)","Bonjour-Suche":"Recherche Bonjour","fehlt (Paket avahi-utils)":"manquant (paquet avahi-utils)","Drucker {0}":"Imprimante {0}","nicht gesetzt":"non défini","gestoppt":"arrêté","fehlgeschlagen":"en échec","Port {0} (API HTTP)":"Port {0} (API HTTP)","Port {0} (API HTTPS)":"Port {0} (API HTTPS)","Port {0} (Web HTTP)":"Port {0} (Web HTTP)","Port {0} (Web HTTPS)":"Port {0} (Web HTTPS)","nicht erreichbar":"injoignable","Datenträger":"Support de stockage","SD-Karte, Schutz aktiv":"Carte SD, protection active","SSD/Festplatte":"SSD/disque dur","Admin-Konto":"Compte administrateur","Aktuelles Passwort":"Mot de passe actuel","Neues Passwort":"Nouveau mot de passe","Wiederholen":"Répéter","Passwort anzeigen":"Afficher le mot de passe","Mindestens 8 Zeichen. Nach dem Ändern werden alle anderen Anmeldungen beendet.":"Au moins 8 caractères. Après la modification, toutes les autres sessions sont fermées.","Passwort vergessen? Auf dem Gerät:":"Mot de passe oublié ? Sur l'appareil :","Konto gespeichert":"Compte enregistré","Stärke: {0}":"Robustesse : {0}","zu kurz":"trop court","schwach":"faible","mittel":"moyen","gut":"bon","stark":"fort","sehr stark":"très fort","Wiederholung stimmt nicht überein":"la répétition ne correspond pas","Aktuelles Passwort ist falsch":"Le mot de passe actuel est incorrect","Die neuen Passwörter stimmen nicht überein":"Les nouveaux mots de passe ne correspondent pas","Es läuft bereits eine Suche":"Une recherche est déjà en cours","Mindestens einen Drucker wählen":"Choisir au moins une imprimante","Name des Arbeitsplatzes fehlt oder ist zu lang":"Nom du poste manquant ou trop long","IP-Adresse, Netz oder Hostname fehlt":"Adresse IP, réseau ou nom d'hôte manquant","Auftrag nicht mehr verfügbar (Inhalte werden nur kurz im Arbeitsspeicher gehalten)":"Travail plus disponible (le contenu n'est conservé que brièvement en mémoire vive)","Vorschau gibt es für PDF und SVG (ZPL wird unverändert gesendet)":"L'aperçu est disponible pour PDF et SVG (le ZPL est envoyé tel quel)","Auftrag nicht (mehr) in der Warteschlange":"Travail plus dans la file","Warteschlange ist voll":"La file est pleine","HTTPS ist ausgeschaltet – zuerst HTTPS aktivieren":"HTTPS est désactivé – activer d'abord HTTPS","Falsches Passwort oder beschädigte Datei":"Mot de passe incorrect ou fichier endommagé","Leeres Dokument":"Document vide","Unbekanntes Format – erlaubt sind pdf, svg, zpl, raw":"Format inconnu – autorisés : pdf, svg, zpl, raw","Keine gültige LinPrint-Sicherung":"Sauvegarde LinPrint non valide"},"it":{"Alle Drucker bereit":"Tutte le stampanti sono pronte","Drucker ist bereit":"La stampante è pronta","Drucker druckt nicht":"La stampante non stampa","{0} von {1} Druckern druckt nicht":"{0} stampante su {1} non stampa","{0} von {1} Druckern drucken nicht":"{0} stampanti su {1} non stampano","Noch angemeldet?":"Ancora connesso?","Aus Sicherheitsgründen werden Sie abgemeldet in":"Per motivi di sicurezza verrà disconnesso tra","Angemeldet bleiben":"Resta connesso","Sie wurden nach längerer Inaktivität automatisch abgemeldet.":"È stato disconnesso automaticamente dopo un periodo di inattività.","Achtung":"Attenzione","Druckt nicht":"Non stampa","Alles bereit":"Tutto pronto","Kein Drucker eingerichtet":"Nessuna stampante configurata","1 Drucker druckt nicht":"1 stampante non stampa","{0} Drucker drucken nicht":"{0} stampanti non stampano","Drucker brauchen Aufmerksamkeit":"Le stampanti richiedono attenzione","Aufträge warten":"Lavori in attesa","Drucker bereit":"Stampanti pronte","Wartend":"In attesa","Gesendet":"Inviato","Büro (CUPS)":"Ufficio (CUPS)","Aktualisiert {0}":"Aggiornato {0}","LinPrint ist nicht erreichbar – Anzeige vom {0}":"LinPrint non è raggiungibile – dati delle {0}","Vollbild":"Schermo intero","Statusseite":"Pagina di stato","Bitte kurz warten und erneut versuchen.":"Attendere un momento e riprovare.","Druckt gerade.":"Sta stampando.","Die Statusseite ist ausgeschaltet.":"La pagina di stato è disattivata.","Logo zu gross (max. 512 KB)":"Logo troppo grande (max. 512 KB)","Das Logo muss ein PNG-, JPG-, WebP- oder SVG-Bild sein":"Il logo deve essere un’immagine PNG, JPG, WebP o SVG","Das SVG enthält Skripte – bitte als PNG speichern":"L’SVG contiene script – salvarlo come PNG","Übersicht":"Panoramica","Statusseite ↗":"Pagina di stato ↗","Letzte Drucke":"Ultime stampe","↻ Mein letztes Etikett nochmals drucken":"↻ Ristampa la mia ultima etichetta","Gedruckt":"Stampato","Wartet":"In attesa","Wird gesendet":"Invio in corso","Nochmals drucken":"Ristampa","Noch keine Druckaufträge.":"Ancora nessun lavoro di stampa.","Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte. „Nochmals drucken“ ist {0} Minuten lang möglich.":"Solo ora, postazione e stampante – nessun contenuto. «Ristampa» è possibile per {0} minuti.","Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte.":"Solo ora, postazione e stampante – nessun contenuto.","Personalisieren & Statusseite":"Personalizza & pagina di stato","Name der Praxis (optional, erscheint neben dem Logo)":"Nome dello studio (facoltativo, accanto al logo)","Eigenes Logo (optional: PNG, JPG, WebP oder SVG, max. 512 KB)":"Logo personalizzato (facoltativo: PNG, JPG, WebP o SVG, max. 512 KB)","Eigenes Logo entfernen":"Rimuovi il logo personalizzato","Statusseite ohne Login einschalten":"Attiva la pagina di stato senza login","Auf der Statusseite Testetikett und „Fortsetzen“ erlauben":"Consenti etichetta di prova e «Riprendi» nella pagina di stato","Die Statusseite zeigt nur Druckername und Zustand – keine Druckinhalte, IP-Adressen oder Einstellungen. Ideal für ein Tablet oder einen Bildschirm am Empfang.":"La pagina di stato mostra solo nome e stato delle stampanti – nessun contenuto, indirizzo IP o impostazione. Ideale per un tablet o uno schermo alla reception.","Dienst aktiv":"Servizio attivo","Testmodus":"Modalità test","{0} wartend":"{0} in attesa","Update {0} verfügbar":"Aggiornamento {0} disponibile","Konto":"Account","Abmelden":"Esci","◐ Auto":"◐ Auto","☀ Hell":"☀ Chiaro","☾ Dunkel":"☾ Scuro","Darstellung: automatisch / hell / dunkel":"Aspetto: auto / chiaro / scuro","Sprache":"Lingua","z.B. {0}":"ad es. {0}","LinPrint – Druckerverwaltung":"LinPrint – Gestione stampanti","Speichern":"Salva","Abbrechen":"Annulla","Schliessen":"Chiudi","Entfernen":"Rimuovi","Löschen":"Elimina","Bearbeiten":"Modifica","Hinzufügen":"Aggiungi","Prüfen":"Verifica","Senden":"Invia","Suchen":"Cerca","Drucken":"Stampa","Vorschau":"Anteprima","Neu laden":"Ricarica","Gespeichert":"Salvato","Entfernt":"Rimosso","ja":"sì","nein":"no","ja / ja":"sì / sì","aus":"disattivato","aktiv":"attivo","immer":"sempre","Info":"Info","Name":"Nome","Status":"Stato","Zeit":"Ora","Typ":"Tipo","Quelle":"Origine","Fehler":"Errore","Drucker":"Stampante","Etikett":"Etichetta","Dokument":"Documento","Verbindung":"Connessione","Adresse":"Indirizzo","Gerät":"Dispositivo","Port":"Porta","Netzwerk":"Rete","USB":"USB","Passwort":"Password","Benutzername":"Nome utente","– keiner –":"– nessuna –","– Standard –":"– predefinita –","dieser PC":"questo PC","vor {0}":"{0} fa","{0} s":"{0} s","{0} Min":"{0} min","seit {0}":"dal {0}","Prüfe…":"Verifica…","prüfe…":"verifica…","Wirklich ausführen?":"Eseguire davvero?","Anmelden":"Accedi","Druckerverwaltung":"Gestione stampanti","LinPrint – Anmelden":"LinPrint – Accesso","{0} · Druckerverwaltung":"{0} · Gestione stampanti","Benutzername oder Passwort falsch.":"Nome utente o password errati.","Zu viele Fehlversuche – bitte {0} Sekunden warten.":"Troppi tentativi falliti – attendere {0} secondi.","Es ist noch kein Admin-Konto eingerichtet.":"Non è ancora stato configurato un account amministratore.","Auf dem Gerät ausführen:":"Eseguire sul dispositivo:","Unverschlüsselte Verbindung – bitte HTTPS verwenden.":"Connessione non cifrata – usare HTTPS.","Standarddrucker":"Stampanti predefinite","Etikettendrucker (ZPL/SVG)":"Stampante etichette (ZPL/SVG)","Dokumentdrucker (PDF)":"Stampante documenti (PDF)","Etikettendrucker":"Stampante etichette","Dokumentdrucker":"Stampante documenti","Dienst":"Servizio","Autostart":"Avvio automatico","nicht eingerichtet":"non configurato","API-Adresse":"Indirizzo API","(für das Befundportal; nimmt auch https an)":"(per il portale; accetta anche https)","Heute gedruckt":"Stampato oggi","{0} Etiketten/Seiten":"{0} etichette/pagine","PDF→ZPL / SVG":"PDF→ZPL / SVG","Mitschnitt":"Registrazione","60 Min. starten":"Avvia per 60 min","Stoppen":"Ferma","bis {0}":"fino alle {0}","Protokolliert alle Anfragen an die Druck-API (ohne Patientendaten)":"Registra tutte le richieste all'API di stampa (senza dati dei pazienti)","Mitschnitt läuft – jetzt im Befundportal drucken, Ergebnis unten im Log":"Registrazione in corso – stampare ora dal portale, risultato nel log sotto","Mitschnitt beendet":"Registrazione terminata","Speicher":"Memoria","Warteschlange":"Coda","Alle jetzt senden":"Invia tutti ora","Alle löschen":"Elimina tutti","Alle wartenden Aufträge löschen?":"Eliminare tutti i lavori in attesa?","Drucker nicht erreichbar – LinPrint sendet automatisch erneut. Aufträge älter als {0} Min. werden verworfen. Inhalte liegen nur im Arbeitsspeicher.":"Stampante non raggiungibile – LinPrint reinvia automaticamente. I lavori più vecchi di {0} min vengono scartati. I contenuti restano solo in memoria.","Seit":"Da","Jetzt senden":"Invia ora","Umleiten an…":"Reindirizza a…","{0} Versuch(e)":"{0} tentativo/i","Wird sofort erneut gesendet":"Verrà reinviato subito","Auftrag gelöscht":"Lavoro eliminato","{0} Auftrag/Aufträge gelöscht":"{0} lavoro/i eliminato/i","Umgeleitet an {0}":"Reindirizzato a {0}","Zebra- und Etikettendrucker":"Stampanti Zebra ed etichette","Standard Etikett":"Etichetta predefinita","Standard Dokument":"Documento predefinito","Verwalten":"Gestisci","Testetikett":"Etichetta di prova","Testseite":"Pagina di prova","als Etikett":"per etichette","als Dokument":"per documenti","Bereit":"Pronta","✓ Bereit":"✓ Pronta","Erreichbar":"Raggiungibile","erreichbar":"raggiungibile","Nicht erreichbar":"Non raggiungibile","Verbunden":"Collegata","Nicht verbunden":"Non collegata","Papier leer":"Carta esaurita","Druckkopf offen":"Testina aperta","Farbband leer":"Nastro esaurito","Pausiert":"In pausa","Puffer voll":"Buffer pieno","Druckkopf zu heiss":"Testina troppo calda","Druckkopf zu kalt":"Testina troppo fredda","Druckt":"In stampa","Deaktiviert":"Disattivata","unverändert":"invariato","Noch kein Drucker eingerichtet – unten „Suchen“ klicken.":"Nessuna stampante configurata – fare clic su «Cerca» qui sotto.","Drucker entfernen? {0}":"Rimuovere la stampante? {0}","Gesendet: {0}":"Inviato: {0}","In der Warteschlange: {0}":"In coda: {0}","Zebra verwalten: {0}":"Gestisci Zebra: {0}","Verbinde mit dem Drucker…":"Connessione alla stampante…","Verbinde…":"Connessione…","Drucker nicht erreichbar: {0}":"Stampante non raggiungibile: {0}","Status nicht verfügbar":"Stato non disponibile","Modell":"Modello","Firmware":"Firmware","Auflösung":"Risoluzione","Gerätename":"Nome dispositivo","Seriennummer":"Numero di serie","Druckdichte (0–30)":"Densità di stampa (0–30)","Geschwindigkeit (ips)":"Velocità (ips)","Druckverfahren":"Metodo di stampa","Medienerkennung":"Rilevamento supporto","Druckbreite (Punkte)":"Larghezza di stampa (punti)","Etikettenlänge (Punkte)":"Lunghezza etichetta (punti)","Gedruckte Länge":"Lunghezza stampata","Aktionen":"Azioni","Kalibrieren":"Calibra","Vorschub":"Avanzamento","Konfig-Etikett":"Etichetta config.","Pause":"Pausa","Fortsetzen":"Riprendi","Aufträge löschen":"Annulla lavori","Neustart":"Riavvia","Einstellungen":"Impostazioni","Thermodirekt":"Termico diretto","Thermotransfer":"Trasferimento termico","Medium":"Supporto","Etiketten mit Lücke":"Etichette con spazio","Schwarze Markierung":"Tacca nera","Endlos":"Continuo","Im Drucker speichern":"Salva nella stampante","ZPL-/SGD-Konsole":"Console ZPL/SGD","Befehl gesendet":"Comando inviato","Einstellungen gespeichert":"Impostazioni salvate","(keine Antwort)":"(nessuna risposta)","Drucker suchen":"Cerca stampanti","Netzwerk(e)":"Rete/i","automatisch: {0}":"automatico: {0}","Suchen (Netzwerk + USB)":"Cerca (rete + USB)","Einzelne IP prüfen":"Verifica singolo IP","Manuell hinzufügen…":"Aggiungi manualmente…","Suche läuft in {0} und an USB …":"Ricerca in {0} e su USB …","{0} Gerät(e) gefunden.":"{0} dispositivo/i trovato/i.","Gefunden über":"Trovato tramite","Netzwerk-Scan":"Scansione rete","eingerichtet: {0}":"configurata: {0}","Zebra/Etikett":"Zebra/etichetta","Hinzufügen…":"Aggiungi…","Ergebnis für {0}:":"Risultato per {0}:","{0}: keine Druckerports erreichbar":"{0}: nessuna porta stampante raggiungibile","Drucker hinzufügen":"Aggiungi stampante","Drucker manuell hinzufügen":"Aggiungi stampante manualmente","Hinzufügen: {0}":"Aggiungi: {0}","Zebra / direkt (empfohlen)":"Zebra / diretta (consigliato)","CUPS-Warteschlange":"Coda CUPS","IP-Adresse":"Indirizzo IP","Verbindung testen":"Verifica connessione","USB-Gerät":"Dispositivo USB","Druckersprache":"Linguaggio stampante","ZPL (Zebra) – PDF/SVG werden umgewandelt":"ZPL (Zebra) – PDF/SVG vengono convertiti","Unverändert senden":"Invia invariato","automatisch erkennen":"rileva automaticamente","Geräte-URI":"URI dispositivo","Treiber":"Driver","Treiber suchen, z.B. Brother":"Cerca driver, ad es. Brother","Beschreibung":"Descrizione","Standort":"Posizione","Als Standard verwenden":"Usa come predefinita","Driverless (IPP Everywhere / AirPrint) – empfohlen":"Senza driver (IPP Everywhere / AirPrint) – consigliato","Raw – Daten unverändert":"Raw – dati invariati","Für Zebra-Drucker (ZD410, ZD411, ZD421, …). Die Auflösung wird automatisch vom Drucker gelesen.":"Per stampanti Zebra (ZD410, ZD411, ZD421, …). La risoluzione viene letta automaticamente dalla stampante.","Für Büro-/Dokumentdrucker. „Driverless“ passt für die meisten neueren Geräte.":"Per stampanti da ufficio/documenti. «Senza driver» va bene per la maggior parte dei dispositivi recenti.","Bitte IP-Adresse eingeben":"Inserire un indirizzo IP","✓ erreichbar":"✓ raggiungibile","Ports {0}":"Porte {0}","✗ Port {0} auf {1} nicht erreichbar":"✗ Porta {0} su {1} non raggiungibile","– IP, Kabel, Drucker eingeschaltet?":"– IP, cavo, stampante accesa?","kein USB-Drucker gefunden":"nessuna stampante USB trovata","Kein Gerät unter /dev/usb/lp*. Drucker eingeschaltet und per USB verbunden?":"Nessun dispositivo in /dev/usb/lp*. Stampante accesa e collegata via USB?","unbekannt":"sconosciuto","Wird eingerichtet…":"Configurazione…","Hinzugefügt ({0} dpi)":"Aggiunta ({0} dpi)","Angelegt als {0}":"Creata come {0}","{0} Treiber gefunden":"{0} driver trovati","Etikett prüfen & drucken":"Verifica e stampa etichetta","PDF oder SVG (z.B. eine Vorlage aus dem Befundportal) wählen: Die Vorschau zeigt genau das Bild, das nach der Umwandlung an den Zebra geht – in dessen Auflösung, ohne Papier zu verbrauchen.":"Scegliere un PDF o SVG (ad es. un modello del portale): l'anteprima mostra esattamente l'immagine inviata alla Zebra dopo la conversione – nella sua risoluzione, senza consumare carta.","Datei (PDF/SVG)":"File (PDF/SVG)","Bitte eine PDF- oder SVG-Datei wählen":"Scegliere un file PDF o SVG","Bitte eine Datei wählen":"Scegliere un file","Seite {0}: {1} Punkte · {2} mm · {3} dpi":"Pagina {0}: {1} punti · {2} mm · {3} dpi","Seite {0}: {1} Punkte · {2} mm":"Pagina {0}: {1} punti · {2} mm","So geht es an {0} ({1} dpi). Weiss = nicht gedruckt.":"Ecco cosa viene inviato a {0} ({1} dpi). Bianco = non stampato.","Vorschau des Auftrags":"Anteprima del lavoro","Büro-/Dokumentdrucker (CUPS)":"Stampanti da ufficio/documenti (CUPS)","CUPS ist nicht installiert (nur für Büro-/Dokumentdrucker nötig:":"CUPS non è installato (necessario solo per stampanti da ufficio/documenti:","Keine CUPS-Drucker.":"Nessuna stampante CUPS.","Arbeitsplätze":"Postazioni","Arbeitsplatz":"Postazione","Arbeitsplatz hinzufügen…":"Aggiungi postazione…","Arbeitsplatz hinzufügen":"Aggiungi postazione","Arbeitsplatz bearbeiten":"Modifica postazione","Jeder PC druckt auf „seinen“ Drucker – erkannt an der IP-Adresse. Gilt, wenn das Befundportal keinen oder einen unbekannten Drucker schickt; mit „immer“ auch dann, wenn ein anderer Drucker angefragt wird. Dein PC:":"Ogni PC stampa sulla «sua» stampante – riconosciuto dall'indirizzo IP. Vale quando il portale non indica nessuna stampante o una sconosciuta; con «sempre» anche quando viene richiesta un'altra stampante. Il tuo PC:","Regel":"Regola","wenn nichts angegeben":"se non specificato","Noch keine Arbeitsplätze – alle PCs drucken auf die Standarddrucker.":"Nessuna postazione – tutti i PC stampano sulle stampanti predefinite.","Zuletzt gesehene PCs":"PC visti di recente","PC (IP)":"PC (IP)","Zuletzt":"Ultimo accesso","{0} · {1} Anfragen":"{0} · {1} richieste","nicht zugeordnet":"non assegnato","Zuordnen…":"Assegna…","Seit dem Start hat noch kein PC gedruckt.":"Nessun PC ha stampato dall'avvio.","Unbekannter Druckername → Drucker des Arbeitsplatzes bzw. Standarddrucker verwenden (statt Fehlermeldung)":"Nome stampante sconosciuto → usa la stampante della postazione o quella predefinita (invece di un errore)","IP-Adresse, Netz oder Hostname":"Indirizzo IP, rete o nome host","immer diese Drucker verwenden (auch wenn das Befundportal einen anderen Drucker schickt)":"usa sempre queste stampanti (anche se il portale ne indica un'altra)","Netz-Schreibweise für mehrere PCs:":"Notazione di rete per più PC:",". Die genauere Angabe gewinnt (einzelne IP vor Netz).":". Vince l'indicazione più precisa (IP singolo prima della rete).","z.B. Empfang":"ad es. Ricezione","Arbeitsplatz gespeichert":"Postazione salvata","Arbeitsplatz entfernen?":"Rimuovere la postazione?","Arbeitsplatz {0}":"Postazione {0}","'{0}' unbekannt → {1}":"'{0}' sconosciuta → {1}","Statistik":"Statistiche","Heute":"Oggi","7 Tage":"7 giorni","30 Tage":"30 giorni","Gesamt":"Totale","Verlauf":"Andamento","letzte 14 Tage":"ultimi 14 giorni","Zähler (Zebra)":"Contatori (Zebra)","Druckkopf:":"Testina:","seit Reinigung {0} · gesamt {1} · {2} Etiketten":"dalla pulizia {0} · totale {1} · {2} etichette","seit Reinigung {0} · gesamt {1}":"dalla pulizia {0} · totale {1}","Reinigung erfasst":"Pulizia eseguita","Neuer Druckkopf":"Nuova testina","Noch keine Etiketten gedruckt.":"Nessuna etichetta stampata finora.","Zähler zurückgesetzt":"Contatore azzerato","Druckkopf-Zähler auf 0 setzen? (nur nach dem Einbau eines neuen Druckkopfs)":"Azzerare il contatore della testina? (solo dopo il montaggio di una nuova testina)","Zähler „seit Reinigung“ auf 0 setzen?":"Azzerare il contatore «dalla pulizia»?","Letzte Druckaufträge":"Ultimi lavori di stampa","Noch keine Aufträge.":"Nessun lavoro finora.","gedruckt":"stampato","wartet":"in attesa","verworfen":"scartato","gelöscht":"eliminato","läuft":"in corso","gesendet ({0})":"inviato ({0})","Erneut drucken…":"Ristampa…","auf {0}":"su {0}","Erneut gesendet an {0}":"Reinviato a {0}","An {0} gesendet ({1} Bytes)":"Inviato a {0} ({1} byte)","An {0} gesendet ({1} Bytes) – Drucker meldet: {2}, druckt nach dem Beheben":"Inviato a {0} ({1} byte) – la stampante segnala: {2}, stampa dopo la risoluzione","{0} nicht erreichbar ({1})":"{0} non raggiungibile ({1})","{0} – wartet in der Warteschlange (max. {1} Min.)":"{0} – in coda (max. {1} min)","wartet hinter älteren Aufträgen für diesen Drucker":"in attesa dietro lavori più vecchi per questa stampante","aus der Warteschlange gedruckt – {0}":"stampato dalla coda – {0}","nachgedruckt nach {0} Fehlversuch(en) – {1}":"stampato dopo {0} tentativo/i fallito/i – {1}","verworfen: Drucker war {0} Min. nicht erreichbar":"scartato: stampante non raggiungibile per {0} min","aus der Warteschlange gelöscht":"eliminato dalla coda","Warteschlange geleert":"coda svuotata","Drucker meldet: {0}":"la stampante segnala: {0}","Drucker meldet: {0} – wartet in der Warteschlange (max. {1} Min.)":"la stampante segnala: {0} – in coda (max. {1} min)","Sicherheit & Druckverhalten":"Sicurezza e comportamento di stampa","Druck-API nur für diese PCs/Netze (leer = alle)":"API di stampa solo per questi PC/reti (vuoto = tutti)","z.B. 192.168.1.0/24, empfang-pc":"ad es. 192.168.1.0/24, pc-ricezione","Andere Geräte erhalten „403“. Die Weboberfläche ist davon nicht betroffen.":"Gli altri dispositivi ricevono «403». L'interfaccia web non è interessata.","Derzeit darf jedes Gerät im Netz drucken.":"Attualmente ogni dispositivo in rete può stampare.","(API-Token aktiv)":"(token API attivo)","Empfohlen: Praxisnetz eintragen, z.B.":"Consigliato: inserire la rete dello studio, ad es.","Nur HTTPS (HTTP-Ports schliessen)":"Solo HTTPS (chiudi porte HTTP)","Zebra-Status vor jedem Druck prüfen (Papier leer, Deckel offen … im Auftrag vermerken)":"Verifica lo stato della Zebra prima di ogni stampa (annota carta esaurita, testina aperta … nel lavoro)","Bei Papier leer / Deckel offen Aufträge in LinPrint zurückhalten (umleitbar) statt im Drucker warten lassen":"Con carta esaurita / testina aperta, trattieni i lavori in LinPrint (reindirizzabili) invece di farli attendere nella stampante","„Erneut drucken“: Inhalte so lange im Arbeitsspeicher halten (Minuten, 0 = aus)":"«Ristampa»: conserva i contenuti in memoria per (minuti, 0 = disattivato)","Dienst startet neu…":"Il servizio si riavvia…","HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.":"Riaprire le porte HTTP? Il servizio si riavvia brevemente.","Benachrichtigungen":"Notifiche","Test senden":"Invia test","Meldung an den IT-Support, wenn ein Drucker länger gestört ist, Aufträge verworfen wurden oder der Pi neu gestartet hat. Ohne Patientendaten.":"Avvisa il supporto IT quando una stampante ha un guasto prolungato, dei lavori sono stati scartati o il Pi si è riavviato. Senza dati dei pazienti.","Webhook (Teams, Slack, Discord, ntfy …)":"Webhook (Teams, Slack, Discord, ntfy …)","E-Mail an":"E-mail a","Absender":"Mittente","SMTP-Server":"Server SMTP","SMTP-Benutzer":"Utente SMTP","SMTP-Passwort":"Password SMTP","(gespeichert – leer lassen)":"(salvata – lasciare vuoto)","Melden nach (Minuten)":"Notifica dopo (minuti)","Meldung bei Neustart":"Notifica al riavvio","Zuletzt gesendet":"Ultimi invii","Testmeldung gesendet":"Messaggio di prova inviato","Testmeldung":"Messaggio di prova","Störung: {0}":"Guasto: {0}","Wieder bereit: {0}":"Di nuovo pronta: {0}","Auftrag verworfen: {0}":"Lavoro scartato: {0}","Dienst gestartet":"Servizio avviato","Sicherung":"Backup","Einstellungen, Drucker, Arbeitsplätze, Statistik und HTTPS-Zertifikat als eine Datei – für Hardwaretausch oder einen neuen Pi. Druckinhalte sind nie enthalten.":"Impostazioni, stampanti, postazioni, statistiche e certificato HTTPS in un unico file – per la sostituzione dell'hardware o un nuovo Pi. I contenuti di stampa non sono mai inclusi.","Passwort (optional, verschlüsselt die Datei)":"Password (facoltativa, cifra il file)","Sicherung herunterladen":"Scarica backup","Wiederherstellen":"Ripristina","Sicherungsdatei":"File di backup","Bitte eine Sicherungsdatei wählen":"Scegliere un file di backup","Alle aktuellen Einstellungen, Drucker und Arbeitsplätze werden durch die Sicherung ersetzt. Fortfahren?":"Tutte le impostazioni, stampanti e postazioni attuali saranno sostituite dal backup. Continuare?","Sicherung heruntergeladen":"Backup scaricato","Sicherung heruntergeladen (verschlüsselt)":"Backup scaricato (cifrato)","Sicherung heruntergeladen – enthält Passwort-Hash und HTTPS-Schlüssel, sicher aufbewahren":"Backup scaricato – contiene l'hash della password e la chiave HTTPS, conservarlo al sicuro","Update":"Aggiornamento","Jetzt prüfen":"Verifica ora","prüfe GitHub…":"verifica di GitHub…","Updates sind aus. Auf dem Gerät einmalig das GitHub-Repository eintragen:":"Gli aggiornamenti sono disattivati. Inserire una volta il repository GitHub sul dispositivo:","Installiert":"Installata","Neueste":"Più recente","Repository":"Repository","Geprüft":"Verificato","noch nie":"mai","Version {0} ist verfügbar.":"La versione {0} è disponibile.","Änderungen":"Modifiche","Jetzt aktualisieren":"Aggiorna ora","LinPrint ist aktuell.":"LinPrint è aggiornato.","Auf GitHub ist noch kein Release veröffentlicht – die installierte Version ist aktuell.":"Su GitHub non è ancora stata pubblicata alcuna release – la versione installata è aggiornata.","Wird installiert…":"Installazione…","Update installieren? Der Druckdienst ist dabei einige Sekunden nicht erreichbar.":"Installare l'aggiornamento? Il servizio di stampa non sarà disponibile per alcuni secondi.","Ansicht: Einfach":"Vista: semplice","Ansicht: Erweitert":"Vista: avanzata","Einfache oder erweiterte Ansicht":"Vista semplice o avanzata","Alles in Ordnung.":"Tutto in ordine.","Neue Etikettenrolle einlegen und die Klappe schliessen. Wartende Etiketten druckt der Drucker danach selbst.":"Inserire un nuovo rotolo di etichette e chiudere il coperchio. La stampante stamperà poi da sola le etichette in attesa.","Klappe des Druckers schliessen.":"Chiudere il coperchio della stampante.","Neues Farbband einlegen.":"Inserire un nuovo nastro.","Der Drucker ist pausiert – „Fortsetzen“ drücken.":"La stampante è in pausa – premere «Riprendi».","Drucker eingeschaltet? Netzwerk- bzw. USB-Kabel prüfen. Aufträge warten so lange in der Warteschlange.":"La stampante è accesa? Controllare il cavo di rete o USB. Nel frattempo i lavori attendono in coda.","Der Drucker meldet eine Störung – Klappe, Etikettenrolle und Farbband prüfen.":"La stampante segnala un guasto – controllare coperchio, rotolo di etichette e nastro.","Noch kein Drucker eingerichtet – oben auf „Ansicht“ klicken (erweiterte Ansicht) und unter „Drucker suchen“ hinzufügen.":"Nessuna stampante configurata – fare clic su «Vista» in alto (vista avanzata) e aggiungerla in «Cerca stampanti».","Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor":"Calibrazione avviata – la stampante fa avanzare brevemente alcune etichette","Fortgesetzt":"Ripreso","Logs":"Log","Systemlog":"Log di sistema","Alle":"Tutti","Admin":"Admin","Druckaufträge und Admin-Änderungen (letzte 100) – nur Metadaten, nie Druckinhalte oder Passwörter.":"Lavori di stampa e modifiche admin (ultimi 100) – solo metadati, mai contenuti di stampa o password.","Benutzer":"Utente","Bereich":"Ambito","Aktion":"Azione","Details":"Dettagli","OK":"OK","Noch keine Einträge.":"Nessuna voce finora.","Druckauftrag":"Lavoro di stampa","Konto geändert":"Account modificato","Drucker angelegt":"Stampante creata","Drucker entfernt":"Stampante rimossa","Drucker geändert":"Stampante modificata","Arbeitsplatz entfernt":"Postazione rimossa","Einstellung geändert":"Impostazione modificata","Sicherung erstellt":"Backup creato","Sicherung wiederhergestellt":"Backup ripristinato","Update installiert":"Aggiornamento installato","Diagnose":"Diagnostica","Log":"Log","Python":"Python","Konfiguration":"Configurazione","Hardware":"Hardware","CPU-Temperatur":"Temperatura CPU","Installationsordner":"Cartella di installazione","Zugriff Druck-API":"Accesso API di stampa","nur {0}":"solo {0}","mit API-Token":"con token API","Login Weboberfläche":"Accesso interfaccia web","Benutzer '{0}'":"Utente '{0}'","Dateirechte":"Permessi dei file","in Ordnung":"in ordine","USB-Zugriff (Gruppe lp)":"Accesso USB (gruppo lp)","Dienst-Benutzer":"Utente del servizio","HTTPS-Zertifikat":"Certificato HTTPS","gültig bis {0} ({1} Tage)":"valido fino al {0} ({1} giorni)","Zertifikat-Adressen":"Indirizzi del certificato","Zertifikate":"Certificati","nicht installiert (nur nötig für Büro-/Dokumentdrucker)":"non installato (necessario solo per stampanti da ufficio/documenti)","Bonjour-Suche":"Ricerca Bonjour","fehlt (Paket avahi-utils)":"mancante (pacchetto avahi-utils)","Drucker {0}":"Stampante {0}","nicht gesetzt":"non impostato","gestoppt":"fermato","fehlgeschlagen":"non riuscito","Port {0} (API HTTP)":"Porta {0} (API HTTP)","Port {0} (API HTTPS)":"Porta {0} (API HTTPS)","Port {0} (Web HTTP)":"Porta {0} (Web HTTP)","Port {0} (Web HTTPS)":"Porta {0} (Web HTTPS)","nicht erreichbar":"non raggiungibile","Datenträger":"Supporto di memoria","SD-Karte, Schutz aktiv":"Scheda SD, protezione attiva","SSD/Festplatte":"SSD/disco rigido","Admin-Konto":"Account amministratore","Aktuelles Passwort":"Password attuale","Neues Passwort":"Nuova password","Wiederholen":"Ripeti","Passwort anzeigen":"Mostra password","Mindestens 8 Zeichen. Nach dem Ändern werden alle anderen Anmeldungen beendet.":"Almeno 8 caratteri. Dopo la modifica tutte le altre sessioni vengono chiuse.","Passwort vergessen? Auf dem Gerät:":"Password dimenticata? Sul dispositivo:","Konto gespeichert":"Account salvato","Stärke: {0}":"Robustezza: {0}","zu kurz":"troppo corta","schwach":"debole","mittel":"media","gut":"buona","stark":"forte","sehr stark":"molto forte","Wiederholung stimmt nicht überein":"la ripetizione non corrisponde","Aktuelles Passwort ist falsch":"La password attuale è errata","Die neuen Passwörter stimmen nicht überein":"Le nuove password non corrispondono","Es läuft bereits eine Suche":"È già in corso una ricerca","Mindestens einen Drucker wählen":"Scegliere almeno una stampante","Name des Arbeitsplatzes fehlt oder ist zu lang":"Nome postazione mancante o troppo lungo","IP-Adresse, Netz oder Hostname fehlt":"Indirizzo IP, rete o nome host mancante","Auftrag nicht mehr verfügbar (Inhalte werden nur kurz im Arbeitsspeicher gehalten)":"Lavoro non più disponibile (i contenuti restano in memoria solo per poco)","Vorschau gibt es für PDF und SVG (ZPL wird unverändert gesendet)":"L'anteprima è disponibile per PDF e SVG (lo ZPL viene inviato invariato)","Auftrag nicht (mehr) in der Warteschlange":"Lavoro non più in coda","Warteschlange ist voll":"La coda è piena","HTTPS ist ausgeschaltet – zuerst HTTPS aktivieren":"HTTPS è disattivato – attivare prima HTTPS","Falsches Passwort oder beschädigte Datei":"Password errata o file danneggiato","Leeres Dokument":"Documento vuoto","Unbekanntes Format – erlaubt sind pdf, svg, zpl, raw":"Formato sconosciuto – consentiti: pdf, svg, zpl, raw","Keine gültige LinPrint-Sicherung":"Backup LinPrint non valido"}}""")
+# I18N-END
 _I18N = {}
 
 
 def load_i18n(cfg, lang):
-    """Sprachdatei laden (mit Zwischenspeicher, neu bei Änderung)."""
+    """Sprachdatei laden (mit Zwischenspeicher, neu bei Änderung). Eingebaute Übersetzungen ergänzen fehlende
+    Texte – so sind nach einem Update (nur linprint.py wird ersetzt) alle Sprachen vollständig."""
     if lang not in UI_LANGS or lang == "de":
         return {}
     p = os.path.join(cfg.config_dir, "i18n", f"{lang}.json")
     try:
         mt = os.path.getmtime(p)
     except OSError:
-        return {}
-    if _I18N.get(lang, (0,))[0] != mt:
-        try:
-            with open(p, encoding="utf-8") as f:
-                _I18N[lang] = (mt, json.load(f))
-        except (OSError, ValueError):
-            _I18N[lang] = (mt, {})
+        mt = -1
+    if _I18N.get(lang, (None,))[0] != mt:
+        data = {}
+        if mt != -1:
+            try:
+                with open(p, encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, ValueError):
+                data = {}
+        strings = {**I18N_BUILTIN.get(lang, {}), **(data.get("strings") or {})}
+        _I18N[lang] = (mt, {**data, "language": lang, "strings": strings})
     return _I18N[lang][1]
 
 
@@ -546,15 +560,55 @@ def make_session(cfg, user):
     return base64.urlsafe_b64encode(f"{msg}|{sig}".encode()).decode()
 
 
-def check_session(cfg, token):
+SESSION_ACTIVE = {}  # Signatur der Sitzung -> letzte echte Bedienung (nur im Arbeitsspeicher)
+SESSION_LOCK = threading.Lock()
+
+
+def idle_limit(cfg):
+    try:
+        return max(0, int(cfg.get("security", "idle_minutes", "15") or 0)) * 60
+    except ValueError:
+        return 900
+
+
+def check_session(cfg, token, touch=False):
+    """Gültige Sitzung → Benutzername. Abgelaufen oder zu lange ohne Bedienung → None.
+    touch=True: echte Bedienung (Klick, Eingabe, Seitenaufruf) – automatische Aktualisierung zählt nicht."""
     try:
         user, exp, sig = base64.urlsafe_b64decode(token.encode()).decode().rsplit("|", 2)
         good = hmac.new(_session_key(cfg), f"{user}|{exp}".encode(), "sha256").hexdigest()
         ok = (hmac.compare_digest(sig, good) and int(exp) > time.time()
               and user == cfg.get("security", "web_user"))
-        return user if ok else None
+        if not ok:
+            return None
+        limit, now = idle_limit(cfg), time.time()
+        with SESSION_LOCK:
+            last = SESSION_ACTIVE.setdefault(sig, now)  # nach Neustart des Dienstes: ab jetzt zählen
+            if limit and now - last > limit:
+                SESSION_ACTIVE.pop(sig, None)
+                return None
+            if touch:
+                SESSION_ACTIVE[sig] = now
+            if len(SESSION_ACTIVE) > 500:
+                for k in sorted(SESSION_ACTIVE, key=SESSION_ACTIVE.get)[:100]:
+                    SESSION_ACTIVE.pop(k, None)
+        return user
     except Exception:
         return None
+
+
+def session_idle_left(cfg, token):
+    """Sekunden bis zur Abmeldung wegen Inaktivität (None = aus)."""
+    limit = idle_limit(cfg)
+    if not limit:
+        return None
+    try:
+        sig = base64.urlsafe_b64decode(token.encode()).decode().rsplit("|", 2)[2]
+    except Exception:
+        return None
+    with SESSION_LOCK:
+        last = SESSION_ACTIVE.get(sig, time.time())
+    return max(0, int(limit - (time.time() - last)))
 
 
 class LoginGuard:
@@ -1641,6 +1695,11 @@ class Stats:
         with self.lock:
             return sum(v.get("labels", 0) for v in self.data["days"].get(day, {}).values())
 
+    def today_by_printer(self):
+        day = datetime.date.today().isoformat()
+        with self.lock:
+            return {k: v.get("labels", 0) for k, v in self.data["days"].get(day, {}).items()}
+
 
 STATS = Stats()
 
@@ -2251,6 +2310,168 @@ def cached_printers(cfg, max_age=40):
 
 
 # --------------------------------------------------------------------------
+# Ampel (einfache Ansicht, Statusseite) und Logo
+# --------------------------------------------------------------------------
+
+def printer_light(p):
+    """Ampel eines Druckers: (Stufe ok/warn/bad, Bild, Hinweis für das Praxispersonal)."""
+    st = p.get("status", "")
+    t = f"{p.get('status_text', '')} {st}"
+    if st in ("Available", "Idle"):
+        return "ok", "ok", "Alles in Ordnung."
+    if st == "Printing":
+        return "ok", "ok", "Druckt gerade."
+    if "Papier leer" in t:
+        return "bad", "paper", "Neue Etikettenrolle einlegen und die Klappe schliessen. Wartende Etiketten druckt der Drucker danach selbst."
+    if "Druckkopf offen" in t:
+        return "bad", "head", "Klappe des Druckers schliessen."
+    if "Farbband leer" in t:
+        return "bad", "ribbon", "Neues Farbband einlegen."
+    if "Pausiert" in t:
+        return "bad", "pause", "Der Drucker ist pausiert – „Fortsetzen“ drücken."
+    if st in ("Unreachable", "Disabled"):
+        return "bad", "offline", "Drucker eingeschaltet? Netzwerk- bzw. USB-Kabel prüfen. Aufträge warten so lange in der Warteschlange."
+    return "warn", "error", "Der Drucker meldet eine Störung – Klappe, Etikettenrolle und Farbband prüfen."
+
+
+def printers_overview(cfg, max_age=15):
+    """Drucker mit Ampel, heutigen Etiketten, wartenden Aufträgen und letztem Druck."""
+    today = STATS.today_by_printer()
+    waiting = collections.Counter(i["printer"] for i in QUEUE.snapshot())
+    with JOBS_LOCK:
+        jobs = list(JOBS)
+    last = {}
+    for j in jobs:
+        if j.get("status") == "ok":
+            last.setdefault(j.get("printer"), j.get("time", ""))
+    out = []
+    for p in cached_printers(cfg, max_age=max_age):
+        light, illu, hint = printer_light(p)
+        out.append({**p, "light": light, "illu": illu, "hint": hint, "today": today.get(p["name"], 0),
+                    "waiting": waiting.get(p["name"], 0), "last_print": last.get(p["name"], "")})
+    return out
+
+
+LOGO_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true">'
+            '<rect width="64" height="64" rx="15" fill="#0f9488"/>'
+            '<path d="M14 13h36a3 3 0 0 1 3 3v34H14a3 3 0 0 1-3-3V16a3 3 0 0 1 3-3z" fill="#fff"/>'
+            '<path d="M44 50l9-9v9z" fill="#c7ece8"/>'
+            '<path d="M23 19h7v7h7v7h-7v7h-7v-7h-7v-7h7z" fill="#0f9488"/>'
+            '<g fill="#ff8c42"><rect x="40" y="20" width="2" height="14"/><rect x="43.5" y="20" width="1" height="14"/>'
+            '<rect x="46" y="20" width="2.4" height="14"/></g></svg>')
+LOGO_MAX = 512 * 1024
+
+
+def logo_path(cfg):
+    return os.path.join(cfg.config_dir, "logo")
+
+
+def logo_info(cfg):
+    t = cfg.get("general", "logo_type", "")
+    try:
+        return {"type": t, "v": int(os.path.getmtime(logo_path(cfg)))} if t else None
+    except OSError:
+        return None
+
+
+def sniff_image(b):
+    if b.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if b[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    head = b[:4096].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in head):
+        return "image/svg+xml"
+    return None
+
+
+def save_logo(cfg, blob):
+    if len(blob) > LOGO_MAX:
+        raise ValueError("Logo zu gross (max. 512 KB)")
+    t = sniff_image(blob)
+    if not t:
+        raise ValueError("Das Logo muss ein PNG-, JPG-, WebP- oder SVG-Bild sein")
+    if t == "image/svg+xml" and re.search(rb"<script|<foreignobject|\son\w+\s*=|javascript:", blob, re.I):
+        raise ValueError("Das SVG enthält Skripte – bitte als PNG speichern")
+    p = logo_path(cfg)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + ".tmp", "wb") as f:
+        f.write(blob)
+    os.replace(p + ".tmp", p)
+    own(p)
+    cfg.set("general", "logo_type", t)
+
+
+def remove_logo(cfg):
+    try:
+        os.remove(logo_path(cfg))
+    except FileNotFoundError:
+        pass
+    cfg.set("general", "logo_type", "")
+
+
+def brand_html(cfg):
+    """Logo oben links: eigenes Logo der Praxis oder das LinPrint-Logo."""
+    name = html.escape(cfg.get("general", "site_name", "").strip())
+    li = logo_info(cfg)
+    if li:
+        return (f'<span class="brand"><img src="/logo?v={li["v"]}" alt="{name or "Logo"}">'
+                + (f'<b class="bn">{name}</b>' if name else "") + "</span>")
+    return (f'<span class="brand">{LOGO_SVG}<b>Lin<span>Print</span></b>'
+            + (f"<small>{name}</small>" if name else "") + "</span>")
+
+
+ILLU = {  # Bilder für Hinweise (einfache Ansicht, Statusseite)
+    "ok": '<rect x="10" y="22" width="62" height="36" rx="7"/><path d="M10 34h62M28 58v9h26v-9"/>'
+          '<circle cx="80" cy="18" r="12" fill="#1a7f37" stroke="none"/><path d="M74.5 18l4 4 7-8" stroke="#fff"/>',
+    "paper": '<path d="M8 40h64v12a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7z"/><path d="M8 40 18 12h46l8 28" stroke-dasharray="5 5"/>'
+             '<circle cx="40" cy="24" r="9"/><circle cx="40" cy="24" r="3"/><path d="M84 12v24m-6-6 6 6 6-6" stroke="#d9480f"/>',
+    "head": '<path d="M8 40h64v12a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7z"/><path d="M8 40 20 10h44l8 30"/>'
+            '<path d="M80 8a26 26 0 0 1 6 30" stroke="#d9480f"/><path d="M79 33l7 6 4-8" stroke="#d9480f"/>',
+    "ribbon": '<circle cx="24" cy="34" r="13"/><circle cx="24" cy="34" r="4"/><circle cx="68" cy="34" r="13"/>'
+              '<circle cx="68" cy="34" r="4"/><path d="M24 21h44M24 47h44"/>',
+    "pause": '<rect x="10" y="22" width="62" height="36" rx="7"/><path d="M10 34h62M28 58v9h26v-9"/>'
+             '<circle cx="80" cy="18" r="12" fill="#cf222e" stroke="none"/><path d="M76 12v12M84 12v12" stroke="#fff"/>',
+    "offline": '<path d="M4 36h16"/><rect x="20" y="25" width="16" height="22" rx="3"/><path d="M36 30h9M36 42h9"/>'
+               '<path d="M60 25h10a7 7 0 0 1 7 7v8a7 7 0 0 1-7 7H60z"/><path d="M77 36h15"/>'
+               '<path d="M54 22l-5 9h7l-5 10" stroke="#cf222e"/>',
+    "error": '<rect x="10" y="22" width="62" height="36" rx="7"/><path d="M10 34h62M28 58v9h26v-9"/>'
+             '<path d="M80 4l13 23H67z" fill="#cf222e" stroke="none"/><path d="M80 11v8M80 23v.5" stroke="#fff"/>',
+}
+ILLU = {k: '<svg viewBox="0 0 96 72" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" '
+           'stroke-linejoin="round" aria-hidden="true">' + v + "</svg>" for k, v in ILLU.items()}
+
+STATUS_STRINGS = ["Bereit", "Achtung", "Druckt nicht", "Alles bereit", "Kein Drucker eingerichtet",
+                  "1 Drucker druckt nicht", "{0} Drucker drucken nicht", "Drucker brauchen Aufmerksamkeit",
+                  "Aufträge warten", "Drucker bereit", "Wartend", "Heute gedruckt", "Heute", "Zuletzt",
+                  "Testetikett", "Fortsetzen", "Gesendet", "Netzwerk", "USB", "Büro (CUPS)",
+                  "Aktualisiert {0}", "LinPrint ist nicht erreichbar – Anzeige vom {0}", "Vollbild",
+                  "Statusseite", "Bitte kurz warten und erneut versuchen.", "Alles in Ordnung.", "Druckt gerade."]
+
+
+class _ActionGuard:
+    """Statusseite: höchstens eine Aktion pro IP alle 5 Sekunden."""
+
+    def __init__(self):
+        self.lock, self.last = threading.Lock(), {}
+
+    def allow(self, ip):
+        now = time.time()
+        with self.lock:
+            if now - self.last.get(ip, 0) < 5:
+                return False
+            self.last[ip] = now
+            if len(self.last) > 500:
+                self.last = {k: v for k, v in self.last.items() if now - v < 60}
+            return True
+
+
+STATUS_GUARD = _ActionGuard()
+
+
+# --------------------------------------------------------------------------
 # Update über GitHub-Releases
 # --------------------------------------------------------------------------
 
@@ -2302,33 +2523,49 @@ def check_update(cfg):
     return UPDATE
 
 
-def apply_update(cfg):
+UPDATE_PROG = {"running": False, "pct": 0, "step": "", "steps": [], "error": "", "version": "", "target": "", "restart": False}
+UPDATE_LOCK = threading.Lock()
+
+
+def apply_update(cfg, report=None):
     if not UPDATE.get("available"):
         check_update(cfg)
     if not UPDATE.get("available"):
         raise PrintError(UPDATE.get("error") or f"LinPrint {VERSION} ist aktuell")
-    data = _http_get(UPDATE["url"])
-    if UPDATE.get("sha_url"):
-        expected = _http_get(UPDATE["sha_url"], limit=4096).decode("ascii", "replace").split()[0].lower()
-        if hashlib.sha256(data).hexdigest() != expected:
-            raise PrintError("Prüfsumme stimmt nicht – Update abgebrochen")
-    src = data.decode("utf-8")
-    compile(src, "linprint.py", "exec")  # Syntaxprüfung
-    m = re.search(r'^VERSION = "([^"]+)"', src, re.M)
-    if not m or m.group(1) != UPDATE["latest"]:
-        raise PrintError("Die heruntergeladene Datei passt nicht zur Release-Version")
-    target = os.path.join(cfg.root, "linprint.py")
-    if not os.path.exists(target):
-        target = SCRIPT_PATH
-    shutil.copy2(target, target + ".bak")
-    tmp = target + ".new"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.chmod(tmp, 0o755)
-    os.replace(tmp, target)
-    own(target)
-    log.warning("Update auf %s installiert (Sicherung: %s.bak)", m.group(1), target)
-    return m.group(1)
+    return install_release(cfg, {"tag": UPDATE["latest"], "url": UPDATE["url"], "sha_url": UPDATE.get("sha_url", "")},
+                           report=report)
+
+
+def start_update_job(cfg, user):
+    """Update im Hintergrund – die Weboberfläche fragt den Fortschritt über /ui/api/update/progress ab."""
+    with UPDATE_LOCK:
+        if UPDATE_PROG["running"]:
+            return False
+        UPDATE_PROG.update(running=True, pct=0, step="Update wird vorbereitet", steps=[], error="", version="",
+                           target=UPDATE.get("latest", ""), restart=False)
+
+    def rep(pct, step):
+        stage = "Herunterladen" if step.startswith("Herunterladen") else step
+        st = UPDATE_PROG["steps"]
+        if st and st[-1].split(" ")[0] == stage.split(" ")[0] and stage == "Herunterladen":
+            st[-1] = step
+        elif not st or st[-1] != step:
+            st.append(step)
+        UPDATE_PROG.update(pct=int(pct), step=step)
+
+    def run():
+        try:
+            new = apply_update(cfg, report=rep)
+            restart = restart_self_later(2.5)
+            rep(92 if restart else 100, "Dienst startet neu" if restart else "Installiert – bitte Dienst neu starten")
+            UPDATE_PROG.update(version=new, target=new, restart=restart)
+            log.warning("Update über die Weboberfläche ausgelöst (%s)", user)
+        except Exception as e:
+            UPDATE_PROG.update(error=str(e), step="Update fehlgeschlagen")
+        finally:
+            UPDATE_PROG["running"] = False
+    threading.Thread(target=run, daemon=True, name="update").start()
+    return True
 
 
 def restart_self_later(delay=1.5):
@@ -2348,7 +2585,7 @@ def restart_self_later(delay=1.5):
 # --------------------------------------------------------------------------
 
 BACKUP_FILES = ["linprint.ini", "stats.json", "audit.db", "config/printer.conf", "config/stations.json",
-                "config/https/server.crt", "config/https/server.key"]
+                "config/https/server.crt", "config/https/server.key", "config/logo"]
 
 
 def _openssl_crypt(data, password, decrypt):
@@ -3694,6 +3931,7 @@ ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/alerts": "SETTINGS_CHANGED", "/ui/api/capture": "SETTINGS_CHANGED",
     "/ui/api/queue": "QUEUE_ACTION", "/ui/api/backup": "BACKUP_CREATED",
     "/ui/api/restore": "BACKUP_RESTORED", "/ui/api/update": "UPDATE_INSTALLED",
+    "/ui/api/branding": "SETTINGS_CHANGED",
 }
 
 
@@ -3715,14 +3953,23 @@ class WebHandler(BaseHandler):
     def login_enabled(self):
         return self.cfg.getbool("security", "web_login")
 
-    def current_user(self):
-        if not self.login_enabled():
-            return "-"
+    def session_token(self):
         for part in self.headers.get("Cookie", "").split(";"):
             k, _, v = part.strip().partition("=")
             if k == "linprint_session":
-                return check_session(self.cfg, v)
-        return None
+                return v
+        return ""
+
+    def current_user(self, touch=None):
+        """touch: zählt dieser Aufruf als Bedienung? Standard: POST, Seitenaufruf oder Header X-LP-Active."""
+        if not self.login_enabled():
+            return "-"
+        v = self.session_token()
+        if not v:
+            return None
+        if touch is None:
+            touch = self.command == "POST" or self.headers.get("X-LP-Active") == "1" or not self.path.startswith("/ui/api/")
+        return check_session(self.cfg, v, touch)
 
     def cookie(self, value, max_age):
         return (f"linprint_session={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}"
@@ -3732,7 +3979,7 @@ class WebHandler(BaseHandler):
         origin = self.headers.get("Origin")
         return not origin or urlparse(origin).netloc == self.headers.get("Host", "")
 
-    def login_page(self, error="", code=200, lang=None, set_lang=False):
+    def login_page(self, error="", code=200, lang=None, set_lang=False, idle=False):
         lang = lang or self.ui_lang()
         t = lambda x: html.escape(tr(self.cfg, lang, x))
         configured = bool(self.cfg.get("security", "web_user") and self.cfg.get("security", "web_password_hash"))
@@ -3741,13 +3988,15 @@ class WebHandler(BaseHandler):
             '<br><code>sudo linprint passwd</code></p>')
         if not self.tls and self.cfg.getbool("network", "https_enabled"):
             notice += f'<p class="note warn">{t("Unverschlüsselte Verbindung – bitte HTTPS verwenden.")}</p>'
+        if idle:
+            notice += f'<p class="note">{t("Sie wurden nach längerer Inaktivität automatisch abgemeldet.")}</p>'
         langs = " · ".join(f'<a href="/login?lang={k}"{" class=on" if k == lang else ""}>{k.upper()}</a>' for k in UI_LANGS)
         page = (LOGIN_HTML.replace("{{error}}", f'<p class="err">{t(error)}</p>' if error else "")
                 .replace("{{notice}}", notice).replace("{{version}}", VERSION).replace("{{langs}}", langs)
                 .replace("{{lang}}", lang).replace("{{t_title}}", t("LinPrint – Anmelden"))
                 .replace("{{t_sub}}", t("{0} · Druckerverwaltung").replace("{0}", html.escape(socket.gethostname())))
                 .replace("{{t_user}}", t("Benutzername")).replace("{{t_pw}}", t("Passwort")).replace("{{t_login}}", t("Anmelden"))
-                .replace("{{disabled}}", "" if configured else "disabled"))
+                .replace("{{disabled}}", "" if configured else "disabled").replace("{{brand}}", brand_html(self.cfg)))
         extra = {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"}
         if set_lang:
             extra["Set-Cookie"] = (f"linprint_lang={lang}; Path=/; Max-Age=31536000; SameSite=Strict"
@@ -3766,8 +4015,13 @@ class WebHandler(BaseHandler):
         self.redirect(f"https://{host}:{self.cfg.get('network', 'web_port_https')}{self.path}")
         return True
 
+    PUBLIC = ("/favicon.svg", "/favicon.ico", "/logo", "/status", "/status/", "/status/api")
+
     def do_GET(self):
-        if self.route()[0] in ("/linprint.crt", "/cert"):  # öffentliches Zertifikat (ohne Schlüssel) zum Importieren
+        path, q = self.route()
+        if path in self.PUBLIC:  # ohne Login, auch über HTTP (Tablet am Empfang)
+            return self.public_get(path)
+        if path in ("/linprint.crt", "/cert"):  # öffentliches Zertifikat (ohne Schlüssel) zum Importieren
             try:
                 with open(self.cfg.cert_file, "rb") as f:
                     pem = f.read()
@@ -3777,12 +4031,11 @@ class WebHandler(BaseHandler):
                                   {"Content-Disposition": f'attachment; filename="linprint-{socket.gethostname()}.crt"'})
         if self.maybe_redirect_https():
             return
-        path, q = self.route()
         if path == "/login":
             if q.get("lang") in UI_LANGS:
                 return self.login_page(lang=q["lang"], set_lang=True)
             if not self.current_user() or not self.login_enabled():
-                return self.login_page()
+                return self.login_page(idle=q.get("idle") == "1")
             return self.redirect("/")
         if path == "/logout":
             return self.redirect("/login", self.cookie("", 0))
@@ -3793,10 +4046,13 @@ class WebHandler(BaseHandler):
             stale = "linprint_session=" in self.headers.get("Cookie", "")
             return self.redirect("/login", self.cookie("", 0) if stale else None)
         if path == "/":
-            return self.send_body(200, WEB_UI.encode("utf-8"), "text/html; charset=utf-8",
+            return self.send_body(200, WEB_UI.replace("{{brand}}", brand_html(self.cfg)).encode("utf-8"), "text/html; charset=utf-8",
                                   {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"})
         if path == "/ui/api/state":
             return self.send_json(self.state(user))
+        if path == "/ui/api/ping":
+            return self.send_json({"ok": True, "idle_left": session_idle_left(self.cfg, self.session_token()),
+                                   "idle_minutes": idle_limit(self.cfg) // 60})
         if path == "/ui/api/discover":
             return self.send_json(DISCOVERY.snapshot())
         if path == "/ui/api/drivers":
@@ -3819,6 +4075,8 @@ class WebHandler(BaseHandler):
             return self.send_json({"entries": read_audit(self.cfg, cat, 100)})
         if path == "/ui/api/usb":
             return self.send_json({"devices": usb_lp_devices()})
+        if path == "/ui/api/update/progress":
+            return self.send_json({**UPDATE_PROG, "current": VERSION})
         if path == "/ui/api/update":
             if q.get("check"):
                 check_update(self.cfg)
@@ -3840,6 +4098,8 @@ class WebHandler(BaseHandler):
         if not self.same_origin():
             return self.send_json({"ok": False, "error": "forbidden"}, 403)
         path, _ = self.route()
+        if path == "/status/api/action":
+            return self.status_action()
         if path == "/login":
             return self.handle_login()
         if path == "/logout":
@@ -3886,8 +4146,75 @@ class WebHandler(BaseHandler):
         time.sleep(1)
         self.login_page("Benutzername oder Passwort falsch.", 401)
 
+    def public_get(self, path):
+        sec = {"X-Content-Type-Options": "nosniff"}
+        if path in ("/favicon.svg", "/favicon.ico"):
+            return self.send_body(200, LOGO_SVG.encode(), "image/svg+xml", sec)
+        if path == "/logo":
+            li = logo_info(self.cfg)
+            data, ctype = LOGO_SVG.encode(), "image/svg+xml"
+            if li:
+                try:
+                    with open(logo_path(self.cfg), "rb") as f:
+                        data, ctype = f.read(), li["type"]
+                except OSError:
+                    pass
+            return self.send_body(200, data, ctype, {**sec, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
+        lang = self.ui_lang()
+        t = lambda x: tr(self.cfg, lang, x)
+        if not self.cfg.getbool("general", "status_page"):
+            if path == "/status/api":
+                return self.send_json({"ok": False, "error": "Statusseite ist ausgeschaltet"}, 404)
+            msg = html.escape(t("Die Statusseite ist ausgeschaltet."))
+            return self.send_body(404, f"<!DOCTYPE html><meta charset=utf-8><title>LinPrint</title><p>{msg}</p>".encode(),
+                                  "text/html; charset=utf-8", sec)
+        if path == "/status/api":
+            return self.send_json(self.status_data(lang))
+        page = (STATUS_HTML.replace("{{lang}}", lang).replace("{{brand}}", brand_html(self.cfg))
+                .replace("{{title}}", html.escape(self.cfg.get("general", "site_name", "").strip() or "LinPrint")
+                         + " – " + html.escape(t("Statusseite"))))
+        return self.send_body(200, page.encode("utf-8"), "text/html; charset=utf-8", {**sec, "X-Frame-Options": "DENY"})
+
+    def status_data(self, lang):
+        """Statusseite: nur Name, Art und Zustand – keine IPs, Inhalte oder Einstellungen."""
+        def t(x):
+            return ", ".join(tr(self.cfg, lang, part) for part in str(x).split(", ")) if x else x
+        printers = [{"name": p["name"], "kind": {"usb": "USB", "network": "Netzwerk"}.get(p["type"], "Büro (CUPS)"),
+                     "raw": p["type"] in ("usb", "network"), "light": p["light"], "illu": p["illu"],
+                     "hint": t(p["hint"]), "status_text": t(p.get("status_text", "")), "paused": "Pausiert" in p.get("status_text", ""),
+                     "today": p["today"], "waiting": p["waiting"], "last_print": p["last_print"]}
+                    for p in printers_overview(self.cfg)]
+        return {"name": self.cfg.get("general", "site_name", ""), "version": VERSION,
+                "time": datetime.datetime.now().isoformat(timespec="seconds"),
+                "actions": self.cfg.getbool("general", "status_actions"), "printers": printers,
+                "queue": len(QUEUE.snapshot()), "today": STATS.today_total(),
+                "t": {k: tr(self.cfg, lang, k) for k in STATUS_STRINGS}}
+
+    def status_action(self):
+        if not (self.cfg.getbool("general", "status_page") and self.cfg.getbool("general", "status_actions")):
+            return self.send_json({"ok": False, "error": "nicht erlaubt"}, 403)
+        if "application/json" not in self.headers.get("Content-Type", ""):
+            return self.send_json({"ok": False, "error": "forbidden"}, 403)
+        if not STATUS_GUARD.allow(self.client_ip):
+            return self.send_json({"ok": False, "error": tr(self.cfg, self.ui_lang(), "Bitte kurz warten und erneut versuchen.")}, 429)
+        try:
+            data = json.loads(self.read_body().decode("utf-8") or "{}")
+            name, action, who = str(data.get("name", "")), data.get("action"), f"status:{self.client_ip}"
+            p = get_raw(self.cfg, name)
+            if action == "test":
+                job = print_document(self.cfg, make_test_zpl(name), kind="zpl", printer=name, source="status", user=who)
+                return self.send_json({"ok": True, "job": {"status": job["status"]}})
+            if action == "resume":
+                zebra_action(p, "resume")
+                STATUS_CACHE["time"] = 0
+                log_audit(self.cfg, who, "ADMIN", "PRINTER_UPDATED", {"printer": name, "action": "resume", "via": "status"})
+                return self.send_json({"ok": True})
+            return self.send_json({"ok": False, "error": "unbekannte Aktion"}, 400)
+        except (ValueError, OSError, PrintError, json.JSONDecodeError) as e:
+            return self.send_json({"ok": False, "error": str(e)}, 400)
+
     def state(self, user):
-        printers = cached_printers(self.cfg, max_age=15)
+        printers = printers_overview(self.cfg)
         raw = [p for p in printers if p["type"] in ("network", "usb")]
         lang = self.ui_lang()
         i18n = load_i18n(self.cfg, lang)
@@ -3921,7 +4248,12 @@ class WebHandler(BaseHandler):
                 "storage": storage_text(self.cfg)[0],
                 "hold_on_problem": self.cfg.getbool("queue", "hold_on_problem"),
                 "default_view": self.cfg.get("general", "default_view", "auto"),
+                "branding": {"site_name": self.cfg.get("general", "site_name", ""), "logo": bool(logo_info(self.cfg)),
+                             "status_page": self.cfg.getbool("general", "status_page"),
+                             "status_actions": self.cfg.getbool("general", "status_actions")},
                 "lang": lang, "langs": UI_LANGS, "i18n": i18n, "jobs": jobs,
+                "idle_left": session_idle_left(self.cfg, self.session_token()) if self.login_enabled() else None,
+                "idle_minutes": idle_limit(self.cfg) // 60,
                 "single": single_printer_info(self.cfg, raw[0]) if len(raw) == 1 else None}
 
     def _set_default(self, name, which):
@@ -4067,9 +4399,12 @@ class WebHandler(BaseHandler):
             manifest, restored = restore_backup(self.cfg, blob, str(data.get("password") or ""))
             result.update(manifest=manifest, restored=restored, restart=restart_self_later())
         elif path == "/ui/api/update":
-            result["version"] = apply_update(self.cfg)
-            result["restart"] = restart_self_later()
-            log.warning("Update über die Weboberfläche ausgelöst (%s)", user)
+            if not UPDATE.get("available"):
+                check_update(self.cfg)
+            if not UPDATE.get("available"):
+                raise PrintError(UPDATE.get("error") or f"LinPrint {VERSION} ist aktuell")
+            result["started"] = start_update_job(self.cfg, user)
+            result["target"] = UPDATE.get("latest", "")
         elif path == "/ui/api/zebra/action":
             zebra_action(get_raw(self.cfg, data.get("name", "")), data.get("action", ""))
         elif path == "/ui/api/zebra/settings":
@@ -4078,6 +4413,18 @@ class WebHandler(BaseHandler):
         elif path == "/ui/api/zebra/send":
             result["reply"] = zebra_send(get_raw(self.cfg, data.get("name", "")), str(data.get("zpl", "")))
             log.info("ZPL-Konsole: %d Zeichen an %s (%s)", len(str(data.get("zpl", ""))), data.get("name"), user)
+        elif path == "/ui/api/branding":
+            if "site_name" in data:
+                name = re.sub(r"[\x00-\x1f\x7f]", "", str(data.get("site_name") or "")).strip()[:60]
+                self.cfg.set("general", "site_name", name)
+            if data.get("remove_logo"):
+                remove_logo(self.cfg)
+            if data.get("logo_data"):
+                save_logo(self.cfg, base64.b64decode(str(data["logo_data"]), validate=True))
+            for k in ("status_page", "status_actions"):
+                if k in data:
+                    self.cfg.set("general", k, "true" if data[k] else "false")
+            self.cfg.save()
         elif path == "/ui/api/test":
             printer, kind = data.get("printer"), data.get("type", "pdf")
             if kind == "zpl":
@@ -4093,26 +4440,126 @@ class WebHandler(BaseHandler):
 
 
 CSS = r"""
-:root{--bg:#f4f5f7;--card:#fff;--ink:#1d2430;--mute:#6a7385;--line:#e3e6eb;--acc:#d9480f;--acc2:#1d2430;--ok:#1a7f37;--bad:#cf222e;--warn:#9a6700;
- --soft:#eef1f5;--okbg:#dafbe1;--badbg:#ffebe9;--warnbg:#fff4d6;--warnink:#6b4c00;--accbg:#fff0e6;--head:#1d2430;--shadow:rgba(0,0,0,.25);color-scheme:light}
-:root[data-theme=dark]{--bg:#0f1318;--card:#171c23;--ink:#e3e8ef;--mute:#8d97a8;--line:#2a313c;--acc:#ff7a33;--ok:#3fb950;--bad:#f85149;--warn:#d29922;
- --soft:#222934;--okbg:#12301c;--badbg:#3a1618;--warnbg:#33290f;--warnink:#e3b341;--accbg:#3a2316;--head:#0a0d11;--shadow:rgba(0,0,0,.6);color-scheme:dark}
-@media(prefers-color-scheme:dark){:root[data-theme=auto]{--bg:#0f1318;--card:#171c23;--ink:#e3e8ef;--mute:#8d97a8;--line:#2a313c;--acc:#ff7a33;--ok:#3fb950;--bad:#f85149;--warn:#d29922;
- --soft:#222934;--okbg:#12301c;--badbg:#3a1618;--warnbg:#33290f;--warnink:#e3b341;--accbg:#3a2316;--head:#0a0d11;--shadow:rgba(0,0,0,.6);color-scheme:dark}}
+:root{--bg:#e8ecf0;--card:#fff;--ink:#141a24;--mute:#4f5868;--line:#b8c1cc;--field:#7d8796;--acc:#0f766e;--onacc:#fff;--acc2:#1d2430;--ok:#16702f;--bad:#c01f2a;--warn:#7d5400;
+ --soft:#e4e9ef;--okbg:#d3f5dc;--badbg:#ffe3e0;--warnbg:#fff0c7;--warnink:#5c4000;--accbg:#d7f3ef;--head:#1d2430;--shadow:rgba(0,0,0,.25);color-scheme:light}
+:root[data-theme=dark]{--bg:#0f1318;--card:#171c23;--ink:#e3e8ef;--mute:#8d97a8;--line:#2a313c;--acc:#2dd4bf;--onacc:#062a26;--ok:#3fb950;--bad:#f85149;--warn:#d29922;
+ --soft:#222934;--okbg:#12301c;--badbg:#3a1618;--warnbg:#33290f;--warnink:#e3b341;--accbg:#0f302c;--head:#0a0d11;--shadow:rgba(0,0,0,.6);color-scheme:dark}
+@media(prefers-color-scheme:dark){:root[data-theme=auto]{--bg:#0f1318;--card:#171c23;--ink:#e3e8ef;--mute:#8d97a8;--line:#2a313c;--acc:#2dd4bf;--onacc:#062a26;--ok:#3fb950;--bad:#f85149;--warn:#d29922;
+ --soft:#222934;--okbg:#12301c;--badbg:#3a1618;--warnbg:#33290f;--warnink:#e3b341;--accbg:#0f302c;--head:#0a0d11;--shadow:rgba(0,0,0,.6);color-scheme:dark}}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-button{font:inherit;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:5px 11px;cursor:pointer;color:var(--ink)}
-button:hover{border-color:var(--acc);color:var(--acc)}button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+button{font:inherit;border:1px solid var(--field,var(--line));background:var(--card);border-radius:6px;padding:5px 11px;cursor:pointer;color:var(--ink)}
+button:hover{border-color:var(--acc);color:var(--acc)}button.pri{background:var(--acc);color:var(--onacc);border-color:var(--acc)}
+.idle-warn{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;background:var(--card);color:var(--ink);border:2px solid var(--acc);
+ border-radius:12px;box-shadow:0 8px 30px var(--shadow);padding:16px 22px;display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center;max-width:92vw}
+.idle-warn[hidden]{display:none}#idle-sec{color:var(--acc);font-size:1.15em}
 button.pri:hover{filter:brightness(1.08);color:#fff}button.del:hover{border-color:var(--bad);color:var(--bad)}button:disabled{opacity:.5;cursor:default}
-input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--field,var(--line));border-radius:6px;background:var(--card);color:var(--ink)}
 code{background:var(--soft);padding:1px 5px;border-radius:4px}
+.brand{display:inline-flex;align-items:center;gap:10px;vertical-align:middle}.brand svg{width:30px;height:30px;flex:none}
+.brand b{font-weight:700}.brand b span{color:#2dd4bf}
+.brand img{max-height:38px;max-width:200px;object-fit:contain;background:#fff;border-radius:6px;padding:3px 6px}
+.brand small{font-size:.68em;font-weight:500;opacity:.8;padding-left:10px;border-left:1px solid currentColor}
 """
 THEME_JS = r"""<script>(function(){var t="auto";try{t=localStorage.getItem("lp-theme")||"auto"}catch(e){}document.documentElement.dataset.theme=t})()</script>"""
 
+AMPEL_CSS = r"""
+.sum{display:flex;align-items:center;gap:18px;padding:14px 18px;border-radius:12px;background:var(--card);border:1px solid var(--line);border-left:8px solid var(--ok)}
+.sum.warn{border-left-color:var(--warn)}.sum.bad{border-left-color:var(--bad)}.sum-b{min-width:0}
+.lamp3{display:flex;flex-direction:column;gap:5px;background:#1d2430;padding:7px;border-radius:14px;flex:none}
+.lamp3 i{width:20px;height:20px;border-radius:50%;background:#3a4456;display:block}
+.lamp3.bad i.r{background:#ff4b4b;box-shadow:0 0 12px #ff4b4b}.lamp3.warn i.y{background:#ffc531;box-shadow:0 0 12px #ffc531}
+.lamp3.ok i.g{background:#2fd158;box-shadow:0 0 12px #2fd158}
+.sum-t{font-size:clamp(18px,2.4vw,26px);font-weight:800;line-height:1.2}
+.tiles{display:flex;flex-direction:column;gap:12px}
+.band{border-radius:12px;padding:14px 22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;color:#fff;background:#16702f}
+.band.bad{background:#c01f2a}.band.warn{background:#8a5a00}.band-t{font-size:20px;font-weight:700}
+.band-f{margin-left:auto;display:flex;gap:18px;font-size:15px;opacity:.95;flex-wrap:wrap}.band-f b{font-weight:700}
+.prow{background:var(--card);border:1px solid var(--line);border-left:10px solid var(--ok);border-radius:12px;display:grid;
+ grid-template-columns:48px minmax(180px,1.1fr) minmax(200px,1.6fr) auto auto;align-items:center;gap:22px;padding:16px 22px}
+.prow.bad{border-left-color:var(--bad);background:color-mix(in srgb,var(--badbg) 45%,var(--card))}.prow.warn{border-left-color:var(--warn)}
+.pdot{width:36px;height:36px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 7px var(--okbg)}
+.pdot.bad{background:var(--bad);box-shadow:0 0 0 7px var(--badbg)}.pdot.warn{background:var(--warn);box-shadow:0 0 0 7px var(--warnbg)}
+.pn{font-size:13px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+.ps{font-size:28px;font-weight:800;line-height:1.1;color:var(--ok)}.bad .ps{color:var(--bad)}.warn .ps{color:var(--warn)}.psub{font-size:14px;color:var(--mute)}
+.phint{display:flex;gap:14px;align-items:center;font-size:15px}.phint svg{width:72px;height:auto;flex:none;color:var(--bad)}.warn .phint svg{color:var(--warn)}.ok .phint{color:var(--mute)}
+.pkpi{display:flex;gap:22px}.pkpi div{text-align:center;min-width:52px}.pkpi b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.pkpi span{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}.pacts{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:900px){.prow{grid-template-columns:40px 1fr;gap:12px 16px}.phint,.pkpi,.pacts{grid-column:1/-1}.pdot{width:28px;height:28px}.ps{font-size:24px}}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;border-top:6px solid var(--ok)}
+.tile.warn{border-top-color:var(--warn)}.tile.bad{border-top-color:var(--bad)}
+.tile .th{display:flex;align-items:center;gap:8px}.tile .nm{font-size:16px;font-weight:700;flex:1;min-width:0;overflow-wrap:anywhere}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--ok);flex:none;box-shadow:0 0 0 4px var(--okbg)}
+.dot.warn{background:var(--warn);box-shadow:0 0 0 4px var(--warnbg)}.dot.bad{background:var(--bad);box-shadow:0 0 0 4px var(--badbg)}
+
+.big{font-size:clamp(20px,2.2vw,26px);font-weight:800;color:var(--ok);line-height:1.15}.big.warn{color:var(--warn)}.big.bad{color:var(--bad)}
+.stt{font-size:13px;color:var(--mute)}
+.help{display:flex;gap:12px;align-items:center;background:var(--soft);border-radius:8px;padding:8px 10px}
+.help svg{width:84px;height:63px;flex:none;color:var(--ink)}.tile .hint{font-size:13.5px;color:var(--ink);margin:0}
+.facts{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--mute)}.facts b{color:var(--ink);font-weight:700}
+.tile .acts{margin-top:auto;display:flex;flex-wrap:wrap;gap:6px}.tile .acts button{padding:9px 14px;font-size:14px}
+.tile .badge{margin-left:0;display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:var(--soft);color:var(--mute)}
+"""
+
+AMPEL_JS = r"""
+const LT={ok:"Bereit",warn:"Achtung",bad:"Druckt nicht"};
+const hhmm=s=>s?String(s).slice(11,16):"–";
+const LORD={bad:0,warn:1,ok:2};
+function sortPs(ps){return ps.slice().sort((a,b)=>(LORD[a.light||"warn"]-LORD[b.light||"warn"])||String(a.name).localeCompare(String(b.name)))}
+function sumHTML(ps,queue,today,tx,extra){const bad=ps.filter(p=>p.light==="bad").length,warn=ps.filter(p=>p.light==="warn").length;
+ const lvl=!ps.length?"warn":bad?"bad":(warn||queue)?"warn":"ok",n=ps.length;
+ const title=!n?tx("Kein Drucker eingerichtet"):bad?(n===1?tx("Drucker druckt nicht"):tx(bad===1?"{0} von {1} Druckern druckt nicht":"{0} von {1} Druckern drucken nicht").replace("{0}",bad).replace("{1}",n))
+  :warn?tx("Drucker brauchen Aufmerksamkeit"):queue?tx("Aufträge warten"):n===1?tx("Drucker ist bereit"):tx("Alle Drucker bereit");
+ const ic=lvl==="ok"?"✓":"⚠";
+ return `<div class="band ${lvl}" role="status"><span class="band-t">${ic} ${esc(title)}</span><span class="band-f"><span>${esc(tx("Heute gedruckt"))} <b>${today}</b></span><span>${esc(tx("Wartend"))} <b>${queue}</b></span>${extra||""}</span></div>`}
+function tileHTML(p,tx,acts){const l=p.light||"warn",sub=p.status_text&&p.status_text!==tx(LT[l])?p.status_text:tx(p.kind||"");
+ return `<div class="prow ${l}"><span class="pdot ${l}"></span><div class="pname"><div class="pn">${esc(p.name)}</div><div class="ps">${esc(tx(LT[l]))}</div><div class="psub">${esc(sub)}</div></div>
+ <div class="phint">${l==="ok"?"":(ILLU[p.illu]||"")}<span>${esc(p.hint||"")}</span></div>
+ <div class="pkpi"><div><b>${p.today||0}</b><span>${esc(tx("Heute"))}</span></div><div><b>${p.waiting||0}</b><span>${esc(tx("Wartend"))}</span></div><div><b>${hhmm(p.last_print)}</b><span>${esc(tx("Zuletzt"))}</span></div></div>
+ ${acts?`<div class="pacts">${acts}</div>`:""}</div>`}
+"""
+
+STATUS_HTML = r"""<!DOCTYPE html><html lang="{{lang}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/favicon.svg"><title>{{title}}</title>""" + THEME_JS + r"""<style>""" + CSS + AMPEL_CSS + r"""
+header{background:var(--head);color:#fff;padding:12px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header h1{margin:0;font-size:20px}
+header .right{margin-left:auto;display:flex;gap:12px;align-items:center;color:#aab3c2;font-size:13px}
+header button{background:transparent;color:#fff;border-color:#3a4456}header button:hover{color:#2dd4bf;border-color:#2dd4bf}
+.clock{font-size:24px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums}
+main{max-width:1400px;margin:16px auto;padding:0 14px;display:grid;gap:14px}
+.off{background:var(--badbg);color:var(--bad);border-radius:8px;padding:10px 14px;font-weight:600;display:none}
+footer{text-align:center;color:var(--mute);font-size:12px;padding:6px 0 20px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;padding:10px 16px;border-radius:8px;color:#fff;display:none;z-index:10;max-width:90vw}
+@media(max-width:600px){header{padding:10px 12px}.clock{font-size:18px}#upd{display:none}main{padding:0 8px;margin:10px auto}}
+</style></head><body>
+<header><h1>{{brand}}</h1><div class="right"><span id="upd"></span><span class="clock" id="clock"></span></div></header>
+<main><div class="off" id="off"></div><div id="sum"></div><div id="tiles" class="tiles"></div></main>
+<footer>LinPrint <span id="ver"></span></footer><div id="toast"></div>
+<script>const ILLU=""" + json.dumps(ILLU) + r""";
+const $=id=>document.getElementById(id);let D=null,LAST=0,V0="";
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const J=v=>esc(JSON.stringify(v));const T=k=>(D&&D.t&&D.t[k])||k;
+const hm=(d,s)=>d.toLocaleTimeString(document.documentElement.lang||"de",s?{hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}:{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+""" + AMPEL_JS + r"""
+function toast(m,ok=true){const e=$("toast");e.textContent=m;e.style.background=ok?"#1a7f37":"#cf222e";e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",4000)}
+function tick(){$("clock").textContent=hm(new Date())}
+function render(){const ps=sortPs(D.printers);$("sum").innerHTML=sumHTML(ps,D.queue,D.today,T);
+ $("tiles").innerHTML=ps.map(p=>{let a="";if(D.actions&&p.raw){a=`<button class="pri" onclick='doAct(${J(p.name)},"test")'>${esc(T("Testetikett"))}</button>`;
+  if(p.paused)a+=`<button onclick='doAct(${J(p.name)},"resume")'>${esc(T("Fortsetzen"))}</button>`}return tileHTML(p,T,a)}).join("");
+ $("ver").textContent="v"+D.version}
+async function refresh(){try{const r=await fetch("/status/api",{cache:"no-store"});if(!r.ok)throw new Error(r.status);D=await r.json();LAST=Date.now();
+  if(V0&&V0!==D.version)return location.reload();V0=D.version;$("off").style.display="none";render();
+  $("upd").textContent=T("Aktualisiert {0}").replace("{0}",hm(new Date(),1))}
+ catch(e){if(D){$("off").textContent=T("LinPrint ist nicht erreichbar – Anzeige vom {0}").replace("{0}",hm(new Date(LAST)));$("off").style.display="block"}}}
+async function doAct(name,action){try{const r=await fetch("/status/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,action})});
+ const j=await r.json().catch(()=>({}));if(!r.ok||j.ok===false)throw new Error(j.error||r.statusText);toast(T("Gesendet"));setTimeout(refresh,1500)}catch(e){toast(e.message,false)}}
+tick();setInterval(tick,5000);refresh();setInterval(refresh,10000);
+</script></body></html>"""
+
 LOGIN_HTML = r"""<!DOCTYPE html><html lang="{{lang}}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{{t_title}}</title>""" + THEME_JS + r"""<style>""" + CSS + r"""
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/favicon.svg"><title>{{t_title}}</title>""" + THEME_JS + r"""<style>""" + CSS + r"""
 body{display:flex;min-height:100vh;align-items:center;justify-content:center;background:var(--head)}
 .box{background:var(--card);border-radius:12px;padding:30px 32px;width:min(380px,92vw);box-shadow:0 20px 50px rgba(0,0,0,.35)}
-h1{margin:0;font-size:22px}h1 span{color:var(--acc)}.sub{color:var(--mute);font-size:13px;margin:4px 0 22px}
+h1{margin:0;font-size:22px}h1 .brand b span{color:var(--acc)}.sub{color:var(--mute);font-size:13px;margin:4px 0 22px}
 label{display:block;font-size:12px;color:var(--mute);margin:0 0 4px}input{width:100%;margin-bottom:14px}
 button{width:100%;padding:10px}.err{background:var(--badbg);color:var(--bad);padding:8px 10px;border-radius:6px;font-size:13px}
 .note{background:var(--warnbg);color:var(--warnink);padding:8px 10px;border-radius:6px;font-size:13px}.note.warn{background:var(--soft);color:var(--mute)}
@@ -4120,7 +4567,7 @@ button{width:100%;padding:10px}.err{background:var(--badbg);color:var(--bad);pad
 .langs{margin-top:10px;font-size:12px;text-align:center;color:var(--mute)}.langs a{color:var(--mute);text-decoration:none;padding:2px 4px}
 .langs a.on{color:var(--acc);font-weight:700}
 </style></head><body><form class="box" method="post" action="/login">
-<h1>Lin<span>Print</span></h1><div class="sub">{{t_sub}}</div>
+<h1>{{brand}}</h1><div class="sub">{{t_sub}}</div>
 {{error}}{{notice}}
 <label for="u">{{t_user}}</label><input id="u" name="user" autocomplete="username" autofocus required {{disabled}}>
 <label for="p">{{t_pw}}</label><input id="p" name="password" type="password" autocomplete="current-password" required {{disabled}}>
@@ -4130,16 +4577,16 @@ button{width:100%;padding:10px}.err{background:var(--badbg);color:var(--bad);pad
 
 WEB_UI = r"""<!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LinPrint – Druckerverwaltung</title>""" + THEME_JS + r"""
-<style>""" + CSS + r"""
+<link rel="icon" href="/favicon.svg"><title>LinPrint – Druckerverwaltung</title>""" + THEME_JS + r"""
+<style>""" + CSS + AMPEL_CSS + r"""
 header{background:var(--head);color:#fff;padding:12px 24px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-header h1{font-size:19px;margin:0;font-weight:700}header h1 span{color:#ff8c42}
+header h1{font-size:19px;margin:0;font-weight:700}
 .chip{font-size:12px;padding:2px 9px;border-radius:10px;background:#2d3646;color:#cfd6e0}.chip.ok{background:#1a7f37;color:#fff}.chip.bad{background:#cf222e;color:#fff}
 .chip.upd{background:#ff8c42;color:#1d2430;cursor:pointer;border:none}.chip.q{background:#9a6700;color:#fff}
 header .right{margin-left:auto;display:flex;gap:10px;align-items:center;font-size:13px;color:#aab3c2}
-header button,header select{background:transparent;color:#fff;border-color:#3a4456}header select{padding:4px 6px;border-radius:6px}header select option{color:#1d2430}header button:hover{color:#ff8c42;border-color:#ff8c42}
+header button,header select{background:transparent;color:#fff;border-color:#3a4456}header select{padding:4px 6px;border-radius:6px}header select option{color:#1d2430}header button:hover{color:#2dd4bf;border-color:#2dd4bf}
 main{max-width:1150px;margin:20px auto;padding:0 16px;display:grid;gap:16px}main>*,.grid2>*{min-width:0}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px;box-shadow:0 1px 3px rgba(20,26,36,.08)}
 .card h2{font-size:15px;margin:0 0 12px;display:flex;align-items:center;gap:10px}.sp{flex:1}
 .tw{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
 th{font-size:12px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
@@ -4158,7 +4605,7 @@ dialog::backdrop{background:rgba(15,20,25,.5)}dialog h3{margin:0;padding:16px 20
 .form{padding:16px 20px;display:grid;gap:12px;max-height:72vh;overflow:auto}.form .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .form input,.form select,.form textarea{width:100%}.foot{padding:12px 20px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg label{flex:1;flex-direction:row!important;align-items:center;justify-content:center;gap:6px;padding:8px;cursor:pointer;color:var(--ink)!important;font-size:13px!important}
-.seg input{width:auto}.seg label+label{border-left:1px solid var(--line)}.hint{font-size:12px;color:var(--mute);margin:0}
+.seg input{width:auto}.btns{display:inline-flex;gap:8px;flex-wrap:wrap}.updprog{margin-top:14px;border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--soft)}.updprog.ok{border-color:var(--ok)}.updprog.bad{border-color:var(--bad)}.up-h{display:flex;justify-content:space-between;gap:12px;margin-bottom:8px}.up-h span{font-variant-numeric:tabular-nums;font-weight:700;color:var(--acc)}.up-bar{height:14px;background:var(--card);border:1px solid var(--line);border-radius:7px;overflow:hidden}.up-bar div{height:100%;width:0;background:var(--acc);transition:width .35s}.updprog.ok .up-bar div{background:var(--ok)}.updprog.bad .up-bar div{background:var(--bad)}.up-s{margin-top:8px;color:var(--mute);line-height:1.6}.illu-s{flex:none;width:150px}.big.lt-ok{color:var(--ok)!important}.big.lt-warn{color:var(--warn)!important}.big.lt-bad{color:var(--bad)!important}.illu-s svg{width:150px;height:auto;display:block}.seg label+label{border-left:1px solid var(--line)}.hint{font-size:12px;color:var(--mute);margin:0}
 .alert{background:var(--warnbg);color:var(--warnink);border-radius:6px;padding:8px 10px;font-size:13px}.alert.bad{background:var(--badbg);color:var(--bad)}.alert.ok{background:var(--okbg);color:var(--ok)}
 .spark{display:flex;align-items:flex-end;gap:2px;height:30px;min-width:140px}.spark i{flex:1;background:var(--acc);opacity:.85;border-radius:2px 2px 0 0;min-height:1px}
 .spark i.z{background:var(--line);opacity:1}.num{text-align:right;font-variant-numeric:tabular-nums}.meter{height:6px;background:var(--soft);border-radius:3px;overflow:hidden;margin-top:4px}
@@ -4185,11 +4632,6 @@ footer{text-align:center;color:var(--mute);font-size:12px;padding:10px 0 24px}
 .hlab{display:flex;gap:2px;font-size:10px;color:var(--mute)}.hlab span{flex:1;text-align:center}
 /* ---- Einfache Ansicht ---- */
 body.simple .adv{display:none!important}body:not(.simple) .simple-only{display:none!important}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
-.tile{border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;border-left:6px solid var(--ok)}
-.tile.warn{border-left-color:var(--warn)}.tile.bad{border-left-color:var(--bad)}
-.tile .nm{font-size:16px;font-weight:700}.tile .stt{font-size:20px;font-weight:700}.tile .hint{font-size:13px;color:var(--mute);margin:0}
-.tile .acts button{padding:9px 14px;font-size:14px}
 /* ---- Einzeldrucker (nur ein Etikettendrucker – die meisten Praxen) ---- */
 .one{display:grid;gap:16px}.hero{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
 .lamp{width:76px;height:76px;border-radius:50%;flex:none;background:var(--ok);box-shadow:0 0 0 8px var(--okbg)}
@@ -4208,6 +4650,10 @@ a.btn{display:inline-flex;align-items:center;border:1px solid var(--line);color:
 .setup{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-top:10px}
 .setup button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:12px 14px;border-radius:8px;height:100%}
 .setup button b{font-size:14px}.setup button span{font-size:12px;color:var(--mute);font-weight:400}.meta a{color:var(--acc)}
+.mine{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}.big-btn{padding:11px 16px!important;font-size:15px}
+.pers{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}.pers>.form{flex:1;min-width:260px}
+.logo-prev{width:170px;height:96px;border:1px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;background:#fff;padding:10px}
+.logo-prev img,.logo-prev svg{max-width:100%;max-height:100%}label.chk{flex-direction:row!important;align-items:center;gap:8px;color:var(--ink)!important;font-size:13px!important}label.chk input{width:auto!important}
 header .mode{font-weight:600}
 /* ---- Tablet ---- */
 @media(max-width:1000px){td.act button,td.act select{margin:2px 0}.card h2{flex-wrap:wrap}}
@@ -4230,7 +4676,7 @@ header .mode{font-weight:600}
  button,select,input{min-height:36px}
 }
 </style></head><body>
-<header><h1>Lin<span>Print</span></h1><span class="chip" id="svc-chip">…</span><span class="chip q" id="q-chip" style="display:none"></span>
+<header><h1>{{brand}}</h1><span class="chip" id="svc-chip">…</span><span class="chip q" id="q-chip" style="display:none"></span>
  <button class="chip upd" id="upd-chip" style="display:none" onclick="openUpdate()"></button>
  <div class="right"><span id="meta"></span><button class="mode" id="b-mode" onclick="toggleMode()" title="Einfache oder erweiterte Ansicht"></button><select id="b-lang" onchange="setLang(this.value)" title="Sprache"></select><button id="b-theme" onclick="cycleTheme()" title="Darstellung: automatisch / hell / dunkel"></button><button id="b-acc" onclick="openAccount()">Konto</button><button id="b-out" onclick="location='/logout'">Abmelden</button></div></header>
 <nav id="side" aria-label="Navigation"></nav>
@@ -4247,10 +4693,12 @@ header .mode{font-weight:600}
  <section class="card" id="q-card" style="display:none"><h2><span>Warteschlange</span><span class="badge warn" id="q-count"></span><span class="sp"></span>
   <button onclick='qAct({action:"retry"})'>Alle jetzt senden</button><button class="del" onclick='if(confirm("Alle wartenden Aufträge löschen?"))qAct({action:"clear"})'>Alle löschen</button></h2>
   <p class="hint" id="q-hint"></p><div id="queue"></div></section>
- <section class="card simple-only" id="simple-card"><h2><span id="simple-title">Drucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="simple"></div><div id="simple-search"></div></section>
+ <section class="card simple-only" id="simple-card"><h2><span id="simple-title">Übersicht</span><span class="sp"></span><a class="small" id="st-link" href="/status" target="_blank" rel="noopener">Statusseite ↗</a><button onclick="load()">↻</button></h2>
+  <div id="sum"></div><div id="simple"></div><div id="simple-search"></div></section>
  <section class="card simple-only" id="simple-setup" style="display:none"><h2>Einrichtung</h2>
   <p class="hint">Das Wichtigste für eine Praxis mit einem Etikettendrucker. Alles Weitere unter „Ansicht: Erweitert“ (oben rechts).</p>
   <div class="setup" id="setup-btns"></div></section>
+ <section class="card simple-only" id="recent-card"><h2>Letzte Drucke</h2><div id="recent"></div></section>
  <section class="card adv" id="raw-card"><h2><span data-t="raw">Zebra- und Etikettendrucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="raw"></div></section>
  <section class="card adv" id="search-card"><h2 data-t="search">Drucker suchen</h2>
   <div class="row">
@@ -4277,7 +4725,7 @@ header .mode{font-weight:600}
   <h4 style="margin-top:14px">Zuletzt gesehene PCs</h4><div id="clients"></div>
   <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="fallback" onchange='act(()=>api("/ui/api/stations/fallback",{on:this.checked}),"Gespeichert")'>
    Unbekannter Druckername → Drucker des Arbeitsplatzes bzw. Standarddrucker verwenden (statt Fehlermeldung)</label></section>
- <section class="card adv" id="stats-card"><h2><span>Statistik</span><span class="seg" style="display:inline-flex"><button class="sv pri" data-v="printer">Drucker</button><button class="sv" data-v="client">Arbeitsplätze / PCs</button></span>
+ <section class="card adv" id="stats-card"><h2><span>Statistik</span><span class="btns"><button class="sv pri" data-v="printer">Drucker</button><button class="sv" data-v="client">Arbeitsplätze / PCs</button></span>
   <span class="sp"></span><span class="small" id="st-since"></span><button onclick="loadStats()">↻</button></h2>
   <div class="row" id="st-filter" style="display:none;margin-bottom:10px"><label>Drucker<select id="st-printer" onchange="loadStats()"></select></label>
    <label>Zeitraum<select id="st-days" onchange="loadStats()"><option value="1">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="365">1 Jahr</option><option value="0">Gesamt</option></select></label>
@@ -4286,7 +4734,7 @@ header .mode{font-weight:600}
  <section class="card adv" id="tls-card"><h2><span>HTTPS-Zertifikat &amp; Browser</span><span class="sp"></span><a class="small" href="/linprint.crt">Zertifikat herunterladen</a><button onclick="loadStats()">↻</button></h2>
   <p class="hint">Welche PCs/Browser dem LinPrint-Zertifikat vertrauen (seit Dienststart). „Warnung weggeklickt“ oder „abgelehnt“: Zertifikat auf dem PC importieren – Anleitung in der Konsole: <code>linprint cert</code></p>
   <div id="tls"></div></section>
- <section class="card" id="jobs-card"><h2 data-t="jobs">Letzte Druckaufträge</h2><div id="jobs"></div></section>
+ <section class="card adv" id="jobs-card"><h2 data-t="jobs">Letzte Druckaufträge</h2><div id="jobs"></div></section>
  <div class="grid2 adv">
   <section class="card" id="sec-card"><h2>Sicherheit &amp; Druckverhalten</h2>
    <div class="form" style="padding:0;max-height:none">
@@ -4321,9 +4769,19 @@ header .mode{font-weight:600}
     <label>Passwort<input id="rs-pw" type="password" autocomplete="off"></label><button class="del" onclick="restore()">Wiederherstellen</button></div></section>
   <section class="card" id="upd-card"><h2>Update<span class="sp"></span><button onclick="checkUpdate()">Jetzt prüfen</button></h2><div id="upd"></div></section>
  </div>
+ <section class="card adv" id="brand-card"><h2>Personalisieren &amp; Statusseite</h2>
+  <div class="pers"><div class="logo-prev" id="pz-prev"></div>
+   <div class="form" style="padding:0;max-height:none">
+    <label>Name der Praxis (optional, erscheint neben dem Logo)<input id="pz-name" maxlength="60" placeholder="z.B. Praxis Dr. Muster"></label>
+    <label>Eigenes Logo (optional: PNG, JPG, WebP oder SVG, max. 512 KB)<input id="pz-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
+    <div class="acts"><button class="pri" onclick="saveBrand()">Speichern</button><button class="del" id="pz-rm" onclick="saveBrand(true)">Eigenes Logo entfernen</button></div>
+    <label class="chk"><input type="checkbox" id="pz-status" onchange="brandSet({status_page:this.checked})"> Statusseite ohne Login einschalten</label>
+    <label class="chk"><input type="checkbox" id="pz-act" onchange="brandSet({status_actions:this.checked})"> Auf der Statusseite Testetikett und „Fortsetzen“ erlauben</label>
+    <p class="hint"><span>Die Statusseite zeigt nur Druckername und Zustand – keine Druckinhalte, IP-Adressen oder Einstellungen. Ideal für ein Tablet oder einen Bildschirm am Empfang.</span><br><a id="pz-link" href="/status" target="_blank" rel="noopener">/status</a></p>
+   </div></div></section>
  <section class="card adv" id="doc-card"><h2><span data-t="diag">Diagnose</span><span class="sp"></span><button onclick="loadDoctor()" data-t="run">Prüfen</button></h2><div id="doc"><p class="empty">–</p></div></section>
  <section class="card adv" id="audit-card"><h2><span>Logs</span><span class="sp"></span>
-  <span class="seg" style="display:inline-flex"><button class="af pri" data-c="">Alle</button><button class="af" data-c="print">Drucker</button><button class="af" data-c="admin">Admin</button></span>
+  <span class="btns"><button class="af pri" data-c="">Alle</button><button class="af" data-c="print">Drucker</button><button class="af" data-c="admin">Admin</button></span>
   <button onclick="loadAudit()">↻</button></h2>
   <p class="hint">Druckaufträge und Admin-Änderungen (letzte 100) – nur Metadaten, nie Druckinhalte oder Passwörter.</p><div id="audit"></div></section>
  <section class="card adv" id="log-card"><h2>Systemlog <span class="sp"></span><button onclick="loadLogs()" data-t="reload">Neu laden</button></h2><pre id="logs"></pre></section>
@@ -4389,7 +4847,11 @@ header .mode{font-weight:600}
  <div class="foot"><button type="button" onclick="sdlg.close()">Abbrechen</button><button class="pri" type="button" onclick="saveStation()">Speichern</button></div>
 </form></dialog>
 <div id="toast"></div>
+<div id="idle-warn" class="idle-warn" role="alertdialog" aria-live="assertive" hidden><b data-t>Noch angemeldet?</b>
+ <span><span data-t>Aus Sicherheitsgründen werden Sie abgemeldet in</span> <b id="idle-sec">60</b> s.</span>
+ <button class="pri" id="idle-stay" onclick="stayActive().then(()=>{$('idle-warn').hidden=true})" data-t>Angemeldet bleiben</button></div>
 <script>
+const ILLU=""" + json.dumps(ILLU) + r""";""" + AMPEL_JS + r"""
 let L={},S=null,D=null,pollT=null,RES=[],ST=null;const $=id=>document.getElementById(id);const dlg=$("dlg"),zdlg=$("zdlg"),adlg=$("adlg"),sdlg=$("sdlg");
 const pdlg=$("pdlg");let USB=null;
 const THEMES={auto:"◐ Auto",light:"☀ Hell",dark:"☾ Dunkel"};
@@ -4445,7 +4907,16 @@ function rawRow(p){const n=J(p.name);const where=p.conn==="usb"?`USB ${esc(p.dev
 function sysRow(p){const n=J(p.name);return `<tr><td><b>${esc(p.name)}</b>${tags(p.name)}</td><td class="small">${esc(p.uri)}</td><td class="st ${esc(p.status)}">${esc(p.status_text)}</td>
  <td class="act"><button onclick='testPrint(${n},"pdf")'>Testseite</button> ${defBtns(p.name)} <button class="del" onclick='delPrinter(${n},"system")'>Entfernen</button></td></tr>`}
 function table(list,row,head){return `<div class="tw"><table><tr>${head.map(h=>`<th>${h}</th>`).join("")}<th></th></tr>${list.map(row).join("")}</table></div>`}
-async function load(){S=await api("/ui/api/state");L=Object.assign({},S.i18n||{});showMode();
+/* Abmeldung bei Inaktivität: nur Klicks/Eingaben zählen, automatische Aktualisierung nicht */
+let IDLE_END=0,lastPing=0;
+function idleSet(s){if(s==null){IDLE_END=0;return}IDLE_END=Date.now()+s*1000}
+async function stayActive(){lastPing=Date.now();try{const r=await fetch("/ui/api/ping",{headers:{"X-LP-Active":"1"}});
+ if(r.status===401){location="/login?idle=1";return}idleSet((await r.json()).idle_left)}catch(e){}}
+["click","keydown","input"].forEach(ev=>addEventListener(ev,e=>{if(e.target&&e.target.id==="idle-stay")return;if(IDLE_END&&Date.now()-lastPing>20000)stayActive()},{capture:true,passive:true}));
+setInterval(()=>{if(!IDLE_END)return;const left=Math.round((IDLE_END-Date.now())/1000),w=$("idle-warn");
+ if(left<=0){location="/login?idle=1";return}
+ if(left<=60){w.hidden=false;$("idle-sec").textContent=left}else w.hidden=true},1000);
+async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object.assign({},S.i18n||{});showMode();
  if(!$("b-lang").options.length)$("b-lang").innerHTML=Object.entries(S.langs).map(([k,v])=>`<option value="${k}" title="${v}">${k.toUpperCase()}</option>`).join("");
  $("b-lang").value=S.lang;
  if(LANG!==S.lang){LANG=S.lang;setTR(L.strings);document.documentElement.lang=LANG;
@@ -4484,7 +4955,7 @@ async function load(){S=await api("/ui/api/state");L=Object.assign({},S.i18n||{}
  <span>PDF→ZPL / SVG</span><span>${yn(S.zplconv)} / ${yn(S.svg)}</span>
  <span>Mitschnitt</span><span>${capText()}</span>`;
  const RP=S.reprint||{};
- renderSimple();
+ renderSimple();renderBrand();
  const STX={ok:"gedruckt",queued:"wartet",error:"Fehler",expired:"verworfen",deleted:"gelöscht",pending:"läuft"};
  $("jobs").innerHTML=S.jobs.length?table(S.jobs,j=>`<tr><td>${esc(j.time.replace("T"," "))}</td><td>${esc(j.type)}</td><td>${esc(j.printer)}${j.route?`<div class="small">${esc(j.route)}</div>`:""}</td>
   <td>${esc(j.source)}${j.client?`<div class="small">${esc(j.client)}</div>`:""}</td>
@@ -4525,7 +4996,8 @@ const STEPS={"Papier leer":["Klappe des Druckers öffnen.","Neue Etikettenrolle 
  "Unreachable":["Ist der Drucker eingeschaltet (Licht an)?","Netzwerk- bzw. USB-Kabel am Drucker und an der Wand prüfen.","Drucker aus- und wieder einschalten, eine Minute warten.","Etiketten gehen nicht verloren: sie warten in LinPrint und werden automatisch gedruckt."]};
 function stepsFor(p){const t=(p.status_text||"")+" "+(p.status||"");for(const k in STEPS)if(t.includes(k))return STEPS[k];
  return p.status==="Disabled"?STEPS.Unreachable:p.status==="Available"?null:["Klappe, Etikettenrolle und Farbband prüfen.","Drucker aus- und wieder einschalten."]}
-function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==="zpl";const [cls,h]=hintFor(p);
+function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==="zpl";const [cls0,h0]=hintFor(p);
+ const cls=p.light?(p.light==="ok"?"":p.light):cls0,h=p.hint||h0;
  const big=p.status==="Available"?"Bereit":(p.status_text||"Störung"),st=stepsFor(p);
  const t=x=>x?new Date(x).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"}):"";
  const day=x=>{if(!x)return"";const d=new Date(x),now=new Date();return d.toDateString()===now.toDateString()?"heute":d.toLocaleDateString("de-CH")};
@@ -4534,9 +5006,9 @@ function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==
  const where=p.type==="usb"?"USB":`${esc(p.ip)}`;
  $("simple").innerHTML=`<div class="one">
  <div class="hero"><div class="lamp ${cls}" title="${esc(p.status_text)}"></div><div class="tx">
-  <div class="nm">Etikettendrucker ${esc(p.name)}</div><div class="big st ${esc(p.status)}">${esc(big)}</div><p class="hint">${esc(h)}</p>
+  <div class="nm">Etikettendrucker ${esc(p.name)}</div><div class="big st ${esc(p.status)} lt-${cls||"ok"}">${esc(big)}</div><p class="hint">${esc(h)}</p>
   <div class="meta">${esc(p.model||"Zebra")} · ${where}${o.web?` · <a href="${esc(o.web)}" target="_blank" rel="noopener">Website des Druckers</a>`:""}</div></div></div>
- ${st?`<div class="alert ${cls==="bad"?"bad":""}"><b>So beheben Sie das:</b><ol class="steps">${st.map(s=>`<li>${esc(s)}</li>`).join("")}</ol></div>`:""}
+ ${st?`<div class="alert ${cls==="bad"?"bad":""}" style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">${(typeof ILLU!=="undefined"&&ILLU[p.illu])?`<span class="illu-s">${ILLU[p.illu]}</span>`:""}<div style="flex:1;min-width:220px"><b>So beheben Sie das:</b><ol class="steps">${st.map(s=>`<li>${esc(s)}</li>`).join("")}</ol></div></div>`:""}
  <div class="bigbtns"><button class="pri" onclick='testPrint(${n},"${zpl?"zpl":"pdf"}")'>Testetikett drucken</button>
   ${zpl?`<button onclick='simpleAct(${n},"calibrate")'>Kalibrieren</button>`:""}
   ${zpl&&/Pausiert/.test(p.status_text||"")?`<button onclick='simpleAct(${n},"resume")'>Fortsetzen</button>`:""}
@@ -4568,19 +5040,40 @@ function renderSimpleSearch(){const box=$("simple-search");if(!box||!document.bo
   return d.configured?`<button disabled><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · bereits eingerichtet</span></button>`
    :`<button onclick="openAdd(RES[${i}])"><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · übernehmen…</span></button>`}).join("")}</div>`
   :(D.running?"":'<p class="hint">Kein Etikettendrucker gefunden. Ist er eingeschaltet und am Netzwerk/USB? Sonst „Manuell hinzufügen“.</p>'))}
-function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Etikettendrucker":"Drucker";renderSetup();
- if(S.raw.length===1&&S.single)return renderSingle();
- if(!S.raw.length&&!S.system.length){$("simple").innerHTML=`<div class="one"><div class="hero"><div class="lamp bad"></div><div class="tx"><div class="big">Noch kein Drucker</div>
+function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Etikettendrucker":"Übersicht";renderSetup();
+ const b=S.branding||{};$("st-link").style.display=b.status_page?"":"none";
+ if(S.raw.length===1&&S.single){$("sum").innerHTML="";renderSingle();return renderRecent()}
+ if(!S.raw.length&&!S.system.length){$("sum").innerHTML="";$("simple").innerHTML=`<div class="one"><div class="hero"><div class="lamp bad"></div><div class="tx"><div class="big bad">Noch kein Drucker</div>
   <p class="hint">Zebra-Drucker einschalten und mit dem Netzwerk oder per USB mit dem Pi verbinden, dann suchen.</p></div></div>
-  <div class="bigbtns"><button class="pri" onclick="simpleSearch()">Drucker suchen</button><button onclick="openAdd({suggest:'raw'})">Manuell hinzufügen</button></div></div>`;return}
- const all=[...S.raw,...S.system];
- $("simple").innerHTML=all.length?`<div class="tiles">${all.map(p=>{const [cls,h]=hintFor(p),n=J(p.name),zpl=p.language==="zpl";
-  return `<div class="tile ${cls}"><div class="nm">${esc(p.name)}${tags(p.name)}</div><div class="stt st ${esc(p.status)}">${esc(p.status_text)}</div>
-  <p class="hint">${esc(h)}</p><div class="acts">
-  <button class="pri" onclick='testPrint(${n},"${p.type==="system"?"pdf":"zpl"}")'>${p.type==="system"?"Testseite":"Testetikett"}</button>
+  <div class="bigbtns"><button class="pri" onclick="simpleSearch()">Drucker suchen</button><button onclick="openAdd({suggest:'raw'})">Manuell hinzufügen</button></div></div>`;return renderRecent()}
+ const all=sortPs([...S.raw,...S.system].map(p=>({...p,kind:kindOf(p)}))),id=x=>x,sv=S.service.active;
+ $("sum").innerHTML=sumHTML(all,S.queue.length,S.today,id,`<span>Dienst <b>${sv==="active"||sv==="unbekannt"?"aktiv":esc(sv)}</b></span>`);
+ $("simple").innerHTML=`<div class="tiles" style="margin-top:12px">${all.map(p=>{const n=J(p.name),raw=p.type!=="system",zpl=p.language==="zpl";
+  return tileHTML(p,id,`<button class="pri" onclick='testPrint(${n},"${raw?"zpl":"pdf"}")'>${raw?"Testetikett":"Testseite"}</button>
   ${zpl?`<button onclick='simpleAct(${n},"calibrate")'>Kalibrieren</button>`:""}
-  ${zpl&&/Pausiert/.test(p.status_text||"")?`<button onclick='simpleAct(${n},"resume")'>Fortsetzen</button>`:""}</div></div>`}).join("")}</div>`
-  :`<p class="empty">Noch kein Drucker eingerichtet – oben auf „Ansicht“ klicken (erweiterte Ansicht) und unter „Drucker suchen“ hinzufügen.</p>`}
+  ${zpl&&/Pausiert/.test(p.status_text||"")?`<button onclick='simpleAct(${n},"resume")'>Fortsetzen</button>`:""}`)}).join("")}</div>`;
+ renderRecent()}
+const kindOf=p=>p.type==="usb"?"USB":p.type==="network"?"Netzwerk":"Büro (CUPS)";
+const JST={ok:["✓","Gedruckt","ok"],error:["✗","Fehler","error"],queued:["⏳","Wartet","warn"],pending:["⏳","Wird gesendet","warn"]};
+function renderRecent(){const RP=S.reprint||{},jobs=(S.jobs||[]).filter(j=>JST[j.status]),mine=jobs.find(j=>j.status==="ok"&&RP[j.id]&&j.client===S.my_ip);
+ $("recent").innerHTML=(mine?`<div class="mine"><button class="pri big-btn" onclick='reprint(${J(mine.id)})'>↻ Mein letztes Etikett nochmals drucken</button><span class="small">${esc(hhmm(mine.time))} · ${esc(mine.printer)}</span></div>`:"")
+ +(jobs.length?table(jobs.slice(0,8),j=>{const [ic,tx,cl]=JST[j.status];return `<tr><td>${esc(hhmm(j.time))}</td><td>${esc(j.station||j.client||"–")}</td><td>${esc(j.printer)}</td>
+  <td class="st ${cl}">${ic} <span>${tx}</span></td><td class="act">${j.status==="ok"&&RP[j.id]?`<button onclick='reprint(${J(j.id)})'>Nochmals drucken</button>`:""}</td></tr>`},["Zeit","Arbeitsplatz","Drucker","Status"])
+ :`<p class="empty">Noch keine Druckaufträge.</p>`)
+ +`<p class="hint" style="margin-top:8px">${S.reprint_minutes?`Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte. „Nochmals drucken“ ist ${S.reprint_minutes} Minuten lang möglich.`:"Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte."}</p>`}
+// ---- Personalisieren ----
+let PZK="";
+function renderBrand(){const b=S.branding||{};if(document.activeElement!==$("pz-name"))$("pz-name").value=b.site_name||"";
+ $("pz-status").checked=!!b.status_page;$("pz-act").checked=!!b.status_actions;$("pz-act").disabled=!b.status_page;$("pz-rm").style.display=b.logo?"":"none";
+ const k=String(b.logo)+(b.site_name||"");if(k!==PZK){PZK=k;$("pz-prev").innerHTML=`<img src="/logo?t=${Date.now()}" alt="">`}
+ const n=S.net||{},u=location.origin+"/status";
+ $("pz-link").href=u;$("pz-link").textContent=u}
+async function saveBrand(rm){const f=$("pz-file").files[0],body={site_name:$("pz-name").value};
+ if(rm)body.remove_logo=true;
+ else if(f){if(f.size>512*1024)return toast("Logo zu gross (max. 512 KB)",false);
+  body.logo_data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=no;r.readAsDataURL(f)})}
+ try{await api("/ui/api/branding",body);toast("Gespeichert");setTimeout(()=>location.reload(),700)}catch(e){toast(e.message,false)}}
+const brandSet=o=>act(()=>api("/ui/api/branding",o),"Gespeichert");
 function goSearch(){try{localStorage.setItem("lp-mode","advanced")}catch(e){}showMode();setTimeout(()=>{const el=$("search-card");if(el)el.scrollIntoView({behavior:"smooth"});startSearch()},200)}
 const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,action:a});toast(a==="calibrate"?"Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor":"Fortgesetzt")});
 // ---- Audit-Log ----
@@ -4694,7 +5187,7 @@ function renderTls(){const t=ST.tls||[];const lab={trusted:'<span class="st ok">
 const NAV=[["Übersicht",[["top-grid","Standarddrucker & Dienst"],["q-card","Warteschlange"],["jobs-card","Letzte Druckaufträge"]]],
  ["Drucker",[["raw-card","Etikettendrucker"],["search-card","Drucker suchen"],["pv-card","Etikett prüfen"],["sys-card","Büro-/Dokumentdrucker"]]],
  ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["stats-card","Statistik"]]],
- ["Einstellungen",[["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["bk-card","Sicherung"],["upd-card","Update"]]],
+ ["Einstellungen",[["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["brand-card","Personalisieren & Statusseite"],["bk-card","Sicherung"],["upd-card","Update"]]],
  ["Diagnose",[["tls-card","Zertifikat & Browser"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]]];
 function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
  $("side").innerHTML=NAV.map(([g,items],i)=>`<details data-g="${i}"${closed.includes(i)?"":" open"}><summary>${esc(g)}</summary>${items.map(([id,l])=>`<a href="#${id}" data-id="${id}">${esc(l)}</a>`).join("")}</details>`).join("");
@@ -4730,9 +5223,21 @@ async function renderUpdate(check){const e=$("upd");if(check)e.innerHTML='<p cla
 const checkUpdate=()=>renderUpdate(true).then(load);
 function openUpdate(){$("upd").scrollIntoView({behavior:"smooth"});renderUpdate(false)}
 async function doUpdate(){if(!confirm("Update installieren? Der Druckdienst ist dabei einige Sekunden nicht erreichbar."))return;const b=$("upd-btn");b.disabled=true;b.textContent="Wird installiert…";
- try{const r=await api("/ui/api/update",{});toast("Version "+r.version+" installiert"+(r.restart?" – Dienst startet neu…":" – bitte Dienst neu starten"));
-  if(r.restart)setTimeout(function w(){fetch("/ui/api/state").then(x=>x.ok?location.reload():setTimeout(w,2000)).catch(()=>setTimeout(w,2000))},5000)}
- catch(e){toast(e.message,false);b.disabled=false;b.textContent="Jetzt aktualisieren"}}
+ const box=document.createElement("div");box.className="updprog";box.id="updprog";
+ box.innerHTML=`<div class="up-h"><b id="up-t">Update wird vorbereitet</b><span id="up-p">0 %</span></div><div class="up-bar"><div id="up-f"></div></div><div class="up-s small" id="up-s"></div>`;
+ b.parentNode.after(box);const set=(p,t,cls)=>{$("up-f").style.width=p+"%";$("up-p").textContent=p+" %";if(t)$("up-t").textContent=t;if(cls)box.className="updprog "+cls};
+ let target="",steps=[];const show=(fin)=>{$("up-s").innerHTML=steps.map((x,i)=>(i<steps.length-1||fin?"✓ ":"… ")+esc(x)).join("<br>")};
+ const log=t=>{if(t&&!steps.includes(t)){steps.push(t);show(false)}};
+ try{const r=await api("/ui/api/update",{});target=r.target||""}catch(e){toast(e.message,false);set(0,"Update fehlgeschlagen: "+e.message,"bad");b.disabled=false;b.textContent="Jetzt aktualisieren";return}
+ let restarting=false,t0=Date.now();
+ (async function poll(){let u=null;try{const x=await fetch("/ui/api/update/progress",{cache:"no-store"});if(x.ok)u=await x.json()}catch(e){}
+  if(u&&u.current===target&&target&&(restarting||!u.running)&&u.current!==S.version){set(100,"Fertig – LinPrint "+target+" läuft","ok");log("Dienst neu gestartet");show(true);b.textContent="Installiert";setTimeout(()=>location.reload(),2500);return}
+  if(u&&!restarting){if(u.error){set(u.pct||0,"Update fehlgeschlagen: "+u.error,"bad");toast(u.error,false);b.disabled=false;b.textContent="Jetzt aktualisieren";return}
+   if(u.steps&&u.steps.length){steps=u.steps.slice();show(false)}set(u.pct,u.step);if(!u.running&&u.version){if(u.restart){restarting=true}else{set(100,u.step,"ok");return}}}
+  else if(!u){restarting=true}
+  if(restarting){const p=Math.min(99,92+Math.floor((Date.now()-t0)/1500));set(p,"Dienst startet neu – bitte warten …")}
+  if(Date.now()-t0>180000){set(99,"Der Dienst antwortet nicht – bitte Seite neu laden","bad");return}
+  setTimeout(poll,restarting?1500:400)})()}
 async function loadLogs(){const r=await fetch("/ui/api/logs");if(r.status===401)return;const e=$("logs");e.textContent=await r.text();e.scrollTop=e.scrollHeight}
 async function loadDoctor(){$("doc").innerHTML='<p class="empty">prüfe…</p>';const r=await api("/ui/api/doctor");
  $("doc").innerHTML=`<div class="tw"><table>${r.checks.map(c=>`<tr><td class="st ${c.level}" style="width:28px">${c.level==="ok"?"✓":c.level==="warn"?"!":"✗"}</td><td>${esc(c.check)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</table></div>`}
@@ -5052,7 +5557,7 @@ _GLYPHS = {
     "R": ["██████╗ ", "██╔══██╗", "██████╔╝", "██╔══██╗", "██║  ██║", "╚═╝  ╚═╝"],
     "T": ["████████╗", "╚══██╔══╝", "   ██║   ", "   ██║   ", "   ██║   ", "   ╚═╝   "],
 }
-_PRINT_GRADIENT = [220, 214, 208, 208, 202, 166]
+_PRINT_GRADIENT = [80, 43, 37, 36, 30, 30]  # Petrol, oben hell → unten dunkel
 
 
 def _fancy_terminal():
@@ -5060,7 +5565,8 @@ def _fancy_terminal():
     return sys.stdout.isatty() and "utf" in enc and os.environ.get("TERM", "") not in ("dumb", "")
 
 
-HEADER_BARCODE = "█▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕"
+HEADER_BARCODE = "██▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕▐█▏▕██▏▌█"
+HEADER_BAR_SHADES = (44, 43, 37, 36, 30, 29)  # Petrol, oben hell → unten dunkel
 HEADER_DIGITS = "4 711202 617019 2"
 HEADER_SUB = "Etiketten-Druckdienst für Zebra & CUPS"
 
@@ -5070,7 +5576,7 @@ def _logo_rows():
     for row in range(6):
         out = ""
         for idx, ch in enumerate("LINPRINT"):
-            main, shade = (255, 244) if idx < 3 else (_PRINT_GRADIENT[row], 130)
+            main, shade = (255, 244) if idx < 3 else (_PRINT_GRADIENT[row], 23)
             for c in _GLYPHS[ch][row] + " ":
                 if c == "█":
                     out += f"\033[38;5;{main}m{c}"
@@ -5089,20 +5595,22 @@ def header_lines(cols=None, right=None):
     right = right or f"v{VERSION} · by {AUTHOR}"
     logo, lw = _logo_rows(), 67
     if cols < 70:
-        return [color("38;5;208", ln) for ln in BANNER.strip("\n").splitlines()] + \
+        return [color("38;5;36", ln) for ln in BANNER.strip("\n").splitlines()] + \
                [color("2", f"  {HEADER_SUB}"), color("2", f"  {right}")]
     if cols < 76:
         return ["  " + r for r in logo] + [f"  \033[1m{HEADER_SUB}\033[0m", f"  \033[38;5;244m{right}\033[0m"]
-    bar = HEADER_BARCODE if cols >= 101 else ""
+    room = cols - (2 + 4 + lw + 1 + 2)          # Platz für den Strichcode links vom Logo
+    bar = HEADER_BARCODE[:room] if room >= 12 else ""
     left = len(bar) + 4 if bar else 0
     inner = 2 + left + lw + 1
-    o = lambda t: f"\033[38;5;208m{t}\033[0m"
+    o = lambda t: f"\033[38;5;30m{t}\033[0m"
     lines = [o("╭" + "─" * inner + "╮"), o("│") + " " * inner + o("│")]
-    for r in logo:
-        lines.append(o("│") + "  " + (f"\033[38;5;252m{bar}\033[0m    " if bar else "") + r + " " + o("│"))
+    for i, r in enumerate(logo):
+        b = f"\033[38;5;{HEADER_BAR_SHADES[i]}m{bar}\033[0m    " if bar else ""
+        lines.append(o("│") + "  " + b + r + " " + o("│"))
     lines.append(o("│") + " " * inner + o("│"))
     gap = inner - 2 - left - len(HEADER_SUB) - len(right) - 2
-    digits = f"\033[38;5;244m{HEADER_DIGITS.center(len(bar))}\033[0m    " if bar else ""
+    digits = f"\033[38;5;30m{(HEADER_DIGITS if len(bar) > len(HEADER_DIGITS) else HEADER_DIGITS.replace(' ', '')[:len(bar)]).center(len(bar))}\033[0m    " if bar else ""
     lines.append(o("│") + "  " + digits + f"\033[1m{HEADER_SUB}\033[0m" + " " * max(1, gap)
                  + f"\033[38;5;244m{right}\033[0m  " + o("│"))
     lines.append(o("╰" + "─" * inner + "╯"))
@@ -5112,7 +5620,7 @@ def header_lines(cols=None, right=None):
 def big_banner():
     """Grosser Kopf: eingerahmt, Barcode links, Schriftzug „LinPrint“ rechts."""
     if not _fancy_terminal():
-        return color("38;5;208", BANNER.rstrip("\n"))
+        return color("38;5;37", BANNER.rstrip("\n"))
     return "\n".join(header_lines())
 
 
@@ -5323,7 +5831,7 @@ def cmd_stats(cfg, args):
     for p in st["printers"]:
         mx = max(p["series"]) or 1
         spark = "".join(bars[round(v / mx * 8)] if v else "·" for v in p["series"])
-        print(f"  {p['name'][:21]:<22}{p['today']:>7}{p['week']:>9}{p['month']:>9}{p['total']:>10}   {color('38;5;208', spark)}")
+        print(f"  {p['name'][:21]:<22}{p['today']:>7}{p['week']:>9}{p['month']:>9}{p['total']:>10}   {color('38;5;37', spark)}")
     zebras = [p for p in cfg.manual_printers() if p.get("language") == "zpl"]
     if zebras and not args.no_odometer:
         print(color("1", "\nZähler der Zebra-Drucker\n"))
@@ -5642,7 +6150,7 @@ def setup_printers(cfg):
     print(f" {color('1;92', '✓')} {color('1;92', f'{len(zebras)} Zebra-Drucker gefunden')}")
     for i, d in enumerate(zebras, 1):
         where = d.get("device") or d.get("ip")
-        print(f"     {color('38;5;208', str(i))}) {d['title'][:40]:<40} {color('36', where)}")
+        print(f"     {color('38;5;37', str(i))}) {d['title'][:40]:<40} {color('36', where)}")
     if not sys.stdin.isatty():
         return []
     sel = ask("Welche hinzufügen? (z.B. 1,2 · Enter = alle · n = keine)", "")
@@ -5751,7 +6259,7 @@ def cmd_setup(cfg, args):
     proto, port = ("https", cfg.get("network", "web_port_https")) if https else ("http", cfg.get("network", "web_port_http"))
     host = socket.gethostname()
     user = cfg.get("security", "web_user")
-    print(color("38;5;208", "\n  ──────────────────────────────────────────────"))
+    print(color("38;5;37", "\n  ──────────────────────────────────────────────"))
     print(color("1", "  LinPrint ist bereit!"))
     print(f"  Weboberfläche:  {proto}://{host}.local:{port}")
     print(f"                  {proto}://{primary_ip()}:{port}")
@@ -5764,7 +6272,7 @@ def cmd_setup(cfg, args):
               + ("   (Befundportal; nimmt auch https an)" if auto_tls else ""))
     else:
         print(f"  Druck-API:      https://{primary_ip()}:{cfg.get('network', 'api_port_https')}/")
-    print(color("38;5;208", "  ──────────────────────────────────────────────"))
+    print(color("38;5;37", "  ──────────────────────────────────────────────"))
     print("  Hilfe: linprint --help   ·   Prüfen: linprint doctor\n")
 
 
@@ -5983,7 +6491,7 @@ def cmd_config(cfg, args):
         for key, (desc, typ, restart) in CONFIG_DOCS.items():
             sec, k = key.split(".")
             if sec != last:
-                print(color("38;5;208", f"[{sec}]"))
+                print(color("38;5;37", f"[{sec}]"))
                 last = sec
             val = cfg.get(sec, k, "")
             if val and ("password" in k or k == "api_key"):
@@ -6073,7 +6581,7 @@ class Progress:
         if self.tty:
             room = shutil.get_terminal_size((100, 24)).columns - len(self.label) - self.width - 15
             text = text if len(text) <= room else text[: max(0, room - 1)] + "…"
-        line = f"  {self.label}[{color('38;5;208', bar)}] {pct * 100:5.1f}%  {text}"
+        line = f"  {self.label}[{color('38;5;37', bar)}] {pct * 100:5.1f}%  {text}"
         if self.tty:
             print("\r" + line + "\033[K", end="", flush=True)
         elif int(pct * 4) != self.last_pct or pct >= 1:  # ohne Terminal: nur bei 0/25/50/75/100 %
@@ -6143,43 +6651,116 @@ def fetch_releases(cfg):
     return out
 
 
-def install_release(cfg, rel, progress=False):
-    """Version aus einem Release installieren (Prüfsumme, Syntax, Versionsnummer); alte Datei → linprint.py.bak."""
-    data = _http_get_progress(rel["url"]) if progress else _http_get(rel["url"])
+def _download(url, report=None, limit=10 * 1024 * 1024, lo=0, hi=60):
+    """Datei laden; report(pct, text) erhält den Fortschritt im Bereich lo…hi."""
+    req = urllib.request.Request(url, headers={"User-Agent": f"LinPrint/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        total = int(r.headers.get("Content-Length") or 0)
+        chunks, got = [], 0
+        while True:
+            b = r.read(32768)
+            if not b:
+                break
+            chunks.append(b)
+            got += len(b)
+            if got > limit:
+                raise PrintError("Download zu gross")
+            if report:
+                frac = got / total if total else 0.5
+                report(lo + (hi - lo) * min(1.0, frac), "Herunterladen " + _bytes(got) + (f" / {_bytes(total)}" if total else ""))
+    return b"".join(chunks)
+
+
+def install_release(cfg, rel, progress=False, report=None):
+    """Version aus einem Release installieren (Prüfsumme, Syntax, Versionsnummer); alte Datei → linprint.py.bak.
+    progress=True: Statusleiste im Terminal. report(pct, text): Fortschritt für die Weboberfläche."""
+    bar = Progress(100, width=34, label="Update ") if progress else None
+
+    def step(pct, text):
+        if bar:
+            bar.update(pct, text)
+        if report:
+            report(pct, text)
+    step(1, f"Verbinde mit GitHub – Version {rel['tag']}")
+    data = _download(rel["url"], step, lo=2, hi=60) if (bar or report) else _http_get(rel["url"])
     if rel.get("sha_url"):
+        step(64, "Prüfsumme prüfen (SHA-256)")
         expected = _http_get(rel["sha_url"], limit=4096).decode("ascii", "replace").split()[0].lower()
         if hashlib.sha256(data).hexdigest() != expected:
+            if bar:
+                print()
             raise PrintError("Prüfsumme stimmt nicht – Installation abgebrochen")
+    step(70, "Programm prüfen (Syntax, Versionsnummer)")
     src = data.decode("utf-8")
     compile(src, "linprint.py", "exec")  # Syntaxprüfung
     m = re.search(r'^VERSION = "([^"]+)"', src, re.M)
     if not m or m.group(1) != rel["tag"]:
+        if bar:
+            print()
         raise PrintError("Die heruntergeladene Datei passt nicht zur Release-Version")
     target = os.path.join(cfg.root, "linprint.py")
     if not os.path.exists(target):
         target = SCRIPT_PATH
+    step(78, "Sicherung der bisherigen Version (linprint.py.bak)")
     shutil.copy2(target, target + ".bak")
+    step(85, "Neue Version installieren")
     tmp = target + ".new"
     with open(tmp, "wb") as f:
         f.write(data)
     os.chmod(tmp, 0o755)
     os.replace(tmp, target)
     own(target)
-    log.warning("Version %s installiert (vorherige Version: %s.bak)", m.group(1), target)
+    step(90, f"Version {m.group(1)} installiert")
+    if bar:  # Logzeile erst nach der Statusleiste, sonst zerreisst sie die Zeile
+        INSTALL_BAR[0] = (bar, f"Version {m.group(1)} installiert (vorherige Version: {target}.bak)")
+    else:
+        log.warning("Version %s installiert (vorherige Version: %s.bak)", m.group(1), target)
     return m.group(1)
 
 
+INSTALL_BAR = [None]
+CFG_FOR_LOG = [None]
+
+
+def _file_log(msg):
+    """Nur in die Logdatei schreiben (nicht auf den Bildschirm)."""
+    if not any(isinstance(h, logging.FileHandler) for h in logging.getLogger().handlers):
+        try:
+            setup_logging(CFG_FOR_LOG[0]) if CFG_FOR_LOG[0] else None
+        except Exception:
+            return
+    rec = log.makeRecord(log.name, logging.WARNING, __file__, 0, msg, (), None)
+    for h in logging.getLogger().handlers:
+        if isinstance(h, logging.FileHandler):
+            h.handle(rec)
+
+
 def _restart_after_install(cfg, new):
+    CFG_FOR_LOG[0] = cfg
+    bar, msg = INSTALL_BAR[0] or (None, "")
+    INSTALL_BAR[0] = None
     own_tree(cfg.root)
-    print(f"  {color('32', '✓')} Version {new} installiert (vorherige Version: linprint.py.bak – zurück mit: sudo linprint rollback)")
+    ok = None
     if service_state()[1] == "active":
+        if bar:
+            bar.update(92, "Dienst neu starten")
         systemctl("restart", "linprint")
-        for _ in range(20):
+        for i in range(20):
             time.sleep(0.5)
+            if bar:
+                bar.update(92 + min(7, i // 2), "Warte auf den Dienst …")
             if fetch_summary(cfg):
                 break
-        print(f"  {color('32', '✓')} Dienst neu gestartet" if fetch_summary(cfg)
-              else f"  {color('33', '!')} Dienst antwortet noch nicht – linprint service logs")
+        ok = bool(fetch_summary(cfg))
+    if bar:
+        bar.done(f"Fertig – LinPrint {new}" if ok is not False else f"Installiert – LinPrint {new}")
+        _file_log(msg)
+    print(f"  {color('32', '✓')} Version {new} installiert")
+    print(color("2", "    Vorherige Version gesichert – zurück mit: sudo linprint rollback"))
+    if ok is True:
+        print(f"  {color('32', '✓')} Dienst neu gestartet")
+    elif ok is False:
+        print(f"  {color('33', '!')} Dienst antwortet noch nicht – linprint service logs")
 
 
 def _downgrade_warning(cur, tag):
@@ -6205,7 +6786,7 @@ def cmd_update(cfg, args):
             for r in rels:
                 tag = r["tag"]
                 mark = (color("32", "← installiert") if tag == VERSION else
-                        color("38;5;208", "neuer") if _vtuple(tag) > _vtuple(VERSION) else color("2", "älter"))
+                        color("38;5;37", "neuer") if _vtuple(tag) > _vtuple(VERSION) else color("2", "älter"))
                 print(f"  {tag:<10} {r['date']:<11} {mark}" + (color("33", "  (Vorabversion)") if r["prerelease"] else ""))
             print(color("2", "\n  Installieren: sudo linprint update --version X.Y.Z  ·  ältere Version: sudo linprint downgrade"))
             return
@@ -6258,7 +6839,7 @@ def cmd_downgrade(cfg, args):
         return cmd_update(cfg, args)
     print(color("1", f"Ältere Versionen (installiert: {VERSION})\n"))
     for i, r in enumerate(rels[:10], 1):
-        print(f"   {color('38;5;208', str(i))}) {r['tag']:<10} {color('2', r['date'])}")
+        print(f"   {color('38;5;37', str(i))}) {r['tag']:<10} {color('2', r['date'])}")
     if not sys.stdin.isatty():
         raise SystemExit("\nVersion angeben: sudo linprint downgrade 1.7.0")
     a = ask("Welche Version? (Nummer, Enter = 1)", "1")
@@ -6595,7 +7176,7 @@ def print_net(cfg):
         state = color("32", "● verbunden") if up else (color("33", "● ohne IP") if e["state"] == "UP" else color("2", "○ getrennt"))
         kind = "WLAN" + (f" „{e['ssid']}“" if e.get("ssid") else "") if e["wifi"] else ("virtuell" if e["virtual"] else "LAN")
         speed = f"{e['speed']} Mbit/s" if e["speed"] else ""
-        star = color("38;5;208", " ★ Standardroute") if e["name"] == gw_if else ""
+        star = color("38;5;37", " ★ Standardroute") if e["name"] == gw_if else ""
         print(f"  {color('1', e['name']):<18} {state}  {color('2', ' · '.join(x for x in (kind, speed) if x))}{star}")
         if e["mac"]:
             print(f"      MAC        {e['mac']}")
@@ -7027,7 +7608,7 @@ def cmd_printer(cfg, args):
             raise SystemExit("Nur Netzwerkdrucker haben eine eigene Weboberfläche.")
         print(f"http://{p['ip']}/")
         return
-    sec = lambda t: print("\n" + color("1;38;5;208", t))
+    sec = lambda t: print("\n" + color("1;38;5;37", t))
     kv = lambda k, v: print(f"  {color('38;5;110', (k + ':').ljust(22))} {v}")
     roles = [r for r, k in (("Standard-Etikettendrucker", "label"), ("Standard-Dokumentdrucker", "document"))
              if cfg.get("printers", k) == name]
@@ -7173,7 +7754,7 @@ def load_stats_live(cfg):
 
 def _hbar(v, mx, width=22):
     n = round(v / mx * width) if mx else 0
-    return color("38;5;208", "█" * n) + color("2", "░" * (width - n))
+    return color("38;5;37", "█" * n) + color("2", "░" * (width - n))
 
 
 def cmd_top(cfg, args):
@@ -7193,13 +7774,13 @@ def cmd_top(cfg, args):
     if not total:
         print("\n  In diesem Zeitraum wurde nichts gedruckt.")
         return
-    print(color("1;38;5;208", "\n  Meistgenutzte Drucker"))
+    print(color("1;38;5;37", "\n  Meistgenutzte Drucker"))
     mx = max(per_printer.values())
     for n, v in per_printer.most_common(args.limit):
         print(f"    {n[:22]:<22} {_hbar(v, mx)} {v:>6}  {v * 100 / total:4.0f}%")
     rows = st.clients_summary(printer=args.printer, days=days, cfg=cfg)
     if rows:
-        print(color("1;38;5;208", "\n  Endpunkte (wer druckt am meisten)"))
+        print(color("1;38;5;37", "\n  Endpunkte (wer druckt am meisten)"))
         print(color("2", f"    {'#':<3}{'Arbeitsplatz / PC':<24}{'IP':<16}{'Browser / Programm':<24}{'Etiketten':>9}  Drucker"))
         for i, r in enumerate(rows[:args.limit], 1):
             who = r["station"] or (r["host"].split(".")[0] if r["host"] else "") or r["key"]
@@ -7229,7 +7810,7 @@ def cmd_top(cfg, args):
         for title, c in groups.items():
             if not c:
                 continue
-            print(color("1;38;5;208", f"\n  {title}"))
+            print(color("1;38;5;37", f"\n  {title}"))
             mx = max(c.values())
             for k, v in c.most_common(args.limit):
                 print(f"    {k[:34]:<34} {_hbar(v, mx, 16)} {v:>6}")
@@ -7238,8 +7819,8 @@ def cmd_top(cfg, args):
         h = act["hours"]
         mx = max(h)
         blocks = " ▁▂▃▄▅▆▇█"
-        print(color("1;38;5;208", "\n  Stosszeiten (Etiketten pro Stunde)"))
-        print("    " + "".join(color("38;5;208", blocks[round(v / mx * 8)] * 2) if v else color("2", "··") for v in h))
+        print(color("1;38;5;37", "\n  Stosszeiten (Etiketten pro Stunde)"))
+        print("    " + "".join(color("38;5;37", blocks[round(v / mx * 8)] * 2) if v else color("2", "··") for v in h))
         print(color("2", "    " + "".join(f"{i:<2}" if i % 3 == 0 else "  " for i in range(24))))
         peak = max(range(24), key=lambda i: h[i])
         print(f"    Spitze: {peak:02d}–{peak + 1:02d} Uhr ({h[peak]} Etiketten)")
@@ -7398,7 +7979,7 @@ def cmd_cert(cfg, args, quiet=False):
                                                        else "Der Dienst verwendet noch ein anderes Zertifikat – sudo systemctl restart linprint")
     _print_tls_clients(tls, False)
     ip = primary_ip()
-    print(color("1;38;5;208", "\n  Zertifikat auf PCs importieren"))
+    print(color("1;38;5;37", "\n  Zertifikat auf PCs importieren"))
     print(f"    Download: {color('1', f'http://{ip}:' + cfg.get('network', 'web_port_http') + '/linprint.crt')}"
           + (color("2", "  (oder https://…:" + cfg.get("network", "web_port_https") + "/linprint.crt)") if cfg.getbool("network", "https_enabled") else ""))
     for k, v in TRUST_HINTS:
@@ -7407,7 +7988,7 @@ def cmd_cert(cfg, args, quiet=False):
 
 
 def _print_tls_clients(tls, full):
-    print(color("1;38;5;208", "\n  Browser/PCs (seit Dienststart)"))
+    print(color("1;38;5;37", "\n  Browser/PCs (seit Dienststart)"))
     if not tls:
         print(color("2", "    Noch keine HTTPS-Verbindungen gesehen (oder der Dienst läuft nicht)."))
         return
@@ -7670,7 +8251,7 @@ def cmd_show(cfg, args):
                      ("net", "Netzwerk (wie ifconfig)"), ("ports", "Ports und ob sie lauschen"), ("system", "CPU, RAM, Speicher"),
                      ("queue", "Warteschlange"), ("config", "alle Einstellungen"), ("portal", "Druck-API wie ein Arbeitsplatz testen"),
                      ("update", "verfügbare Versionen")):
-            print(f"   {color('38;5;208', ('show ' + k).ljust(20))} {d}")
+            print(f"   {color('38;5;37', ('show ' + k).ljust(20))} {d}")
         return
     argv = SHOW_MAP[what] + list(args.rest or [])
     if what == "printer" and not args.rest and not sole_printer(cfg):
@@ -8149,7 +8730,7 @@ def _shell_help():
         if d is None:
             print(color("1;38;5;110", f"\n   {c}"))
         else:
-            print(f"   {color('38;5;208', c.ljust(36))} {d}")
+            print(f"   {color('38;5;37', c.ljust(36))} {d}")
     print()
 
 
@@ -8180,7 +8761,7 @@ def interactive_shell(cfg, sub, root_args):
     print(color("2", "  Befehle direkt eingeben, z.B. status, printers, queue  ·  help = Übersicht  ·  exit = beenden\n"))
     os.environ["LINPRINT_NO_BANNER"] = "1"
     tag = " (root)" if is_root() else ""
-    prompt = f"\001\033[38;5;208m\002linprint{tag} ❯\001\033[0m\002 "
+    prompt = f"\001\033[38;5;37m\002linprint{tag} ❯\001\033[0m\002 "
     blocking = {"run", "debug", "setup"}
     while True:
         try:
@@ -8217,7 +8798,7 @@ def interactive_shell(cfg, sub, root_args):
             print(system_info_lines(cfg) + "\n")
             continue
         if cmd not in sub.choices and cmd != "sudo":
-            print(f"Unbekannter Befehl „{parts[0]}“ – {color('38;5;208', 'help')} zeigt alle Befehle.")
+            print(f"Unbekannter Befehl „{parts[0]}“ – {color('38;5;37', 'help')} zeigt alle Befehle.")
             continue
         try:
             if cmd == "sudo" or parts[0] in blocking or (cmd == "service" and parts[1:2] in (["status"], ["logs"])):
@@ -8270,7 +8851,7 @@ def main(argv=None):
                      ("discover -i", "Drucker suchen und hinzufügen"), ("queue", "Druckwarteschlange"),
                      ("station list", "Drucker pro Arbeitsplatz"), ("stats", "Statistik und Druckkopf"),
                      ("doctor", "Installation prüfen"), ("--help", "alle Befehle")):
-            print(f"   {color('38;5;208', ('linprint ' + c).ljust(24))} {d}")
+            print(f"   {color('38;5;37', ('linprint ' + c).ljust(24))} {d}")
         print()
         return
     if args.cmd == "help":

@@ -9,6 +9,57 @@ import json
 import os
 
 T = [
+    # ---- 1.9: Abmeldung bei Inaktivität, Statusseite ----
+    ('Alle Drucker bereit', 'All printers ready', 'Toutes les imprimantes sont prêtes', 'Tutte le stampanti sono pronte'),
+    ('Drucker ist bereit', 'Printer is ready', 'L’imprimante est prête', 'La stampante è pronta'),
+    ('Drucker druckt nicht', 'Printer is not printing', 'L’imprimante n’imprime pas', 'La stampante non stampa'),
+    ('{0} von {1} Druckern druckt nicht', '{0} of {1} printers is not printing', '{0} imprimante sur {1} n’imprime pas', '{0} stampante su {1} non stampa'),
+    ('{0} von {1} Druckern drucken nicht', '{0} of {1} printers are not printing', '{0} imprimantes sur {1} n’impriment pas', '{0} stampanti su {1} non stampano'),
+    ('Noch angemeldet?', 'Still there?', 'Toujours là ?', 'Ancora connesso?'),
+    ('Aus Sicherheitsgründen werden Sie abgemeldet in', 'For security reasons you will be signed out in', 'Pour des raisons de sécurité, vous serez déconnecté dans', 'Per motivi di sicurezza verrà disconnesso tra'),
+    ('Angemeldet bleiben', 'Stay signed in', 'Rester connecté', 'Resta connesso'),
+    ('Sie wurden nach längerer Inaktivität automatisch abgemeldet.', 'You were signed out automatically after a period of inactivity.', 'Vous avez été déconnecté automatiquement après une période d’inactivité.', 'È stato disconnesso automaticamente dopo un periodo di inattività.'),
+    # ---- 1.8: Ampel, Statusseite, Personalisieren ----
+    ('Achtung', 'Attention', 'Attention', 'Attenzione'),
+    ('Druckt nicht', 'Not printing', 'N’imprime pas', 'Non stampa'),
+    ('Alles bereit', 'All ready', 'Tout est prêt', 'Tutto pronto'),
+    ('Kein Drucker eingerichtet', 'No printer set up', 'Aucune imprimante configurée', 'Nessuna stampante configurata'),
+    ('1 Drucker druckt nicht', '1 printer is not printing', '1 imprimante n’imprime pas', '1 stampante non stampa'),
+    ('{0} Drucker drucken nicht', '{0} printers are not printing', '{0} imprimantes n’impriment pas', '{0} stampanti non stampano'),
+    ('Drucker brauchen Aufmerksamkeit', 'Printers need attention', 'Les imprimantes demandent votre attention', 'Le stampanti richiedono attenzione'),
+    ('Aufträge warten', 'Jobs are waiting', 'Des travaux sont en attente', 'Lavori in attesa'),
+    ('Drucker bereit', 'Printers ready', 'Imprimantes prêtes', 'Stampanti pronte'),
+    ('Wartend', 'Waiting', 'En attente', 'In attesa'),
+    ('Gesendet', 'Sent', 'Envoyé', 'Inviato'),
+    ('Büro (CUPS)', 'Office (CUPS)', 'Bureau (CUPS)', 'Ufficio (CUPS)'),
+    ('Aktualisiert {0}', 'Updated {0}', 'Mis à jour {0}', 'Aggiornato {0}'),
+    ('LinPrint ist nicht erreichbar – Anzeige vom {0}', 'LinPrint is not reachable – showing data from {0}', 'LinPrint n’est pas joignable – affichage de {0}', 'LinPrint non è raggiungibile – dati delle {0}'),
+    ('Vollbild', 'Full screen', 'Plein écran', 'Schermo intero'),
+    ('Statusseite', 'Status page', 'Page d’état', 'Pagina di stato'),
+    ('Bitte kurz warten und erneut versuchen.', 'Please wait a moment and try again.', 'Veuillez patienter un instant et réessayer.', 'Attendere un momento e riprovare.'),
+    ('Druckt gerade.', 'Printing right now.', 'Impression en cours.', 'Sta stampando.'),
+    ('Die Statusseite ist ausgeschaltet.', 'The status page is turned off.', 'La page d’état est désactivée.', 'La pagina di stato è disattivata.'),
+    ('Logo zu gross (max. 512 KB)', 'Logo too large (max. 512 KB)', 'Logo trop volumineux (max. 512 Ko)', 'Logo troppo grande (max. 512 KB)'),
+    ('Das Logo muss ein PNG-, JPG-, WebP- oder SVG-Bild sein', 'The logo must be a PNG, JPG, WebP or SVG image', 'Le logo doit être une image PNG, JPG, WebP ou SVG', 'Il logo deve essere un’immagine PNG, JPG, WebP o SVG'),
+    ('Das SVG enthält Skripte – bitte als PNG speichern', 'The SVG contains scripts – please save it as PNG', 'Le SVG contient des scripts – veuillez l’enregistrer en PNG', 'L’SVG contiene script – salvarlo come PNG'),
+    ('Übersicht', 'Overview', 'Vue d’ensemble', 'Panoramica'),
+    ('Statusseite ↗', 'Status page ↗', 'Page d’état ↗', 'Pagina di stato ↗'),
+    ('Letzte Drucke', 'Recent prints', 'Dernières impressions', 'Ultime stampe'),
+    ('↻ Mein letztes Etikett nochmals drucken', '↻ Reprint my last label', '↻ Réimprimer ma dernière étiquette', '↻ Ristampa la mia ultima etichetta'),
+    ('Gedruckt', 'Printed', 'Imprimé', 'Stampato'),
+    ('Wartet', 'Waiting', 'En attente', 'In attesa'),
+    ('Wird gesendet', 'Sending', 'Envoi en cours', 'Invio in corso'),
+    ('Nochmals drucken', 'Print again', 'Réimprimer', 'Ristampa'),
+    ('Noch keine Druckaufträge.', 'No print jobs yet.', 'Aucun travail d’impression pour l’instant.', 'Ancora nessun lavoro di stampa.'),
+    ('Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte. „Nochmals drucken“ ist {0} Minuten lang möglich.', 'Only time, workstation and printer – no content. “Print again” is available for {0} minutes.', 'Uniquement l’heure, le poste et l’imprimante – aucun contenu. « Réimprimer » est possible pendant {0} minutes.', 'Solo ora, postazione e stampante – nessun contenuto. «Ristampa» è possibile per {0} minuti.'),
+    ('Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte.', 'Only time, workstation and printer – no content.', 'Uniquement l’heure, le poste et l’imprimante – aucun contenu.', 'Solo ora, postazione e stampante – nessun contenuto.'),
+    ('Personalisieren & Statusseite', 'Personalise & status page', 'Personnaliser & page d’état', 'Personalizza & pagina di stato'),
+    ('Name der Praxis (optional, erscheint neben dem Logo)', 'Practice name (optional, shown next to the logo)', 'Nom du cabinet (facultatif, affiché à côté du logo)', 'Nome dello studio (facoltativo, accanto al logo)'),
+    ('Eigenes Logo (optional: PNG, JPG, WebP oder SVG, max. 512 KB)', 'Own logo (optional: PNG, JPG, WebP or SVG, max. 512 KB)', 'Logo personnalisé (facoltatif : PNG, JPG, WebP ou SVG, max. 512 Ko)', 'Logo personalizzato (facoltativo: PNG, JPG, WebP o SVG, max. 512 KB)'),
+    ('Eigenes Logo entfernen', 'Remove own logo', 'Supprimer le logo personnalisé', 'Rimuovi il logo personalizzato'),
+    ('Statusseite ohne Login einschalten', 'Enable status page without login', 'Activer la page d’état sans connexion', 'Attiva la pagina di stato senza login'),
+    ('Auf der Statusseite Testetikett und „Fortsetzen“ erlauben', 'Allow test label and “Resume” on the status page', 'Autoriser l’étiquette de test et « Reprendre » sur la page d’état', 'Consenti etichetta di prova e «Riprendi» nella pagina di stato'),
+    ('Die Statusseite zeigt nur Druckername und Zustand – keine Druckinhalte, IP-Adressen oder Einstellungen. Ideal für ein Tablet oder einen Bildschirm am Empfang.', 'The status page only shows printer name and state – no print content, IP addresses or settings. Ideal for a tablet or screen at reception.', 'La page d’état n’affiche que le nom et l’état des imprimantes – aucun contenu, adresse IP ou réglage. Idéal pour une tablette ou un écran à l’accueil.', 'La pagina di stato mostra solo nome e stato delle stampanti – nessun contenuto, indirizzo IP o impostazione. Ideale per un tablet o uno schermo alla reception.'),
     # ---- Kopfzeile, allgemein ----
     ("Dienst aktiv", "Service running", "Service actif", "Servizio attivo"),
     ("Testmodus", "Test mode", "Mode test", "Modalità test"),
@@ -597,6 +648,17 @@ def build(root):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1, sort_keys=False)
             f.write("\n")
+    # Gleiche Texte fest in linprint.py (Ersatz, falls die Sprachdateien fehlen oder veraltet sind)
+    lp = os.path.join(root, "linprint.py")
+    with open(lp, encoding="utf-8") as f:
+        src = f.read()
+    blob = json.dumps({lang: {de: row[i] for de, row in seen.items()} for i, lang in enumerate(LANGS, 1)},
+                      ensure_ascii=False, separators=(",", ":"))
+    start, end = src.index("# I18N-BEGIN"), src.index("# I18N-END")
+    head = src[start:src.index("\n", start) + 1]
+    src = src[:start] + head + "I18N_BUILTIN = json.loads(r\"\"\"" + blob + "\"\"\")\n" + src[end:]
+    with open(lp, "w", encoding="utf-8") as f:
+        f.write(src)
     return len(seen)
 
 

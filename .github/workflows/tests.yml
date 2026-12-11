@@ -1,0 +1,38 @@
+# Prüft LinPrint bei jedem Hochladen (push) und bei jedem Pull Request.
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.11", "3.13"]   # Debian 11 / Raspberry Pi OS Bookworm / aktuell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Hilfsprogramme für PDF/SVG installieren
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils librsvg2-bin openssl
+      - name: Syntax prüfen
+        run: python -m py_compile linprint.py tests/*.py tools/*.py
+      - name: Unit-Tests
+        run: python -m unittest discover -s tests -v
+      - name: Sprachdateien aktuell?
+        run: |
+          python tools/i18n_source.py
+          git diff --exit-code config/i18n linprint.py || { echo "::error::config/i18n oder die eingebauten Übersetzungen sind veraltet – bitte 'python3 tools/i18n_source.py' ausführen und einchecken"; exit 1; }
+
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell-Skripte prüfen
+        run: |
+          for f in install.sh update.sh uninstall.sh; do bash -n "$f"; done
+          shellcheck --severity=error install.sh update.sh uninstall.sh
