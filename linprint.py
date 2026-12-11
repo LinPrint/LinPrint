@@ -301,7 +301,7 @@ CONFIG_DOCS = {
     "network.web_port_http": ("Weboberfläche HTTP", "port", True),
     "network.web_port_https": ("Weboberfläche HTTPS", "port", True),
     "network.network_timeout": ("Timeout für Netzwerkdrucker in Sekunden", "int", False),
-    "network.tls_autodetect": ("HTTP und HTTPS auf jedem Port automatisch erkennen (wie med2print)", "bool", True),
+    "network.tls_autodetect": ("HTTP und HTTPS auf jedem Port automatisch erkennen (z.B. https://…:33598/)", "bool", True),
     "security.web_login": ("Login für die Weboberfläche verlangen (true/false)", "bool", False),
     "security.web_user": ("Admin-Benutzername (Passwort: linprint passwd)", "str", False),
     "security.session_hours": ("Wie lange ein Login gültig bleibt (Stunden)", "int", False),

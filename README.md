@@ -48,7 +48,7 @@ cd ~/LinPrint && git pull && sudo bash update.sh
 ```
 
 **Danach:** `linprint` öffnet die Konsole (Status, Systemübersicht, Befehle; `exit` beendet),
-die Weboberfläche läuft unter `https://<pi>.local:33601`. Handbuch: [`docs/LinPrint_Handbuch_1.7.pdf`](docs/LinPrint_Handbuch_1.7.pdf).
+die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 > Ist das Repository **privat**, vorher auf dem Pi anmelden: `sudo apt install -y gh && gh auth login`
 > (GitHub.com → HTTPS → Login with a web browser). Updates per Knopfdruck funktionieren nur bei einem öffentlichen Repository.
@@ -676,13 +676,13 @@ LinPrint rastert sie in der Auflösung des Druckers.
 
 ## Einbindung in die Praxissoftware
 
-LinPrint stellt eine lokale Druck-API in der Art von Windows-Druckdiensten wie *med2print*
-bereit: dieselben Standardports (`33598`/`33599`) und den Endpunkt `/getPrinters`.
+LinPrint stellt eine lokale Druck-API bereit, wie sie Befundportale für ihre Druckeranbindung
+erwarten: die Standardports `33598`/`33599` und den Endpunkt `/getPrinters`.
 
 Beispiel für eine Web-Applikation, in der ein Druckdienst per URL eingetragen wird:
 
 1. In den Druckereinstellungen der Praxissoftware einen Drucker hinzufügen.
-2. Als URL des Druckdienstes eintragen: `https://<IP-des-Pi>:33598/` (wie bei med2print) oder `:33599/`
+2. Als URL des Druckdienstes eintragen: `https://<IP-des-Pi>:33598/` oder `:33599/`
 3. Das Zertifikat des Pi auf den Arbeitsplätzen als vertrauenswürdig installieren (siehe unten).
 
 > ⚠️ **Wichtig:** Wie eine bestimmte Praxissoftware ihre Druckaufträge genau sendet, ist nicht
@@ -692,7 +692,7 @@ Beispiel für eine Web-Applikation, in der ein Druckdienst per URL eingetragen w
 > (siehe unten) einschalten, in der Praxissoftware drucken und das Ergebnis als Issue melden.
 
 **HTTP und HTTPS auf jedem Port:** LinPrint erkennt bei jeder Verbindung selbst, ob verschlüsselt
-wird. `https://…:33598/` (wie in der med2print-Dokumentation) funktioniert deshalb genauso wie
+wird. `https://…:33598/` funktioniert deshalb genauso wie
 `https://…:33599/`. Abschalten: `linprint config set network.tls_autodetect false`.
 Ist HTTP deaktiviert (`network.http_enabled false`), werden unverschlüsselte Anfragen abgewiesen.
 
@@ -894,7 +894,7 @@ linprint/
 ├─ install.sh             Installer (Standard/Erweitert, Checkliste)
 ├─ tests/                 Unit-Tests und simulierter Zebra-Drucker
 ├─ tools/i18n_source.py   Übersetzungen (erzeugt config/i18n/*.json)
-├─ docs/                  Handbuch als PDF (LinPrint_Handbuch_1.7.pdf)
+├─ docs/                  Release-Notizen (Handbuch folgt)
 ├─ .github/workflows/     Tests bei jedem Hochladen (tests.yml), Release-Workflow (release.yml)
 ├─ update.sh              Update
 ├─ uninstall.sh           Deinstallation
@@ -921,5 +921,5 @@ Systemdateien: `/etc/systemd/system/linprint.service`, `/usr/local/bin/linprint`
 Lizenz: *noch festzulegen* (z.B. MIT). Bitte eine `LICENSE`-Datei ergänzen.
 
 LinPrint ist ein unabhängiges Projekt und steht in keiner Verbindung zu Zebra Technologies,
-med2print oder Herstellern von Praxissoftware. Zebra, ZPL, Link-OS und die Modellbezeichnungen
+Anbietern von Befundportalen oder Herstellern von Praxissoftware. Zebra, ZPL, Link-OS und die Modellbezeichnungen
 sind Marken der Zebra Technologies Corp. Raspberry Pi ist eine Marke der Raspberry Pi Ltd.

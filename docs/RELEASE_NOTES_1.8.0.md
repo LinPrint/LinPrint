@@ -29,5 +29,5 @@
 - `uninstall.sh` verwendet die neue Deinstallation
 
 ### Sonstiges
-- „mednet“ in Texten durch „Befundportal“ ersetzt
+- Neutrale Bezeichnungen: keine Namen fremder Produkte mehr, stattdessen „Befundportal“
 - Druck-API nimmt optional einen Benutzer an (`user` oder Header `X-User`)

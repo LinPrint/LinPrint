@@ -228,7 +228,7 @@ if [[ "$MODE" == advanced ]]; then
   ask_yn HTTPS "HTTPS aktivieren (empfohlen)? (j/n)" ja
   ask API_HTTP "Druck-API Port (HTTP, Befundportal: 33598)" "$API_HTTP" is_port
   [[ $HTTPS == ja ]] && ask API_HTTPS "Druck-API Port (HTTPS)" "$API_HTTPS" is_port
-  [[ $HTTPS == ja ]] && ask_yn TLS_AUTO "HTTP und HTTPS auf demselben Port erkennen (wie med2print)? (j/n)" ja
+  [[ $HTTPS == ja ]] && ask_yn TLS_AUTO "HTTP und HTTPS auf demselben Port erkennen? (j/n)" ja
   ask WEB_HTTP "Weboberfläche Port (HTTP)" "$WEB_HTTP" is_port
   [[ $HTTPS == ja ]] && ask WEB_HTTPS "Weboberfläche Port (HTTPS)" "$WEB_HTTPS" is_port
   ask ADMIN_USER "Admin-Benutzername" "$ADMIN_USER" is_user
