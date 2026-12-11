@@ -391,6 +391,28 @@ class AuditTests(Base):
 
 
 
+class VersionPickTests(Base):
+    """Weboberfläche: bestimmte Version installieren (nicht nur die neueste)."""
+
+    def test_update_job_with_release(self):
+        calls = []
+        real_install, real_restart = lp.install_release, lp.restart_self_later
+        lp.install_release = lambda cfg, rel, progress=False, report=None: (calls.append(rel["tag"]), report and report(50, "x"), rel["tag"])[2]
+        lp.restart_self_later = lambda delay=1.5: False
+        try:
+            self.assertTrue(lp.start_update_job(self.cfg, "admin", {"tag": "1.9.0", "url": "u", "sha_url": ""}))
+            for _ in range(50):
+                if not lp.UPDATE_PROG["running"]:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(calls, ["1.9.0"])
+            self.assertEqual(lp.UPDATE_PROG["version"], "1.9.0")
+            self.assertEqual(lp.UPDATE_PROG["pct"], 100)
+            self.assertFalse(lp.UPDATE_PROG["error"])
+        finally:
+            lp.install_release, lp.restart_self_later = real_install, real_restart
+
+
 class BuiltinI18nTests(Base):
     """Nach einem Update fehlen neue Texte in den alten Sprachdateien – die eingebauten Übersetzungen springen ein."""
 

@@ -39,7 +39,19 @@ SPIN_PID=""; CUR_STEP=""
 banner() {
   [[ $TTY -eq 1 ]] && clear
   local cols; cols=$(tput cols 2>/dev/null || echo 80)
-  if [[ $TTY -eq 1 && "${LANG:-}${LC_ALL:-}" == *[Uu][Tt][Ff]* && $cols -ge 111 ]]; then
+  # Kopf wie in der LinPrint-Shell: Strichcode passt sich der Fensterbreite an (ab ca. 90 Zeichen)
+  if [[ $TTY -eq 1 && "${LANG:-}${LC_ALL:-}" == *[Uu][Tt][Ff]* && $cols -ge 90 && $cols -lt 111 ]] \
+     && command -v python3 >/dev/null 2>&1 && [[ -f "$SRC/linprint.py" ]] \
+     && LP_HEAD=$(python3 - "$SRC/linprint.py" "$cols" "v${LP_VERSION} · by adrithekid" 2>/dev/null <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("lp_head", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+print("\n".join(m.header_lines(int(sys.argv[2]), right=sys.argv[3])))
+PY
+) && [[ -n "$LP_HEAD" ]]; then
+    echo; printf '%s\n\n' "$LP_HEAD"
+  elif [[ $TTY -eq 1 && "${LANG:-}${LC_ALL:-}" == *[Uu][Tt][Ff]* && $cols -ge 111 ]]; then
     echo
     printf '%b\n' '\e[38;5;30m╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮\e[0m'
     printf '%b\n' '\e[38;5;30m│\e[0m                                                                                                             \e[38;5;30m│\e[0m'

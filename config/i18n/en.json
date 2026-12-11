@@ -1,6 +1,12 @@
 {
  "language": "en",
  "strings": {
+  "Dienst ohne Autostart": "Service without autostart",
+  "Bestimmte Version installieren": "Install a specific version",
+  "Zum Beispiel zuerst auf eine Zwischenversion statt direkt auf die neueste – oder zurück auf eine ältere Version.": "For example, first to an intermediate version instead of straight to the latest – or back to an older version.",
+  "Verfügbare Versionen anzeigen": "Show available versions",
+  "Diese Version installieren": "Install this version",
+  "Version": "Version",
   "Alle Drucker bereit": "All printers ready",
   "Drucker ist bereit": "Printer is ready",
   "Drucker druckt nicht": "Printer is not printing",

@@ -1,6 +1,12 @@
 {
  "language": "fr",
  "strings": {
+  "Dienst ohne Autostart": "Service sans démarrage automatique",
+  "Bestimmte Version installieren": "Installer une version précise",
+  "Zum Beispiel zuerst auf eine Zwischenversion statt direkt auf die neueste – oder zurück auf eine ältere Version.": "Par exemple d’abord vers une version intermédiaire plutôt que directement vers la plus récente – ou revenir à une version plus ancienne.",
+  "Verfügbare Versionen anzeigen": "Afficher les versions disponibles",
+  "Diese Version installieren": "Installer cette version",
+  "Version": "Version",
   "Alle Drucker bereit": "Toutes les imprimantes sont prêtes",
   "Drucker ist bereit": "L’imprimante est prête",
   "Drucker druckt nicht": "L’imprimante n’imprime pas",

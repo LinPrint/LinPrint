@@ -9,7 +9,13 @@ import json
 import os
 
 T = [
-    # ---- 1.9: Abmeldung bei Inaktivität, Statusseite ----
+    # ---- 1.9: Abmeldung bei Inaktivität, Statusseite, Versionswahl ----
+    ('Dienst ohne Autostart', 'Service without autostart', 'Service sans démarrage automatique', 'Servizio senza avvio automatico'),
+    ('Bestimmte Version installieren', 'Install a specific version', 'Installer une version précise', 'Installare una versione specifica'),
+    ('Zum Beispiel zuerst auf eine Zwischenversion statt direkt auf die neueste – oder zurück auf eine ältere Version.', 'For example, first to an intermediate version instead of straight to the latest – or back to an older version.', 'Par exemple d’abord vers une version intermédiaire plutôt que directement vers la plus récente – ou revenir à une version plus ancienne.', 'Ad esempio prima a una versione intermedia invece che direttamente all’ultima – oppure tornare a una versione precedente.'),
+    ('Verfügbare Versionen anzeigen', 'Show available versions', 'Afficher les versions disponibles', 'Mostra le versioni disponibili'),
+    ('Diese Version installieren', 'Install this version', 'Installer cette version', 'Installa questa versione'),
+    ('Version', 'Version', 'Version', 'Versione'),
     ('Alle Drucker bereit', 'All printers ready', 'Toutes les imprimantes sont prêtes', 'Tutte le stampanti sono pronte'),
     ('Drucker ist bereit', 'Printer is ready', 'L’imprimante est prête', 'La stampante è pronta'),
     ('Drucker druckt nicht', 'Printer is not printing', 'L’imprimante n’imprime pas', 'La stampante non stampa'),

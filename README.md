@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by adrithekid*
 
-📘 **[Handbuch 1.9 (PDF)](docs/LinPrint_Handbuch_1.9.pdf)** · [Release-Notizen 1.9.0](docs/RELEASE_NOTES_1.9.0.md)
+📘 **[Handbuch 1.9 (PDF)](docs/LinPrint_Handbuch_1.9.pdf)** · Release-Notizen [1.9.1](docs/RELEASE_NOTES_1.9.1.md) · [1.9.0](docs/RELEASE_NOTES_1.9.0.md)
 
 </div>
 
@@ -275,7 +275,7 @@ Der Einrichtungsassistent lässt sich jederzeit erneut starten: `sudo linprint s
 | **Statistik** | Etiketten heute / 7 / 30 Tage / gesamt, Verlauf 14 Tage, Druckkopf-Zähler · *Reinigung erfasst* · *Neuer Druckkopf* |
 | **Letzte Druckaufträge** | Zeit, Typ, Drucker, PC, Ergebnis (ohne Druckinhalte) |
 | **Sicherung** | Sicherung herunterladen (optional mit Passwort) · Wiederherstellen |
-| **Update** | installierte/neueste Version, Änderungen, *Jetzt aktualisieren* mit Ladebalken und allen Schritten |
+| **Update** | installierte/neueste Version, Änderungen, *Jetzt aktualisieren* mit Ladebalken und allen Schritten · *Bestimmte Version installieren* (Zwischenversion oder Downgrade) |
 | **◐ Auto / ☀ Hell / ☾ Dunkel** | Darstellung (Knopf oben rechts, wird im Browser gemerkt) |
 | **Diagnose** | gleiche Prüfungen wie `linprint doctor` |
 | **Log** | die letzten 300 Logzeilen |
@@ -453,7 +453,7 @@ Arbeitsplatz auch dann, wenn die Praxissoftware einen anderen Drucker schickt. S
 `http://<pi>:33598/health` liefert ohne Login – und ohne Patientendaten – den Zustand:
 
 ```json
-{"status": "ok", "version": "1.9.0", "uptime": 86400, "printers": 3, "unreachable": 0, "problems": 0, "queue": 0}
+{"status": "ok", "version": "1.9.1", "uptime": 86400, "printers": 3, "unreachable": 0, "problems": 0, "queue": 0}
 ```
 
 `status` ist `degraded`, sobald ein Drucker nicht erreichbar oder gestört ist oder Aufträge warten.
@@ -853,7 +853,7 @@ sudo linprint config set update.repo ''    # Updates ausschalten
 ```
 
 Eine neue Version veröffentlichen: `VERSION` in `linprint.py` erhöhen, committen, dann
-`git tag v1.9.1 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
+`git tag v1.9.2 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
 testet und erstellt das Release mit `linprint.py` und `linprint.py.sha256`. Vor dem Ersetzen werden
 Prüfsumme, Syntax und Versionsnummer kontrolliert; die alte Version bleibt als `linprint.py.bak`.
 

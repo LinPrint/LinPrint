@@ -1,6 +1,12 @@
 {
  "language": "it",
  "strings": {
+  "Dienst ohne Autostart": "Servizio senza avvio automatico",
+  "Bestimmte Version installieren": "Installare una versione specifica",
+  "Zum Beispiel zuerst auf eine Zwischenversion statt direkt auf die neueste – oder zurück auf eine ältere Version.": "Ad esempio prima a una versione intermedia invece che direttamente all’ultima – oppure tornare a una versione precedente.",
+  "Verfügbare Versionen anzeigen": "Mostra le versioni disponibili",
+  "Diese Version installieren": "Installa questa versione",
+  "Version": "Versione",
   "Alle Drucker bereit": "Tutte le stampanti sono pronte",
   "Drucker ist bereit": "La stampante è pronta",
   "Drucker druckt nicht": "La stampante non stampa",
