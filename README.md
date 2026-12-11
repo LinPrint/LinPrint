@@ -33,6 +33,14 @@ sudo bash install.sh
 Der Installer fragt nach **Standard** (empfohlen, keine weiteren Fragen) oder **Erweitert** und zeigt am Ende
 die Adresse der Weboberfläche und das Admin-Passwort.
 
+**Als Debian-Paket** (ab 2.0, z.B. für NinjaOne – ohne Fragen, Zugangsdaten in `/root/linprint-zugang.txt`):
+
+```bash
+wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.0_all.deb
+sudo apt install -y ./linprint_2.0.0_all.deb
+# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.0_all.deb
+```
+
 **Ohne git** (ZIP von GitHub):
 
 ```bash
@@ -74,6 +82,8 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 - [Betrieb auf dem Raspberry Pi](#betrieb-auf-dem-raspberry-pi)
 - [Sicherheit & Datenschutz](#sicherheit--datenschutz)
 - [Update & Deinstallation](#update--deinstallation)
+- [Weboberfläche abschalten (Headless)](#weboberfläche-abschalten-headless)
+- [Praxis-Stammdaten](#praxis-stammdaten)
 - [Fehlerbehebung](#fehlerbehebung)
 - [Projektaufbau](#projektaufbau)
 - [Credits & Lizenz](#credits--lizenz)
@@ -246,6 +256,20 @@ liegt in `/var/log/linprint-install.log`.
 | `--advanced` | direkt in den erweiterten Modus |
 | `--verbose` | alle Ausgaben live anzeigen (Fehlersuche) |
 | `--with-cups` / `--no-cups` | CUPS für Büro-/Dokumentdrucker installieren bzw. nicht |
+| `--no-web` / `--with-web` | ohne Weboberfläche (Headless) bzw. mit, ohne nachzufragen |
+
+Ab 2.0 installiert `install.sh` LinPrint intern als **Debian-Paket** `linprint` (gebaut aus dem
+Download-Ordner mit `packaging/build-deb.sh`, oder ein fertiges `linprint_VERSION_all.deb` daneben).
+Damit kennt `apt` LinPrint: `apt show linprint`, `sudo apt remove linprint` (Einstellungen bleiben),
+`sudo apt purge linprint` (alles weg). Bestehende Installationen werden beim Update übernommen –
+Konto, Drucker, Zertifikat und Einstellungen bleiben.
+
+| Datei/Ordner | Inhalt |
+|---|---|
+| `/opt/linprint/linprint.py`, `README.md`, `config/i18n/` | Programm (gehört dem Paket) |
+| `/opt/linprint/linprint.ini`, `config/`, `logs/`, `stats.json`, `audit.db` | Einstellungen und Daten (bleiben bei `apt remove`) |
+| `/usr/bin/linprint` | Befehl |
+| `/etc/systemd/system/linprint.service` | Dienst (von `postinst` eingerichtet) |
 
 Der Einrichtungsassistent lässt sich jederzeit erneut starten: `sudo linprint setup`
 (mit `--advanced` zusätzlich Ports und Protokolle).
@@ -798,6 +822,9 @@ LinPrint ist für den Dauerbetrieb ausgelegt:
 
 ## Sicherheit & Datenschutz
 
+Ausführlich für Schweiz (DSG) und EU (DSGVO): **[docs/DATENSCHUTZ.md](docs/DATENSCHUTZ.md)** – welche Daten
+wo liegen, wie lange, und was das Gerät verlässt.
+
 LinPrint verarbeitet in einer Arztpraxis unter Umständen **Patientendaten** (Namen, Geburtsdaten
 auf Etiketten). Deshalb gilt:
 
@@ -834,7 +861,15 @@ git pull
 sudo bash update.sh        # Konto, Drucker, Zertifikat und Einstellungen bleiben erhalten
 ```
 
-`update.sh` legt eine Sicherung der alten Version an (`linprint.py.bak`) und startet den Dienst neu.
+`update.sh` legt eine Sicherung der alten Version an (`linprint.py.bak`), installiert ab 2.0 das
+Debian-Paket und startet den Dienst neu.
+
+**Update mit dem Debian-Paket** (z.B. als NinjaOne-Skript):
+
+```bash
+sudo apt install -y ./linprint_2.0.1_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
+sudo linprint update --yes                      # oder direkt von GitHub (nimmt das .deb, falls installiert als Paket)
+```
 
 **Update über GitHub-Releases (Weboberfläche oder `sudo linprint update`)**
 
@@ -853,8 +888,8 @@ sudo linprint config set update.repo ''    # Updates ausschalten
 ```
 
 Eine neue Version veröffentlichen: `VERSION` in `linprint.py` erhöhen, committen, dann
-`git tag v1.9.2 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
-testet und erstellt das Release mit `linprint.py` und `linprint.py.sha256`. Vor dem Ersetzen werden
+`git tag v2.0.1 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
+testet und erstellt das Release mit `linprint.py`, `linprint_VERSION_all.deb` und den Prüfsummen. Vor dem Ersetzen werden
 Prüfsumme, Syntax und Versionsnummer kontrolliert; die alte Version bleibt als `linprint.py.bak`.
 
 > **Hinweis:** Die Update-Prüfung braucht ein **öffentliches** Repository (die GitHub-API liefert private
@@ -865,7 +900,29 @@ sudo linprint uninstall              # Warnung, Sicherung anbieten, Bestätigung
 sudo linprint uninstall --keep-data  # Einstellungen und Statistik behalten
 sudo linprint uninstall --yes --purge   # ohne Fragen, alles löschen (z.B. über NinjaOne)
 sudo bash uninstall.sh               # dasselbe aus dem Download-Ordner
+sudo apt remove linprint             # Debian-Paket: entfernen, Einstellungen bleiben in /opt/linprint
+sudo apt purge linprint              # alles löschen
 ```
+
+Ist LinPrint als Paket installiert, ruft `linprint uninstall` nach den Rückfragen selbst `apt remove`
+bzw. `apt purge` auf.
+
+### NinjaOne
+
+Alle Befehle laufen ohne Rückfragen und ohne Terminal; der Exit-Code zeigt Erfolg (0) oder Fehler.
+
+| Aufgabe | Skript (als root) |
+|---|---|
+| Installieren | `apt-get install -y ./linprint_2.0.0_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
+| Update | `linprint update --yes` oder `apt-get install -y ./linprint_X.Y.Z_all.deb` |
+| Bestimmte Version | `linprint update --version 2.0.0 --yes` |
+| Zustand überwachen | `linprint status --check` → eine Zeile, Exit-Code **0** OK, **1** Störung (Papier, Deckel, Warteschlange), **2** Dienst aus |
+| Details als JSON | `linprint status --json` |
+| Weboberfläche aus/an | `linprint web off` / `linprint web on` |
+| Entfernen | `linprint uninstall --yes [--purge]` oder `apt-get purge -y linprint` |
+
+Die Zugangsdaten einer Neuinstallation stehen in `/root/linprint-zugang.txt` (nur root lesbar) und in der
+Ausgabe des Skripts; nach dem Notieren löschen.
 
 ### Docker?
 
@@ -875,6 +932,42 @@ Firewall und – ab 1.8 – Netzwerk-Einstellungen des Pi (IP, DNS, Hostname). I
 all das mit `--network host`, `--privileged` und Gerätefreigaben wieder geöffnet werden; Netzwerk-
 und Firewall-Änderungen wären trotzdem nicht möglich. Für den Einsatz als eigene Box bringt Docker
 deshalb keinen Vorteil.
+
+## Weboberfläche abschalten (Headless)
+
+Für Praxen, in denen niemand die Weboberfläche braucht, oder wenn kein Admin-Login im Netz sein soll:
+
+```bash
+sudo linprint web off                 # Ports 33600/33601 zu, kein Login im Netz
+sudo linprint web off --keep-status   # nur die Statusseite bleibt (Tablet am Empfang), ohne Login
+sudo linprint web on                  # wieder einschalten
+linprint web                          # Zustand anzeigen
+```
+
+Ohne Weboberfläche laufen **Druck-API, Warteschlange, Arbeitsplätze, Statistik und alle Shell-Befehle**
+unverändert weiter; die Firewall-Freigaben werden automatisch angepasst. `linprint doctor` und
+`linprint status` zeigen den Modus an. Was sonst nur in der Weboberfläche ging, gibt es auch in der Shell:
+
+```bash
+sudo linprint logo set /home/pi/logo.png    # Praxis-Logo (PNG/JPG/WebP/SVG, max. 512 KB); logo remove
+linprint preview vorlage.pdf                # Etikett-Vorschau als PNG, so wie der Zebra es druckt
+sudo linprint praxis set telefon "044 123 45 67"
+```
+
+## Praxis-Stammdaten
+
+Admin-Bereich **Praxis** (links in der Navigation) bzw. `linprint praxis`: Name, Adresse, Telefon,
+E-Mail, Ansprechperson, Kunden-/Vertragsnummer und GLPI-Entität/-Standort beim IT-Support sowie die
+Ärztinnen und Ärzte mit Fachrichtung, ZSR-Nummer, GLN und Einsender-Nummer. Grundlage für die
+Support-Tickets ab 2.1. Der Praxisname ist derselbe wie unter „Personalisieren“ und erscheint auf der
+Statusseite. Die Daten liegen in `config/praxis.json` und sind in der Sicherung enthalten.
+
+```bash
+linprint praxis                                        # anzeigen
+sudo linprint praxis set adresse "Seestrasse 1, 8000 Zürich"
+sudo linprint praxis arzt add "Dr. med. Anna Muster" --fach Allgemeinmedizin --zsr A123456 --gln 7601000000000
+sudo linprint praxis arzt remove 1
+```
 
 ## Fehlerbehebung
 
@@ -905,10 +998,11 @@ linprint service logs        # Live-Log (Strg+C beendet)
 ```
 linprint/
 ├─ linprint.py            Programm (Dienst, Weboberfläche, CLI) – nur Python-Standardbibliothek
-├─ install.sh             Installer (Standard/Erweitert, Checkliste)
+├─ install.sh             Installer (Standard/Erweitert, Checkliste) – installiert das Debian-Paket
+├─ packaging/             Debian-Paket: build-deb.sh, Befehl /usr/bin/linprint, postinst/prerm/postrm
 ├─ tests/                 Unit-Tests und simulierter Zebra-Drucker
 ├─ tools/i18n_source.py   Übersetzungen (erzeugt config/i18n/*.json)
-├─ docs/                  Release-Notizen (Handbuch folgt)
+├─ docs/                  Release-Notizen, Handbuch, Datenschutz (DATENSCHUTZ.md)
 ├─ .github/workflows/     Tests bei jedem Hochladen (tests.yml), Release-Workflow (release.yml)
 ├─ update.sh              Update
 ├─ uninstall.sh           Deinstallation
@@ -921,12 +1015,14 @@ linprint/
 ├─ linprint.ini           Konfiguration inkl. Passwort-Hash – nicht weitergeben
 ├─ config/printer.conf    Drucker
 ├─ config/stations.json   Arbeitsplätze
+├─ config/praxis.json     Praxis-Stammdaten (ab 2.0)
 ├─ stats.json             Statistik (nur Zähler)
 ├─ config/https/          Zertifikat und Schlüssel
 └─ logs/                  Logdateien (täglich rotiert)
 ```
 
-Systemdateien: `/etc/systemd/system/linprint.service`, `/usr/local/bin/linprint`, `/etc/profile.d/linprint.sh` (SSH-Status).
+Systemdateien: `/etc/systemd/system/linprint.service`, `/usr/bin/linprint` (Paket; ältere Installationen
+`/usr/local/bin/linprint`), `/etc/profile.d/linprint.sh` (SSH-Status).
 
 ## Credits & Lizenz
 
