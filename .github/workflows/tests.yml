@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04   # bietet Python 3.9 noch an (ubuntu-latest nicht mehr)
     strategy:
       fail-fast: false
       matrix:
@@ -29,7 +29,7 @@ jobs:
           git diff --exit-code config/i18n linprint.py || { echo "::error::config/i18n oder die eingebauten Übersetzungen sind veraltet – bitte 'python3 tools/i18n_source.py' ausführen und einchecken"; exit 1; }
 
   shell:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04   # bietet Python 3.9 noch an (ubuntu-latest nicht mehr)
     steps:
       - uses: actions/checkout@v4
       - name: Shell-Skripte prüfen
