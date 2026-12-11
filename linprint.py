@@ -231,7 +231,7 @@ DEFAULTS = {
     "jobs": {"reprint_minutes": "10"},
     "alerts": {"webhook_url": "", "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": "587",
                "smtp_user": "", "smtp_password": "", "smtp_starttls": "true", "after_minutes": "10", "on_start": "true"},
-    "general": {"rootdir": "", "UI_LANGUAGE": "de", "cli_banner": "true", "default_view": "simple"},
+    "general": {"rootdir": "", "UI_LANGUAGE": "de", "cli_banner": "true", "default_view": "auto"},
     "queue": {"enabled": "true", "max_age_minutes": "30", "retry_seconds": "10", "hold_on_problem": "false"},
     "update": {"repo": "LinPrint/LinPrint", "check": "true"},
     "stats": {"head_warn_km": "0"},
@@ -269,7 +269,7 @@ CONFIG_DOCS = {
     "printers.document": ("Standard-Dokumentdrucker (PDF ohne Druckerangabe)", "str", False),
     "printers.label": ("Standard-Etikettendrucker (ZPL/SVG ohne Druckerangabe)", "str", False),
     "printers.unknown_fallback": ("Unbekannter Druckername in der Anfrage → Arbeitsplatz/Standard verwenden statt Fehler", "bool", False),
-    "general.default_view": ("Ansicht der Weboberfläche für neue Browser: simple (einfach) oder advanced (erweitert)", "choice:simple,advanced", False),
+    "general.default_view": ("Ansicht der Weboberfläche: auto (ein Drucker → einfach, mehrere → erweitert) oder advanced (immer erweitert)", "choice:auto,simple,advanced", False),
     "general.cli_banner": ("Schriftzug und Status bei jedem linprint-Befehl anzeigen (true/false)", "bool", False),
     "system.sd_protect": ("SD-Karte schonen: Logs im Arbeitsspeicher, Statistik seltener speichern (sudo linprint sdcard on|off)", "bool", True),
     "printers.status_check": ("Zebra-Status vor jedem Druck prüfen und im Auftrag vermerken (Papier leer, Deckel offen …)", "bool", False),
@@ -3920,7 +3920,7 @@ class WebHandler(BaseHandler):
                 "status_check": self.cfg.getbool("printers", "status_check"),
                 "storage": storage_text(self.cfg)[0],
                 "hold_on_problem": self.cfg.getbool("queue", "hold_on_problem"),
-                "default_view": self.cfg.get("general", "default_view", "simple"),
+                "default_view": self.cfg.get("general", "default_view", "auto"),
                 "lang": lang, "langs": UI_LANGS, "i18n": i18n, "jobs": jobs,
                 "single": single_printer_info(self.cfg, raw[0]) if len(raw) == 1 else None}
 
@@ -4204,7 +4204,10 @@ a.btn{display:inline-flex;align-items:center;border:1px solid var(--line);color:
 .who{display:grid;gap:6px}.who div{display:grid;grid-template-columns:minmax(120px,1fr) 2fr 50px;gap:10px;align-items:center;font-size:14px}
 .who i{display:block;height:8px;border-radius:4px;background:var(--acc)}.who b{text-align:right}
 .steps{margin:6px 0 0;padding-left:22px;font-size:15px}.steps li{margin:4px 0}
-.meta{font-size:13px;color:var(--mute)}.meta a{color:var(--acc)}
+.meta{font-size:13px;color:var(--mute)}
+.setup{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-top:10px}
+.setup button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:12px 14px;border-radius:8px;height:100%}
+.setup button b{font-size:14px}.setup button span{font-size:12px;color:var(--mute);font-weight:400}.meta a{color:var(--acc)}
 header .mode{font-weight:600}
 /* ---- Tablet ---- */
 @media(max-width:1000px){td.act button,td.act select{margin:2px 0}.card h2{flex-wrap:wrap}}
@@ -4244,7 +4247,10 @@ header .mode{font-weight:600}
  <section class="card" id="q-card" style="display:none"><h2><span>Warteschlange</span><span class="badge warn" id="q-count"></span><span class="sp"></span>
   <button onclick='qAct({action:"retry"})'>Alle jetzt senden</button><button class="del" onclick='if(confirm("Alle wartenden Aufträge löschen?"))qAct({action:"clear"})'>Alle löschen</button></h2>
   <p class="hint" id="q-hint"></p><div id="queue"></div></section>
- <section class="card simple-only" id="simple-card"><h2><span id="simple-title">Drucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="simple"></div></section>
+ <section class="card simple-only" id="simple-card"><h2><span id="simple-title">Drucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="simple"></div><div id="simple-search"></div></section>
+ <section class="card simple-only" id="simple-setup" style="display:none"><h2>Einrichtung</h2>
+  <p class="hint">Das Wichtigste für eine Praxis mit einem Etikettendrucker. Alles Weitere unter „Ansicht: Erweitert“ (oben rechts).</p>
+  <div class="setup" id="setup-btns"></div></section>
  <section class="card adv" id="raw-card"><h2><span data-t="raw">Zebra- und Etikettendrucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="raw"></div></section>
  <section class="card adv" id="search-card"><h2 data-t="search">Drucker suchen</h2>
   <div class="row">
@@ -4496,10 +4502,15 @@ async function load(){S=await api("/ui/api/state");L=Object.assign({},S.i18n||{}
  $("al-on_start").checked=S.alerts.on_start==="true";$("al-smtp_password").placeholder=S.alerts.smtp_password_set?"(gespeichert – leer lassen)":"";
  $("al-last").innerHTML=S.alerts.last.length?`<h4>Zuletzt gesendet</h4>`+S.alerts.last.map(a=>`<div class="small">${esc(a.time.replace("T"," "))} · ${esc(a.title)} ${a.error?`<span style="color:var(--bad)">– ${esc(a.error)}</span>`:"✓"}</div>`).join(""):""}
 // ---- Einfache Ansicht ----
-function getMode(){let m="";try{m=localStorage.getItem("lp-mode")||""}catch(e){}return m||(S&&S.default_view)||"simple"}
+// Ansicht: ein Drucker → einfach, mehrere → erweitert. Eine Umschaltung von Hand gilt, bis sich das ändert
+// (z.B. ein zweiter Drucker dazukommt).
+function autoMode(){const n=S?S.raw.length:0,dv=(S&&S.default_view)||"auto";return dv==="advanced"?dv:(n<=1?"simple":"advanced")}  // "simple" (Standard bis 1.7) = auto
+function getMode(){let m="",at="";try{m=localStorage.getItem("lp-mode")||"";at=localStorage.getItem("lp-mode-n")||""}catch(e){}
+ const many=S&&S.raw.length>1;if(m&&at!==""&&(at==="many")!==!!many)m="";return m||autoMode()}
 function showMode(){const simple=getMode()==="simple";document.body.classList.toggle("simple",simple);
- $("b-mode").textContent=simple?"Ansicht: Einfach":"Ansicht: Erweitert"}
-function toggleMode(){const n=getMode()==="simple"?"advanced":"simple";try{localStorage.setItem("lp-mode",n)}catch(e){}showMode();if(n==="advanced"){loadStats().catch(()=>{});loadAudit().catch(()=>{});loadLogs()}}
+ $("b-mode").textContent=simple?"Ansicht: Einfach":"Ansicht: Erweitert";
+ $("b-mode").title=(simple?"Einfach: ein Drucker, nur das Wichtigste":"Erweitert: mehrere Drucker, alle Einstellungen")+" – klicken zum Umschalten"}
+function toggleMode(){const n=getMode()==="simple"?"advanced":"simple";try{localStorage.setItem("lp-mode",n);localStorage.setItem("lp-mode-n",S&&S.raw.length>1?"many":"one")}catch(e){}showMode();if(n==="advanced"){loadStats().catch(()=>{});loadAudit().catch(()=>{});loadLogs()}}
 function hintFor(p){const t=(p.status_text||"")+" "+(p.status||"");
  if(p.status==="Available")return["","Alles in Ordnung."];
  if(/Papier leer/.test(t))return["warn","Neue Etikettenrolle einlegen und die Klappe schliessen. Wartende Etiketten druckt der Drucker danach selbst."];
@@ -4538,11 +4549,30 @@ function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==
  ${S.system.length?`<p class="meta">Dokumentdrucker: ${S.system.map(x=>esc(x.name)+" ("+esc(x.status_text)+")").join(", ")}</p>`:""}
  </div>`}
 const reprintLast=n=>{const j=S.jobs.find(j=>j.printer===n&&(S.reprint||{})[j.id]!=null);if(j)reprint(j.id,n)};
-function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Etikettendrucker":"Drucker";
+function renderSetup(){const p=S.raw[0],box=$("simple-setup");box.style.display=S.raw.length<=1?"":"none";if(S.raw.length>1)return;
+ const b=(t,s,f,dis)=>`<button onclick="${f}"${dis?" disabled":""}><b>${t}</b><span>${s}</span></button>`;
+ $("setup-btns").innerHTML=(p?[
+  p.language==="zpl"?b("Druckqualität &amp; Etiketten","Druckdichte, Geschwindigkeit, Etikettenart",`openZebra(${esc(JSON.stringify(p.name))})`):"",
+  b("Drucker ersetzen","Neuen oder anderen Drucker suchen","simpleSearch()"),
+  b("Drucker-Adresse ändern","Neue IP, z.B. nach Wechsel des Netzwerks","changeAddr()"),
+ ]:[b("Drucker suchen","Netzwerk und USB durchsuchen","simpleSearch()"),b("Manuell hinzufügen","IP-Adresse des Druckers eingeben","openAdd({suggest:'raw'})")]).join("")+
+  b("Passwort ändern","Anmeldung an dieser Seite","openAccount()")+
+  b("Sicherung herunterladen","Für den Austausch des Geräts","backup()")+
+  b(S.update&&S.update.available?"Update auf "+esc(S.update.latest):"Updates","Neue Version installieren","openUpdate()")}
+function changeAddr(){const p=S.raw[0];openAdd({suggest:"raw",label:true,ip:p.ip,suggested_name:p.name,raw_port:+p.port||9100,device:p.device||""});
+ $("dlg-title").textContent="Drucker-Adresse ändern: "+p.name}
+function simpleSearch(){$("simple-search").innerHTML='<p class="hint" style="margin-top:14px">Suche läuft – Netzwerk und USB …</p>';startSearch()}
+function renderSimpleSearch(){const box=$("simple-search");if(!box||!document.body.classList.contains("simple")||!D||(!D.running&&!D.finished))return;
+ const z=(D.results||[]).filter(d=>d.label||d.raw_port);
+ box.innerHTML=`<h4 style="margin-top:16px">${D.running?"Suche läuft …":z.length+" Etikettendrucker gefunden"}</h4>`+(z.length?`<div class="setup">${z.map(d=>{const i=RES.indexOf(d);
+  return d.configured?`<button disabled><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · bereits eingerichtet</span></button>`
+   :`<button onclick="openAdd(RES[${i}])"><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · übernehmen…</span></button>`}).join("")}</div>`
+  :(D.running?"":'<p class="hint">Kein Etikettendrucker gefunden. Ist er eingeschaltet und am Netzwerk/USB? Sonst „Manuell hinzufügen“.</p>'))}
+function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Etikettendrucker":"Drucker";renderSetup();
  if(S.raw.length===1&&S.single)return renderSingle();
  if(!S.raw.length&&!S.system.length){$("simple").innerHTML=`<div class="one"><div class="hero"><div class="lamp bad"></div><div class="tx"><div class="big">Noch kein Drucker</div>
   <p class="hint">Zebra-Drucker einschalten und mit dem Netzwerk oder per USB mit dem Pi verbinden, dann suchen.</p></div></div>
-  <div class="bigbtns"><button class="pri" onclick="goSearch()">Drucker suchen</button></div></div>`;return}
+  <div class="bigbtns"><button class="pri" onclick="simpleSearch()">Drucker suchen</button><button onclick="openAdd({suggest:'raw'})">Manuell hinzufügen</button></div></div>`;return}
  const all=[...S.raw,...S.system];
  $("simple").innerHTML=all.length?`<div class="tiles">${all.map(p=>{const [cls,h]=hintFor(p),n=J(p.name),zpl=p.language==="zpl";
   return `<div class="tile ${cls}"><div class="nm">${esc(p.name)}${tags(p.name)}</div><div class="stt st ${esc(p.status)}">${esc(p.status_text)}</div>
@@ -4748,7 +4778,7 @@ async function startSearch(){try{await api("/ui/api/discover",{subnets:$("s-net"
 async function poll(){clearTimeout(pollT);D=await api("/ui/api/discover");const bar=$("s-bar");
  $("s-btn").disabled=D.running;bar.style.display=D.running?"block":"none";bar.firstChild.style.width=(D.total?Math.round(100*D.progress/D.total):5)+"%";
  renderResults(D.results,D.running?`Suche läuft in ${esc(D.networks.join(", "))} und an USB …`:(D.finished?`${D.results.length} Gerät(e) gefunden.`:""));
- if(D.error)toast(D.error,false);if(D.running)pollT=setTimeout(poll,800);else if(D.finished)load()}
+ renderSimpleSearch();if(D.error)toast(D.error,false);if(D.running)pollT=setTimeout(poll,800);else if(D.finished)load()}
 function renderResults(list,head){RES=list;if(!head&&!list.length){$("s-res").innerHTML="";return}
  $("s-res").innerHTML=`<p class="small">${head}</p>`+(list.length?table(list,(d)=>{const i=RES.indexOf(d);return `<tr><td><b>${esc(d.title)}</b>${d.label?'<span class="badge lab">Zebra/Etikett</span>':""}<div class="small">${esc(d.name&&d.name!==d.title?d.name:"")} ${esc(d.host||"")}</div></td>
  <td>${esc(d.ip||d.device||(d.conn==="usb"?"USB (CUPS)":""))}<div class="small">${d.ports.length?"Ports "+d.ports.join(", "):""}</div></td>

@@ -15,6 +15,7 @@
 ### Weboberfläche
 - Ein-Drucker-Ansicht für Praxen mit nur einem Etikettendrucker: grosse Ampel, Hilfe in Schritten bei Störungen, Testetikett/Kalibrieren/Letztes Etikett nochmals, heute gedruckt, letzter Druck, Warteschlange, wer heute druckt
 - Der erste Etikettendrucker wird automatisch Standard
+- Ansicht automatisch: ein Drucker → einfach (mit Karte „Einrichtung“: Druckqualität, Drucker ersetzen, Adresse ändern, Passwort, Sicherung, Updates), mehrere → erweitert
 - Statistik mit Ansicht „Arbeitsplätze / PCs“: Filter nach Drucker und Zeitraum, Suche, IP, DNS-Name, Browser, Portal, Benutzer, Zuordnen per Klick
 - Stosszeiten pro Stunde
 - Karte „HTTPS-Zertifikat & Browser“ und Download des Zertifikats unter `/linprint.crt`
