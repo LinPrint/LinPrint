@@ -597,6 +597,15 @@ class SupportConsole18(unittest.TestCase):
         self.assertTrue(d["self_signed"])
         self.assertEqual(len(d["fingerprint"].split(":")), 32)
 
+    def test_single_printer_defaults(self):
+        self.assertIsNone(lp.sole_printer(self.cfg))
+        lp.add_raw_printer(self.cfg, "Empfang", "network", "127.0.0.1", "1", dpi="203")
+        self.assertEqual(lp.sole_printer(self.cfg), "Empfang")
+        self.assertEqual(self.cfg.get("printers", "label"), "Empfang")  # erster Drucker wird automatisch Standard
+        lp.add_raw_printer(self.cfg, "Labor", "network", "127.0.0.1", "2", dpi="203")
+        self.assertIsNone(lp.sole_printer(self.cfg))
+        self.assertEqual(self.cfg.get("printers", "label"), "Empfang")  # bleibt beim ersten
+
 
 if __name__ == "__main__":
     unittest.main()

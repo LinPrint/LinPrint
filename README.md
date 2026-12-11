@@ -126,6 +126,7 @@ sucht und richtet man Drucker ein, überwacht sie (Papier leer, Druckkopf offen 
 | 🔔 **Benachrichtigungen** | Webhook (Teams, Slack, Discord, ntfy) oder E-Mail bei Dauerstörung, verworfenen Aufträgen und Neustart |
 | ❤️ **/health** | Monitoring für Checkmk, Uptime Kuma, Action1 – ohne Patientendaten |
 | 🟢 **Einfache Ansicht** | Umschalter oben: „Einfach“ zeigt nur Drucker (grosse Karten mit klaren Hinweisen, Testetikett, Kalibrieren), Warteschlange und „Erneut drucken“; „Erweitert“ alles. Voreinstellung `general.default_view` |
+| 🎯 **Ein-Drucker-Ansicht** | Hat die Praxis nur einen Etikettendrucker (die meisten), zeigt die einfache Ansicht nur ihn: grosse Ampel mit Zustand, Schritt-für-Schritt-Hilfe bei Störungen, Knöpfe für Testetikett, Kalibrieren und „Letztes Etikett nochmals“, heute gedruckt, letzter Druck, Warteschlange und wer heute druckt. Der erste Drucker wird automatisch Standard; in der Konsole kann der Druckername weggelassen werden (`linprint show printer`, `ping`, `printer test`) |
 | 💻 **Konsole** | `linprint` startet eine Konsole: Kopf und Systemübersicht (CPU, RAM, Speicher, IP, Laufzeit) einmal, danach Befehle direkt eingeben (`status`, `queue`, `sudo …`), `exit` beendet |
 | 🌍 **Sprachen** | Weboberfläche auf Deutsch, Französisch, Italienisch und Englisch – umschaltbar oben rechts, auch auf der Anmeldeseite |
 | 📱 **Handy & Tablet** | Weboberfläche passt sich an: auf dem Handy als Karten, alle Knöpfe erreichbar |

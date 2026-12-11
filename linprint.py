@@ -2913,7 +2913,42 @@ def add_raw_printer(cfg, name, conn="network", ip="", port="9100", device="", la
     printers.append(entry)
     cfg.save_manual_printers(printers)
     log.info("Drucker gespeichert: %s (%s)", name, entry)
+    label = cfg.get("printers", "label")
+    if entry.get("language", "zpl") == "zpl" and (not label or label not in {p["name"] for p in printers}):
+        cfg.set("printers", "label", name)  # nur ein Drucker (90 % der Praxen): automatisch Standard
+        cfg.save()
+        log.info("%s ist jetzt Standard-Etikettendrucker", name)
     return entry
+
+
+def sole_printer(cfg):
+    """Name des einzigen Etiketten-/RAW-Druckers – oder None, wenn es keinen oder mehrere gibt."""
+    raw = cfg.manual_printers()
+    return raw[0]["name"] if len(raw) == 1 else None
+
+
+def single_printer_info(cfg, p):
+    """Daten für die Einzeldrucker-Ansicht: heute, letzter Druck, wer druckt heute, Web-URL des Druckers."""
+    name = p["name"]
+    row = next((x for x in STATS.summary([name])["printers"] if x["name"] == name), {})
+    with JOBS_LOCK:
+        last = next((dict(j) for j in JOBS if j.get("printer") == name and j.get("status") == "ok"), None)
+    if not last:
+        try:
+            e = next((e for e in read_audit(cfg, "PRINT", 300)
+                      if e["status"] == "SUCCESS" and (e.get("details") or {}).get("printer") == name), None)
+        except Exception:
+            e = None
+        if e:
+            d = e.get("details") or {}
+            last = {"time": e["created_at"], "client": d.get("client", ""), "station": d.get("station", "")}
+    if last and last.get("client"):
+        last["host"] = ptr_name(last["client"])
+    clients = [{k: c[k] for k in ("station", "host", "ip", "key", "browser", "labels_period")}
+               for c in STATS.clients_summary(printer=name, days=1, cfg=cfg)[:8]]
+    return {"name": name, "today": row.get("today", 0), "week": row.get("week", 0), "series": row.get("series", []),
+            "last": last, "clients": clients, "odometer": ODOMETER.get(name),
+            "web": f"http://{p['ip']}/" if p.get("type") == "network" and p.get("ip") else ""}
 
 
 # ==========================================================================
@@ -3853,6 +3888,7 @@ class WebHandler(BaseHandler):
 
     def state(self, user):
         printers = cached_printers(self.cfg, max_age=15)
+        raw = [p for p in printers if p["type"] in ("network", "usb")]
         lang = self.ui_lang()
         i18n = load_i18n(self.cfg, lang)
         with JOBS_LOCK:
@@ -3885,7 +3921,8 @@ class WebHandler(BaseHandler):
                 "storage": storage_text(self.cfg)[0],
                 "hold_on_problem": self.cfg.getbool("queue", "hold_on_problem"),
                 "default_view": self.cfg.get("general", "default_view", "simple"),
-                "lang": lang, "langs": UI_LANGS, "i18n": i18n, "jobs": jobs}
+                "lang": lang, "langs": UI_LANGS, "i18n": i18n, "jobs": jobs,
+                "single": single_printer_info(self.cfg, raw[0]) if len(raw) == 1 else None}
 
     def _set_default(self, name, which):
         if which in ("document", "label"):
@@ -4153,6 +4190,21 @@ body.simple .adv{display:none!important}body:not(.simple) .simple-only{display:n
 .tile.warn{border-left-color:var(--warn)}.tile.bad{border-left-color:var(--bad)}
 .tile .nm{font-size:16px;font-weight:700}.tile .stt{font-size:20px;font-weight:700}.tile .hint{font-size:13px;color:var(--mute);margin:0}
 .tile .acts button{padding:9px 14px;font-size:14px}
+/* ---- Einzeldrucker (nur ein Etikettendrucker – die meisten Praxen) ---- */
+.one{display:grid;gap:16px}.hero{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.lamp{width:76px;height:76px;border-radius:50%;flex:none;background:var(--ok);box-shadow:0 0 0 8px var(--okbg)}
+.lamp.warn{background:#e8a317;box-shadow:0 0 0 8px var(--warnbg)}.lamp.bad{background:var(--bad);box-shadow:0 0 0 8px var(--badbg)}
+.hero .tx{flex:1;min-width:220px}.hero .nm{font-size:14px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.hero .big{font-size:30px;font-weight:800;line-height:1.15;margin:2px 0 6px}.hero .hint{font-size:15px;margin:0}
+.bigbtns{display:flex;flex-wrap:wrap;gap:10px}.bigbtns button,.bigbtns a.btn{padding:14px 20px;font-size:15px;font-weight:600;border-radius:8px}
+a.btn{display:inline-flex;align-items:center;border:1px solid var(--line);color:var(--ink);text-decoration:none;background:var(--card)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpi{border:1px solid var(--line);border-radius:10px;padding:12px 16px}.kpi .l{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.03em}
+.kpi .v{font-size:24px;font-weight:800;margin-top:2px}.kpi .s{font-size:13px;color:var(--mute)}
+.who{display:grid;gap:6px}.who div{display:grid;grid-template-columns:minmax(120px,1fr) 2fr 50px;gap:10px;align-items:center;font-size:14px}
+.who i{display:block;height:8px;border-radius:4px;background:var(--acc)}.who b{text-align:right}
+.steps{margin:6px 0 0;padding-left:22px;font-size:15px}.steps li{margin:4px 0}
+.meta{font-size:13px;color:var(--mute)}.meta a{color:var(--acc)}
 header .mode{font-weight:600}
 /* ---- Tablet ---- */
 @media(max-width:1000px){td.act button,td.act select{margin:2px 0}.card h2{flex-wrap:wrap}}
@@ -4192,7 +4244,7 @@ header .mode{font-weight:600}
  <section class="card" id="q-card" style="display:none"><h2><span>Warteschlange</span><span class="badge warn" id="q-count"></span><span class="sp"></span>
   <button onclick='qAct({action:"retry"})'>Alle jetzt senden</button><button class="del" onclick='if(confirm("Alle wartenden Aufträge löschen?"))qAct({action:"clear"})'>Alle löschen</button></h2>
   <p class="hint" id="q-hint"></p><div id="queue"></div></section>
- <section class="card simple-only" id="simple-card"><h2><span>Drucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="simple"></div></section>
+ <section class="card simple-only" id="simple-card"><h2><span id="simple-title">Drucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="simple"></div></section>
  <section class="card adv" id="raw-card"><h2><span data-t="raw">Zebra- und Etikettendrucker</span><span class="sp"></span><button onclick="load()">↻</button></h2><div id="raw"></div></section>
  <section class="card adv" id="search-card"><h2 data-t="search">Drucker suchen</h2>
   <div class="row">
@@ -4456,7 +4508,42 @@ function hintFor(p){const t=(p.status_text||"")+" "+(p.status||"");
  if(/Pausiert/.test(t))return["warn","Der Drucker ist pausiert – „Fortsetzen“ drücken."];
  if(p.status==="Unreachable"||p.status==="Disabled")return["bad","Drucker eingeschaltet? Netzwerk- bzw. USB-Kabel prüfen. Aufträge warten so lange in der Warteschlange."];
  return["warn","Der Drucker meldet eine Störung – Klappe, Etikettenrolle und Farbband prüfen."]}
-function renderSimple(){const all=[...S.raw,...S.system];
+const STEPS={"Papier leer":["Klappe des Druckers öffnen.","Neue Etikettenrolle einlegen – Etiketten zeigen nach oben, unter den Führungen durch.","Klappe fest schliessen, bis sie einrastet.","Wenn die Etiketten danach versetzt sind: „Kalibrieren“ drücken."],
+ "Druckkopf offen":["Klappe des Druckers fest schliessen, bis sie einrastet.","Wartende Etiketten druckt der Drucker danach selbst."],
+ "Pausiert":["Unten auf „Fortsetzen“ drücken – oder die Taste am Drucker einmal drücken."],
+ "Unreachable":["Ist der Drucker eingeschaltet (Licht an)?","Netzwerk- bzw. USB-Kabel am Drucker und an der Wand prüfen.","Drucker aus- und wieder einschalten, eine Minute warten.","Etiketten gehen nicht verloren: sie warten in LinPrint und werden automatisch gedruckt."]};
+function stepsFor(p){const t=(p.status_text||"")+" "+(p.status||"");for(const k in STEPS)if(t.includes(k))return STEPS[k];
+ return p.status==="Disabled"?STEPS.Unreachable:p.status==="Available"?null:["Klappe, Etikettenrolle und Farbband prüfen.","Drucker aus- und wieder einschalten."]}
+function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==="zpl";const [cls,h]=hintFor(p);
+ const big=p.status==="Available"?"Bereit":(p.status_text||"Störung"),st=stepsFor(p);
+ const t=x=>x?new Date(x).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"}):"";
+ const day=x=>{if(!x)return"";const d=new Date(x),now=new Date();return d.toDateString()===now.toDateString()?"heute":d.toLocaleDateString("de-CH")};
+ const L=o.last,who=L?(L.station||(L.host||"").split(".")[0]||L.client||""):"";
+ const q=S.queue.filter(x=>x.printer===p.name).length,mx=Math.max(1,...o.clients.map(c=>c.labels_period));
+ const where=p.type==="usb"?"USB":`${esc(p.ip)}`;
+ $("simple").innerHTML=`<div class="one">
+ <div class="hero"><div class="lamp ${cls}" title="${esc(p.status_text)}"></div><div class="tx">
+  <div class="nm">Etikettendrucker ${esc(p.name)}</div><div class="big st ${esc(p.status)}">${esc(big)}</div><p class="hint">${esc(h)}</p>
+  <div class="meta">${esc(p.model||"Zebra")} · ${where}${o.web?` · <a href="${esc(o.web)}" target="_blank" rel="noopener">Website des Druckers</a>`:""}</div></div></div>
+ ${st?`<div class="alert ${cls==="bad"?"bad":""}"><b>So beheben Sie das:</b><ol class="steps">${st.map(s=>`<li>${esc(s)}</li>`).join("")}</ol></div>`:""}
+ <div class="bigbtns"><button class="pri" onclick='testPrint(${n},"${zpl?"zpl":"pdf"}")'>Testetikett drucken</button>
+  ${zpl?`<button onclick='simpleAct(${n},"calibrate")'>Kalibrieren</button>`:""}
+  ${zpl&&/Pausiert/.test(p.status_text||"")?`<button onclick='simpleAct(${n},"resume")'>Fortsetzen</button>`:""}
+  ${S.jobs.find(j=>j.printer===p.name&&(S.reprint||{})[j.id]!=null)?`<button onclick='reprintLast(${n})'>Letztes Etikett nochmals</button>`:""}</div>
+ <div class="kpis"><div class="kpi"><div class="l">Heute gedruckt</div><div class="v">${o.today}</div><div class="s">Etiketten · 7 Tage: ${o.week}</div></div>
+  <div class="kpi"><div class="l">Letzter Druck</div><div class="v">${L?t(L.time):"–"}</div><div class="s">${L?esc(day(L.time)+(who?" · "+who:"")):"noch keiner"}</div></div>
+  <div class="kpi"><div class="l">Warteschlange</div><div class="v">${q?q+" warten":"leer"}</div><div class="s">${q?"werden automatisch gedruckt":"alles gedruckt"}</div></div></div>
+ ${o.clients.length?`<div><h4>Wer druckt heute</h4><div class="who" style="margin-top:8px">${o.clients.map(c=>{const nm=c.station||(c.host||"").split(".")[0]||c.ip||c.key;
+   return `<div><span>${esc(nm)}<span class="small"> ${esc(c.ip&&c.ip!==nm?c.ip:"")}</span></span><i style="width:${Math.max(3,100*c.labels_period/mx)}%"></i><b>${c.labels_period}</b></div>`}).join("")}</div></div>`:""}
+ ${S.system.length?`<p class="meta">Dokumentdrucker: ${S.system.map(x=>esc(x.name)+" ("+esc(x.status_text)+")").join(", ")}</p>`:""}
+ </div>`}
+const reprintLast=n=>{const j=S.jobs.find(j=>j.printer===n&&(S.reprint||{})[j.id]!=null);if(j)reprint(j.id,n)};
+function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Etikettendrucker":"Drucker";
+ if(S.raw.length===1&&S.single)return renderSingle();
+ if(!S.raw.length&&!S.system.length){$("simple").innerHTML=`<div class="one"><div class="hero"><div class="lamp bad"></div><div class="tx"><div class="big">Noch kein Drucker</div>
+  <p class="hint">Zebra-Drucker einschalten und mit dem Netzwerk oder per USB mit dem Pi verbinden, dann suchen.</p></div></div>
+  <div class="bigbtns"><button class="pri" onclick="goSearch()">Drucker suchen</button></div></div>`;return}
+ const all=[...S.raw,...S.system];
  $("simple").innerHTML=all.length?`<div class="tiles">${all.map(p=>{const [cls,h]=hintFor(p),n=J(p.name),zpl=p.language==="zpl";
   return `<div class="tile ${cls}"><div class="nm">${esc(p.name)}${tags(p.name)}</div><div class="stt st ${esc(p.status)}">${esc(p.status_text)}</div>
   <p class="hint">${esc(h)}</p><div class="acts">
@@ -4464,6 +4551,7 @@ function renderSimple(){const all=[...S.raw,...S.system];
   ${zpl?`<button onclick='simpleAct(${n},"calibrate")'>Kalibrieren</button>`:""}
   ${zpl&&/Pausiert/.test(p.status_text||"")?`<button onclick='simpleAct(${n},"resume")'>Fortsetzen</button>`:""}</div></div>`}).join("")}</div>`
   :`<p class="empty">Noch kein Drucker eingerichtet – oben auf „Ansicht“ klicken (erweiterte Ansicht) und unter „Drucker suchen“ hinzufügen.</p>`}
+function goSearch(){try{localStorage.setItem("lp-mode","advanced")}catch(e){}showMode();setTimeout(()=>{const el=$("search-card");if(el)el.scrollIntoView({behavior:"smooth"});startSearch()},200)}
 const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,action:a});toast(a==="calibrate"?"Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor":"Fortgesetzt")});
 // ---- Audit-Log ----
 let AUD="";
@@ -6804,7 +6892,9 @@ def resolve_target(cfg, target):
 
 
 def cmd_ping(cfg, args):
-    target = args.target
+    target = args.target or sole_printer(cfg)
+    if not target:
+        raise SystemExit("Ziel angeben: linprint ping DRUCKER|IP|DNS-NAME")
     addr, desc, p = resolve_target(cfg, target)
     if p and not addr:
         print(f"{desc}: USB-Drucker – kein Netzwerk-Ping möglich. Zustand: linprint printer info {p['name']}")
@@ -6888,7 +6978,9 @@ def _when(iso):
 
 
 def cmd_printer(cfg, args):
-    name = args.name
+    name = args.name or sole_printer(cfg)
+    if not name:
+        raise SystemExit("Druckername angeben, z.B.: linprint printer info Empfang  (Liste: linprint printers)")
     if args.action == "ping":
         args.target, args.count = name, 4
         return cmd_ping(cfg, args)
@@ -7551,8 +7643,8 @@ def cmd_show(cfg, args):
             print(f"   {color('38;5;208', ('show ' + k).ljust(20))} {d}")
         return
     argv = SHOW_MAP[what] + list(args.rest or [])
-    if what == "printer" and not args.rest:
-        argv = ["printers"]
+    if what == "printer" and not args.rest and not sole_printer(cfg):
+        argv = ["printers"]  # mehrere Drucker: Liste; ein Drucker: direkt dessen Infos
     os.environ["LINPRINT_NO_BANNER"] = "1"
     main((["--root", args.root] if getattr(args, "root", None) else []) + ["-q"] + argv)
 
@@ -7795,10 +7887,10 @@ def build_parser():
     p.add_argument("--errors", action="store_true", help="nur Fehler")
     p = add("printer", "Alles zu einem Drucker: Zebra-Infos, Netzwerk, Web-URL, Nutzung")
     p.add_argument("action", nargs="?", default="info", choices=["info", "ping", "test", "web"])
-    p.add_argument("name", nargs="?", help="Name des Druckers")
+    p.add_argument("name", nargs="?", help="Name des Druckers (bei nur einem Drucker optional)")
     p.add_argument("--type", default="pdf", choices=["pdf", "zpl"], help=argparse.SUPPRESS)
     p = add("ping", "Drucker, IP oder DNS-Namen anpingen (inkl. Druckerports)")
-    p.add_argument("target", help="Druckername, IP oder DNS-Name")
+    p.add_argument("target", nargs="?", help="Druckername, IP oder DNS-Name (bei nur einem Drucker optional)")
     p.add_argument("-c", "--count", type=int, default=4, help="Anzahl Pings (Standard 4)")
     p = add("net", "Netzwerk anzeigen/ändern (IP, DHCP, DNS, Hostname) und testen")
     p.add_argument("action", nargs="?", default="show", choices=["show", "set", "confirm", "rollback", "test"])
