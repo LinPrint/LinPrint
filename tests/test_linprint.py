@@ -694,6 +694,15 @@ class SupportConsole18(unittest.TestCase):
         finally:
             lp.DHCPCD_CONF = old
 
+    def test_status_check_exit_codes(self):
+        self.assertEqual(lp.status_check(None)[0], 2)
+        ok = {"version": "2.0.0", "queue": 0, "today": 3, "printers": [{"name": "Empfang", "status": "Available"}]}
+        self.assertEqual(lp.status_check(ok)[0], 0)
+        bad = dict(ok, printers=[{"name": "Empfang", "status": "Warning", "status_text": "Papier leer"}])
+        code, text = lp.status_check(bad)
+        self.assertEqual(code, 1); self.assertIn("Papier leer", text)
+        self.assertEqual(lp.status_check(dict(ok, printers=[]))[0], 1)
+
     def test_parser_new_commands(self):
         ap, sub = lp.build_parser()
         a = ap.parse_args(["net", "set", "ip", "192.168.1.50/24", "--gateway", "192.168.1.1"])

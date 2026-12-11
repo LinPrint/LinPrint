@@ -3984,7 +3984,7 @@ ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/alerts": "SETTINGS_CHANGED", "/ui/api/capture": "SETTINGS_CHANGED",
     "/ui/api/queue": "QUEUE_ACTION", "/ui/api/backup": "BACKUP_CREATED",
     "/ui/api/restore": "BACKUP_RESTORED", "/ui/api/update": "UPDATE_INSTALLED",
-    "/ui/api/branding": "SETTINGS_CHANGED",
+    "/ui/api/branding": "SETTINGS_CHANGED", "/ui/api/praxis": "SETTINGS_CHANGED",
 }
 
 
@@ -4313,6 +4313,7 @@ class WebHandler(BaseHandler):
                 "storage": storage_text(self.cfg)[0],
                 "hold_on_problem": self.cfg.getbool("queue", "hold_on_problem"),
                 "default_view": self.cfg.get("general", "default_view", "auto"),
+                "praxis": load_praxis(self.cfg), "web_mode": web_mode(self.cfg), "packaged": is_packaged(),
                 "branding": {"site_name": self.cfg.get("general", "site_name", ""), "logo": bool(logo_info(self.cfg)),
                              "status_page": self.cfg.getbool("general", "status_page"),
                              "status_actions": self.cfg.getbool("general", "status_actions")},
@@ -4503,6 +4504,8 @@ class WebHandler(BaseHandler):
                 if k in data:
                     self.cfg.set("general", k, "true" if data[k] else "false")
             self.cfg.save()
+        elif path == "/ui/api/praxis":
+            return self.send_json({"ok": True, "praxis": save_praxis(self.cfg, data)})
         elif path == "/ui/api/test":
             printer, kind = data.get("printer"), data.get("type", "pdf")
             if kind == "zpl":
@@ -4681,6 +4684,9 @@ pre{background:#0f1419;color:#d6dde6;padding:12px;border-radius:6px;max-height:3
 dialog{border:none;border-radius:10px;padding:0;width:min(600px,95vw);box-shadow:0 10px 40px var(--shadow);background:var(--card);color:var(--ink)}
 dialog::backdrop{background:rgba(15,20,25,.5)}dialog h3{margin:0;padding:16px 20px;border-bottom:1px solid var(--line);font-size:16px}
 .form{padding:16px 20px;display:grid;gap:12px;max-height:72vh;overflow:auto}.form .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.form .pair{display:flex;gap:8px}.form .pair input{flex:1 1 0;min-width:0}
+h3.sub{display:flex;align-items:center;gap:8px;font-size:14px;margin:18px 0 8px}h3.sub .sp{flex:1}
+#px-docs td input{width:100%;min-width:90px}
 .form input,.form select,.form textarea{width:100%}.foot{padding:12px 20px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg label{flex:1;flex-direction:row!important;align-items:center;justify-content:center;gap:6px;padding:8px;cursor:pointer;color:var(--ink)!important;font-size:13px!important}
 .seg input{width:auto}.btns{display:inline-flex;gap:8px;flex-wrap:wrap}.vpick{margin-top:16px;border-top:1px solid var(--line);padding-top:6px}.vpick select{max-width:420px}.updprog{margin-top:14px;border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--soft)}.updprog.ok{border-color:var(--ok)}.updprog.bad{border-color:var(--bad)}.up-h{display:flex;justify-content:space-between;gap:12px;margin-bottom:8px}.up-h span{font-variant-numeric:tabular-nums;font-weight:700;color:var(--acc)}.up-bar{height:14px;background:var(--card);border:1px solid var(--line);border-radius:7px;overflow:hidden}.up-bar div{height:100%;width:0;background:var(--acc);transition:width .35s}.updprog.ok .up-bar div{background:var(--ok)}.updprog.bad .up-bar div{background:var(--bad)}.up-s{margin-top:8px;color:var(--mute);line-height:1.6}.illu-s{flex:none;width:150px}.big.lt-ok{color:var(--ok)!important}.big.lt-warn{color:var(--warn)!important}.big.lt-bad{color:var(--bad)!important}.illu-s svg{width:150px;height:auto;display:block}.seg label+label{border-left:1px solid var(--line)}.hint{font-size:12px;color:var(--mute);margin:0}
@@ -4847,6 +4853,19 @@ header .mode{font-weight:600}
     <label>Passwort<input id="rs-pw" type="password" autocomplete="off"></label><button class="del" onclick="restore()">Wiederherstellen</button></div></section>
   <section class="card" id="upd-card"><h2>Update<span class="sp"></span><button onclick="checkUpdate()">Jetzt prüfen</button></h2><div id="upd"></div></section>
  </div>
+ <section class="card adv" id="px-card"><h2><span>Praxis</span><span class="sp"></span><button class="pri" onclick="savePraxis()">Speichern</button></h2>
+  <p class="hint">Stammdaten der Praxis für den IT-Support (ab 2.1 auch für Support-Tickets). Der Praxisname erscheint auch neben dem Logo und auf der Statusseite. Keine Patientendaten.</p>
+  <div class="form px" style="padding:0;max-height:none">
+   <div class="two"><label>Praxisname<input id="px-name" maxlength="60" placeholder="z.B. Praxis am See"></label>
+    <label>Ansprechperson<input id="px-contact" maxlength="120" placeholder="z.B. Frau Muster (MPA)"></label></div>
+   <label>Adresse<textarea id="px-address" rows="2" maxlength="300" placeholder="Strasse Nr., PLZ Ort"></textarea></label>
+   <div class="two"><label>Telefon<input id="px-phone" maxlength="120" inputmode="tel" placeholder="044 123 45 67"></label>
+    <label>E-Mail<input id="px-email" maxlength="120" type="email" placeholder="info@praxis.ch"></label></div>
+   <div class="two"><label>Kunden-/Vertragsnummer beim IT-Support<input id="px-customer_no" maxlength="120"></label>
+    <label>GLPI-Entität / Standort<span class="pair"><input id="px-glpi_entity" maxlength="120" placeholder="Entität"><input id="px-glpi_location" maxlength="120" placeholder="Standort"></span></label></div>
+  </div>
+  <h3 class="sub"><span>Ärztinnen und Ärzte</span><span class="sp"></span><button onclick="pxAdd()">+ Hinzufügen</button></h3>
+  <div id="px-docs"></div></section>
  <section class="card adv" id="brand-card"><h2>Personalisieren &amp; Statusseite</h2>
   <div class="pers"><div class="logo-prev" id="pz-prev"></div>
    <div class="form" style="padding:0;max-height:none">
@@ -5033,7 +5052,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  <span>PDF→ZPL / SVG</span><span>${yn(S.zplconv)} / ${yn(S.svg)}</span>
  <span>Mitschnitt</span><span>${capText()}</span>`;
  const RP=S.reprint||{};
- renderSimple();renderBrand();
+ renderSimple();renderBrand();renderPraxis();
  const STX={ok:"gedruckt",queued:"wartet",error:"Fehler",expired:"verworfen",deleted:"gelöscht",pending:"läuft"};
  $("jobs").innerHTML=S.jobs.length?table(S.jobs,j=>`<tr><td>${esc(j.time.replace("T"," "))}</td><td>${esc(j.type)}</td><td>${esc(j.printer)}${j.route?`<div class="small">${esc(j.route)}</div>`:""}</td>
   <td>${esc(j.source)}${j.client?`<div class="small">${esc(j.client)}</div>`:""}</td>
@@ -5139,6 +5158,26 @@ function renderRecent(){const RP=S.reprint||{},jobs=(S.jobs||[]).filter(j=>JST[j
   <td class="st ${cl}">${ic} <span>${tx}</span></td><td class="act">${j.status==="ok"&&RP[j.id]?`<button onclick='reprint(${J(j.id)})'>Nochmals drucken</button>`:""}</td></tr>`},["Zeit","Arbeitsplatz","Drucker","Status"])
  :`<p class="empty">Noch keine Druckaufträge.</p>`)
  +`<p class="hint" style="margin-top:8px">${S.reprint_minutes?`Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte. „Nochmals drucken“ ist ${S.reprint_minutes} Minuten lang möglich.`:"Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte."}</p>`}
+// ---- Praxis-Stammdaten ----
+const PXF=["name","contact","address","phone","email","customer_no","glpi_entity","glpi_location"];
+const PXD=[["name","Name","Dr. med. Anna Muster"],["specialty","Fachrichtung","Allgemeinmedizin"],["zsr","ZSR-Nr.","A123456"],["gln","GLN","7601000000000"],["sender","Einsender-Nr.","Labor"]];
+let PXDOCS=null,PXDIRTY=false;
+function renderPraxis(){const p=S.praxis;if(!p||PXDIRTY)return;
+ PXF.forEach(k=>{const el=$("px-"+k);if(el&&document.activeElement!==el)el.value=p[k]||""});
+ PXDOCS=p.doctors.map(d=>({...d}));pxDocs()}
+function pxDocs(){const e=$("px-docs");if(!PXDOCS)return;
+ e.innerHTML=PXDOCS.length?table(PXDOCS.map((d,i)=>({...d,i})),d=>`<tr>${PXD.map(([k,l,ph])=>`<td data-label="${l}"><input data-i="${d.i}" data-k="${k}" value="${esc(d[k]||"")}" placeholder="${ph}" maxlength="120"></td>`).join("")}
+  <td class="act"><button class="del" title="Entfernen" onclick="pxDel(${d.i})">Entfernen</button></td></tr>`,PXD.map(x=>x[1])):
+  '<p class="empty">Noch keine Ärztinnen/Ärzte erfasst.</p>'}
+function pxAdd(){PXDIRTY=true;PXDOCS=PXDOCS||[];PXDOCS.push({name:"",specialty:"",zsr:"",gln:"",sender:""});pxDocs();
+ const ins=$("px-docs").querySelectorAll('input[data-k="name"]');if(ins.length)ins[ins.length-1].focus()}
+function pxDel(i){PXDIRTY=true;PXDOCS.splice(i,1);pxDocs()}
+document.addEventListener("input",e=>{const t=e.target;if(t.closest&&t.closest("#px-card")){PXDIRTY=true;
+ if(t.dataset.k)PXDOCS[+t.dataset.i][t.dataset.k]=t.value}});
+async function savePraxis(){const body={doctors:(PXDOCS||[]).filter(d=>Object.values(d).some(v=>String(v).trim()))};
+ PXF.forEach(k=>body[k]=$("px-"+k).value);
+ try{const r=await api("/ui/api/praxis",body);PXDIRTY=false;S.praxis=r.praxis;renderPraxis();toast("Praxis-Stammdaten gespeichert")}
+ catch(e){toast(e.message,false)}}
 // ---- Personalisieren ----
 let PZK="";
 function renderBrand(){const b=S.branding||{};if(document.activeElement!==$("pz-name"))$("pz-name").value=b.site_name||"";
@@ -5265,6 +5304,7 @@ function renderTls(){const t=ST.tls||[];const lab={trusted:'<span class="st ok">
 const NAV=[["Übersicht",[["top-grid","Standarddrucker & Dienst"],["q-card","Warteschlange"],["jobs-card","Letzte Druckaufträge"]]],
  ["Drucker",[["raw-card","Etikettendrucker"],["search-card","Drucker suchen"],["pv-card","Etikett prüfen"],["sys-card","Büro-/Dokumentdrucker"]]],
  ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["stats-card","Statistik"]]],
+ ["Praxis",[["px-card","Praxis-Stammdaten"]]],
  ["Einstellungen",[["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["brand-card","Personalisieren & Statusseite"],["bk-card","Sicherung"],["upd-card","Update"]]],
  ["Diagnose",[["tls-card","Zertifikat & Browser"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]]];
 function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
@@ -5836,8 +5876,27 @@ def print_header(cfg, summary="fetch"):
     print()
 
 
+def status_check(summary):
+    """Für Überwachung (NinjaOne, Nagios …): (Exit-Code, Text). 0 = alles bereit, 1 = Störung, 2 = Dienst aus."""
+    if not summary:
+        return 2, "CRITICAL: LinPrint-Dienst antwortet nicht"
+    ps = summary.get("printers", [])
+    bad = [f"{p['name']}: {p.get('status_text') or p.get('status')}" for p in ps
+           if p.get("status") not in ("Available", "Printing")]
+    q = summary.get("queue", 0)
+    if not ps:
+        return 1, "WARNING: kein Drucker eingerichtet"
+    if bad or q:
+        return 1, "WARNING: " + "; ".join(bad + ([f"{q} Auftrag/Aufträge in der Warteschlange"] if q else []))
+    return 0, f"OK: {len(ps)} Drucker bereit, heute {summary.get('today', 0)} Etiketten (LinPrint {summary.get('version')})"
+
+
 def cmd_status(cfg, args):
     summary = fetch_summary(cfg)
+    if getattr(args, "check", False):
+        code, text = status_check(summary)
+        print(text)
+        raise SystemExit(code)
     if args.json:
         print(json.dumps(summary or {"running": False, "service": service_state()}, ensure_ascii=False, indent=2))
         return
@@ -6162,7 +6221,7 @@ def save_praxis(cfg, data):
     for k, _, _ in PRAXIS_FIELDS:
         if k in data:
             v = str(data.get(k) or "").strip()
-            limit = 300 if k == "address" else 120
+            limit = 300 if k == "address" else 60 if k == "name" else 120
             if len(v) > limit:
                 raise ValueError(f"{k}: zu lang (max. {limit} Zeichen)")
             cur[k] = v.replace("\r", "") if k == "address" else re.sub(r"\s+", " ", v)
@@ -8951,6 +9010,7 @@ def build_parser():
     p.add_argument("--printers-only", action="store_true", help="nur Zebra-Drucker suchen und hinzufügen")
     p = add("status", "Schriftzug und Status anzeigen")
     p.add_argument("--json", action="store_true", help="als JSON (z.B. für Überwachung)")
+    p.add_argument("--check", action="store_true", help="eine Zeile + Exit-Code 0 OK / 1 Störung / 2 Dienst aus (NinjaOne)")
     p.add_argument("--motd", action="store_true", help=argparse.SUPPRESS)
     p = add("motd", "Status beim SSH-Login anzeigen (an/aus)")
     p.add_argument("action", choices=["on", "off", "status"])
