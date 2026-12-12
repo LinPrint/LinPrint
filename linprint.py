@@ -274,6 +274,7 @@ DEFAULTS = {
     },
     "features": {"discovery_background": "true", "pc_capture": "true"},
     "cups": {"enabled": "false"},
+    "ticket": {"email": ""},
 }
 
 # Werte, die sich mit 2.0.2 als Standard geändert haben: alte Installationen behalten ihr bisheriges Verhalten
@@ -296,6 +297,7 @@ CONFIG_DOCS = {
     "status.show_author": ("Statusseite: Entwickler unten anzeigen (true/false)", "bool", False),
     "security.web_console": ("Web-Konsole (nur LinPrint-Befehle) in der Weboberfläche erlauben (true/false)", "bool", False),
     "features.discovery_background": ("Druckersuche im Hintergrund (nur eigenes Netz) (true/false)", "bool", False),
+    "ticket.email": ("Support-Ticket: Empfänger-Adresse (leer = E-Mail des Supports auf der Statusseite)", "str", False),
     "cups.enabled": ("Büro-/Dokumentdrucker über CUPS (true/false) – einschalten mit: sudo linprint cups on", "bool", False),
     "features.pc_capture": ("PC-Erfassung: MAC und Rechnername für die PC-Liste (true/false)", "bool", False),
     "general.UI_LANGUAGE": ("Sprache der Weboberfläche: de, en, fr, it", "choice:de,en,fr,it", False),
@@ -1486,6 +1488,13 @@ def match_station(cfg, ip):
         net = _station_net(s.get("match", ""))
         if net and net.version == addr.version and addr in net and (best is None or net.prefixlen > best[0]):
             best = (net.prefixlen, s)
+    if best is None or best[0] < addr.max_prefixlen:   # einzelne IP gewinnt, sonst zugeordneter PC (MAC/Name) vor Netz
+        try:
+            ps = pc_station(cfg, str(addr))
+        except Exception:
+            ps = None
+        if ps:
+            return ps
     return best[1] if best else None
 
 
@@ -2380,6 +2389,380 @@ def health(cfg):
 # Benachrichtigungen (Webhook / E-Mail) bei Dauerstörungen
 # --------------------------------------------------------------------------
 
+
+# --------------------------------------------------------------------------
+# PCs (2.0.2): Arbeitsplätze an MAC / Rechnername / URL-ID wiedererkennen – auch wenn die IP wechselt.
+# Nur Metadaten (Name, IP, MAC, Browser, Anzahl Drucke) – nie Inhalte. Schalter: features.pc_capture
+# --------------------------------------------------------------------------
+
+PCS_LOCK = threading.Lock()
+_PC_SEEN = {}          # IP → letzte Erkennung (Zeit), damit Auflösungen nicht bei jedem Druck laufen
+_PC_POOL = concurrent.futures.ThreadPoolExecutor(2, thread_name_prefix="pc")
+
+
+def pcs_path(cfg):
+    return os.path.join(cfg.config_dir, "pcs.json")
+
+
+def load_pcs(cfg):
+    d = _jread(pcs_path(cfg), {})
+    return d if isinstance(d, dict) else {}
+
+
+def save_pcs(cfg, pcs):
+    if len(pcs) > 500:   # selten gesehene zuerst entfernen (benannte und zugeordnete bleiben)
+        keep = sorted(pcs.values(), key=lambda p: (bool(p.get("name") or p.get("station")), p.get("last", "")))
+        for p in keep[:len(pcs) - 500]:
+            pcs.pop(p["id"], None)
+    _jwrite(pcs_path(cfg), pcs)
+
+
+def _proc_arp():
+    out = {}
+    for line in _read("/proc/net/arp").splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 4 and f[3] != "00:00:00:00:00:00" and f[2] != "0x0":
+            out[f[0]] = f[3].lower()
+    return out
+
+
+def gateway_ip():
+    for line in _read("/proc/net/route").splitlines()[1:]:
+        f = line.split()
+        if len(f) > 2 and f[1] == "00000000":
+            try:
+                return socket.inet_ntoa(struct.pack("<L", int(f[2], 16)))
+            except (ValueError, struct.error):
+                pass
+    return ""
+
+
+def mac_for_ip(ip):
+    """MAC aus dem ARP-Cache – nur im eigenen Netz sinnvoll. Die MAC des Routers wird ignoriert
+    (sonst hätten alle PCs hinter einem Router dieselbe „MAC“)."""
+    arp = _proc_arp()
+    mac = arp.get(ip, "")
+    gw = gateway_ip()
+    if mac and gw and arp.get(gw) == mac and ip != gw:
+        return ""
+    return mac
+
+
+def netbios_name(ip, timeout=0.8):
+    """NetBIOS-Name eines Windows-PCs (NBSTAT, UDP 137) – ohne Zusatzpakete."""
+    q = struct.pack(">HHHHHH", random.randint(0, 65535), 0, 1, 0, 0, 0) + b"\x20" + b"CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" + b"\x00" + struct.pack(">HH", 0x21, 1)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+    try:
+        s.sendto(q, (ip, 137))
+        data, _ = s.recvfrom(1024)
+    except OSError:
+        return ""
+    finally:
+        s.close()
+    try:
+        n = data[56]
+        for i in range(n):
+            e = data[57 + i * 18: 57 + (i + 1) * 18]
+            name, suffix, flags = e[:15].decode("ascii", "replace").strip(), e[15], e[16]
+            if suffix == 0x00 and not flags & 0x80:   # Rechnername (nicht Gruppe)
+                return name
+    except (IndexError, UnicodeError):
+        pass
+    return ""
+
+
+def mdns_name(ip):
+    if not shutil.which("avahi-resolve"):
+        return ""
+    try:
+        r = subprocess.run(["avahi-resolve", "-a", ip], capture_output=True, text=True, timeout=2)
+        p = r.stdout.split()
+        return p[1] if len(p) >= 2 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def short_host(h):
+    return (h or "").split(".")[0].upper() if h and not re.fullmatch(r"[\d.]+", h) else (h or "")
+
+
+def identify_pc(ip, url_id=""):
+    """Wer ist dieser PC? → {mac, host, via:[...]}. Kann ~1 s dauern (läuft im Hintergrund)."""
+    via, host = [], ""
+    if url_id:
+        via.append("URL-ID")
+    mac = mac_for_ip(ip)
+    if mac:
+        via.append("MAC")
+    h = ptr_name(ip, wait=1.0)
+    if h:
+        host = h
+        via.append("DNS")
+    nb = netbios_name(ip)
+    if nb:
+        host = host or nb
+        via.append("NetBIOS")
+    if not host:
+        md = mdns_name(ip)
+        if md:
+            host = md
+            via.append("mDNS")
+    return {"mac": mac, "host": host, "via": via}
+
+
+def _pc_key(info, ip, url_id):
+    if url_id:
+        return "id:" + re.sub(r"[^A-Za-z0-9_.-]", "", url_id)[:40].lower()
+    if info.get("mac"):
+        return "mac:" + info["mac"]
+    if info.get("host"):
+        return "host:" + short_host(info["host"]).lower()
+    return "ip:" + ip
+
+
+def find_pc(pcs, ip="", mac="", host="", url_id=""):
+    if url_id:
+        p = pcs.get("id:" + re.sub(r"[^A-Za-z0-9_.-]", "", url_id)[:40].lower())
+        if p:
+            return p
+    if mac and "mac:" + mac in pcs:
+        return pcs["mac:" + mac]
+    if host:
+        hs = short_host(host).lower()
+        for p in pcs.values():
+            if p.get("host") and short_host(p["host"]).lower() == hs:
+                return p
+    if ip:
+        cands = [p for p in pcs.values() if p.get("ip") == ip]
+        if cands:
+            return max(cands, key=lambda p: p.get("last", ""))
+    return None
+
+
+def note_pc(cfg, ip, agent="", url_id="", printed=True):
+    """Bei jedem Druck (im Hintergrund): PC erkennen und Liste aktualisieren. Höchstens alle 10 Min. pro IP neu auflösen."""
+    if not ip or not cfg.getbool("features", "pc_capture") or ip in ("127.0.0.1", "::1"):
+        return
+    ip = ip[7:] if ip.startswith("::ffff:") else ip
+    now = time.time()
+    fresh = now - _PC_SEEN.get((ip, url_id), 0) < 600
+
+    def work():
+        info = {"mac": "", "host": "", "via": ["URL-ID"] if url_id else []} if fresh else identify_pc(ip, url_id)
+        with PCS_LOCK:
+            pcs = load_pcs(cfg)
+            p = find_pc(pcs, ip, info["mac"], info["host"], url_id) if not fresh else find_pc(pcs, ip, url_id=url_id)
+            if p is None:
+                if fresh:   # schon kürzlich erfasst, aber nicht gefunden (z.B. gelöscht) → neu auflösen
+                    info.update(identify_pc(ip, url_id))
+                key = _pc_key(info, ip, url_id)
+                p = pcs.setdefault(key, {"id": key, "first": datetime.datetime.now().isoformat(timespec="seconds"),
+                                         "prints": 0, "name": "", "station": "", "ignored": False})
+            if p.get("ignored"):
+                return
+            if p.get("ip") and p["ip"] != ip:
+                p["ip_prev"] = p["ip"]
+            p["ip"] = ip
+            for k in ("mac", "host"):
+                if info.get(k):
+                    p[k] = info[k]
+            if info.get("via"):
+                p["via"] = sorted(set(p.get("via", [])) | set(info["via"]))
+            if agent:
+                p["browser"] = ua_info(agent)
+            p["last"] = datetime.datetime.now().isoformat(timespec="seconds")
+            if printed:
+                p["prints"] = int(p.get("prints", 0)) + 1
+            save_pcs(cfg, pcs)
+        _PC_SEEN[(ip, url_id)] = now
+    try:
+        _PC_POOL.submit(work)
+    except RuntimeError:
+        pass
+
+
+def pc_station(cfg, ip):
+    """Arbeitsplatz über die PC-Liste (MAC/Rechnername) – greift, wenn die IP gewechselt hat."""
+    if not cfg.getbool("features", "pc_capture"):
+        return None
+    with PCS_LOCK:
+        p = find_pc(load_pcs(cfg), ip=ip, mac=mac_for_ip(ip))   # MAC sofort aus dem ARP-Cache: neue IP? trotzdem erkannt
+    if not p or not p.get("station") or p.get("ignored"):
+        return None
+    return next((s for s in load_stations(cfg) if s["name"] == p["station"]), None)
+
+
+def pcs_list(cfg):
+    with PCS_LOCK:
+        pcs = load_pcs(cfg)
+    out = []
+    for p in pcs.values():
+        st = p.get("station") or ((match_station(cfg, p.get("ip")) or {}).get("name", "") if p.get("ip") else "")
+        out.append({**p, "display": p.get("name") or short_host(p.get("host")) or p.get("ip", ""),
+                    "station_effective": st, "cert": p.get("cert", "")})
+    out.sort(key=lambda p: (p.get("ignored", False), -(int(p.get("prints", 0))), p["display"].lower()))
+    return out
+
+
+def pc_action(cfg, action, pid, value=""):
+    with PCS_LOCK:
+        pcs = load_pcs(cfg)
+        p = pcs.get(pid)
+        if not p:
+            # auch per Name, Rechnername, IP oder MAC (für die Shell)
+            v = pid.lower()
+            p = next((x for x in pcs.values() if v in (x.get("name", "").lower(), short_host(x.get("host")).lower(),
+                                                        x.get("ip", ""), x.get("mac", ""))), None)
+            if not p:
+                raise ValueError(f"PC „{pid}“ nicht gefunden")
+        if action == "rename":
+            p["name"] = _clean_text(value, 40)
+        elif action == "assign":
+            if value and value not in {s["name"] for s in load_stations(cfg)}:
+                raise ValueError(f"Arbeitsplatz „{value}“ gibt es nicht")
+            p["station"] = value
+        elif action == "ignore":
+            p["ignored"] = True
+        elif action == "unignore":
+            p["ignored"] = False
+        elif action == "remove":
+            pcs.pop(p["id"], None)
+        else:
+            raise ValueError(f"Unbekannte Aktion: {action}")
+        save_pcs(cfg, pcs)
+        return p
+
+
+
+TICKET_URGENCY = {"normal": "Normal", "hoch": "Hoch – stört den Praxisbetrieb", "dringend": "Dringend – Drucken geht nicht"}
+
+
+def ticket_to(cfg):
+    return (cfg.get("ticket", "email") or cfg.get("status", "support_email") or "").strip()
+
+
+def build_ticket(cfg, data):
+    """Support-Ticket als E-Mail: vorausgefüllt aus Praxis-Stammdaten, optional Diagnose/Geräteinfos.
+    Nie Druckinhalte oder Patientendaten – nur das, was der Supporter einträgt plus Technik."""
+    subj = _clean_text(data.get("subject"), 120)
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(data.get("text") or "")).strip()[:4000]
+    if not subj or not text:
+        raise ValueError("Bitte Betreff und Beschreibung ausfüllen")
+    urg = TICKET_URGENCY.get(str(data.get("urgency") or "normal"), "Normal")
+    px = load_praxis(cfg)
+    host = socket.gethostname()
+    lines = [text, "", "─" * 40, f"Dringlichkeit: {urg}", ""]
+    lines.append("Praxis")
+    for k, lab, _ in PRAXIS_FIELDS:
+        if px.get(k):
+            lines.append(f"  {lab}: {px[k]}")
+    callback = _clean_text(data.get("callback"), 160)
+    if callback:
+        lines.append(f"  Rückruf an: {callback}")
+    lines.append(f"  Gerät: {host} · LinPrint {VERSION}")
+    who = _clean_text(data.get("author"), 80)
+    if who:
+        lines.append(f"  Erfasst von: {who}")
+    if data.get("with_info"):
+        lines += ["", "Geräte-Infos", textwrap.indent(info_text(cfg), "  ")]
+    if data.get("with_doctor"):
+        lines += ["", "Diagnose"]
+        for c in doctor(cfg):
+            mark = {"ok": "✓", "warn": "!", "error": "✗"}.get(c.get("level"), "·")
+            lines.append(f"  {mark} {c.get('check')}: {c.get('detail')}")
+    if data.get("with_errors"):
+        errs = [j for j in history_jobs(cfg, 50) if j.get("status") == "error"][:10]
+        lines += ["", "Letzte Druckfehler (nur Zeit, Drucker, Fehler – keine Inhalte)"]
+        lines += [f"  {j.get('time', '').replace('T', ' ')}  {j.get('printer')}: {j.get('message', '')[:140]}" for j in errs] or ["  keine"]
+    site = px.get("name") or cfg.get("general", "site_name") or host
+    prefix = f"[{px['customer_no']}] " if px.get("customer_no") else ""
+    return {"to": ticket_to(cfg), "subject": f"{prefix}LinPrint {site}: {subj}", "body": "\n".join(lines),
+            "reply_to": px.get("email", "")}
+
+
+def send_ticket(cfg, data, user="-"):
+    t = build_ticket(cfg, data)
+    if not t["to"]:
+        raise PrintError("Keine Ticket-Adresse – unter Statusseite die E-Mail des Supports eintragen")
+    send_mail(cfg, t["to"], t["subject"], t["body"] + f"\n\n-- \nGesendet von LinPrint {VERSION} ({socket.gethostname()})",
+              reply_to=t["reply_to"])
+    log_audit(cfg, user, "ADMIN", "TICKET_SENT", {"to": t["to"], "subject": t["subject"]})
+    return t
+
+
+def cmd_ticket(cfg, args):
+    data = {"subject": args.subject, "text": args.text or (sys.stdin.read() if not sys.stdin.isatty() else ""),
+            "urgency": args.urgency, "with_info": True, "with_doctor": args.diagnose, "with_errors": True,
+            "author": getpass.getuser()}
+    try:
+        t = build_ticket(cfg, data)
+    except ValueError as e:
+        raise SystemExit(f"{e} – Aufruf: linprint ticket --subject \"…\" --text \"…\"")
+    print(color("1", f"An: {t['to'] or '– keine Adresse –'}\nBetreff: {t['subject']}\n"))
+    print(t["body"])
+    if args.dry_run:
+        return
+    if not args.yes and not ask_confirm("\n  Ticket senden?"):
+        raise SystemExit("Nicht gesendet.")
+    try:
+        send_ticket(cfg, data, getpass.getuser())
+    except (PrintError, OSError) as e:
+        raise SystemExit(f"Senden fehlgeschlagen: {e}")
+    ok(f"Ticket gesendet an {t['to']}")
+
+
+def cmd_pc(cfg, args):
+    a = args.action
+    if a == "list":
+        rows = pcs_list(cfg)
+        if not cfg.getbool("features", "pc_capture"):
+            print(color("33", "PC-Erfassung ist aus – einschalten: sudo linprint feature pc_capture on"))
+        if not rows:
+            print("Noch keine PCs erfasst (erscheinen nach dem ersten Druck).")
+            return
+        print(color("1", f"{'Name':<18}{'Rechnername':<18}{'IP':<16}{'MAC':<19}{'Erkannt über':<20}{'Drucke':>7}  Arbeitsplatz"))
+        for p in rows:
+            line = (f"{p['display'][:17]:<18}{short_host(p.get('host'))[:17]:<18}{p.get('ip', ''):<16}{p.get('mac', '') or '–':<19}"
+                    f"{', '.join(p.get('via', [])) or '–':<20}{p.get('prints', 0):>7}  {p['station_effective'] or '–'}")
+            print(color("2", line + "  (ignoriert)") if p.get("ignored") else line)
+        return
+    need_root(f"pc {a}")
+    if not args.pc:
+        raise SystemExit(f"Aufruf: linprint pc {a} PC   (PC = Name, Rechnername, IP oder MAC – Liste: linprint pc)")
+    if a == "rename" and args.value is None:
+        raise SystemExit(f"Aufruf: linprint pc {a} PC " + ("NAME" if a == "rename" else "ARBEITSPLATZ"))
+    p = pc_action(cfg, a, args.pc, args.value or "")
+    log_audit(cfg, getpass.getuser(), "ADMIN", "PC_" + a.upper(), {"pc": p["id"], "value": args.value or "", "via": "shell"})
+    ok({"rename": f"Name vergeben: {p.get('name')}", "assign": f"Arbeitsplatz: {p.get('station') or '–'}",
+        "ignore": "wird ignoriert", "unignore": "wird wieder erfasst", "remove": "entfernt"}[a])
+
+
+
+def send_mail(cfg, to, subject, body, reply_to=""):
+    """E-Mail über den SMTP-Server aus den Benachrichtigungen (alerts.smtp_*)."""
+    import smtplib
+    from email.message import EmailMessage
+    if not cfg.get("alerts", "smtp_host"):
+        raise PrintError("Kein SMTP-Server eingetragen (Einstellungen → Benachrichtigungen)")
+    host = socket.gethostname()
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = cfg.get("alerts", "email_from") or cfg.get("alerts", "smtp_user") or f"linprint@{host}"
+    msg["To"] = to
+    if reply_to:
+        msg["Reply-To"] = reply_to
+    msg.set_content(body)
+    port = int(cfg.get("alerts", "smtp_port", "587") or 587)
+    cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+    with cls(cfg.get("alerts", "smtp_host"), port, timeout=15) as s:
+        if port != 465 and cfg.getbool("alerts", "smtp_starttls"):
+            s.starttls(context=ssl.create_default_context())
+        if cfg.get("alerts", "smtp_user"):
+            s.login(cfg.get("alerts", "smtp_user"), cfg.get("alerts", "smtp_password"))
+        s.send_message(msg)
+
+
 class Alerts:
     def __init__(self):
         self.since = {}      # Drucker -> (Zeit, Problemtext)
@@ -2410,21 +2793,7 @@ class Alerts:
         to = cfg.get("alerts", "email_to", "").strip()
         if to and cfg.get("alerts", "smtp_host"):
             try:
-                import smtplib
-                from email.message import EmailMessage
-                msg = EmailMessage()
-                msg["Subject"] = f"[LinPrint {host}] {title}"
-                msg["From"] = cfg.get("alerts", "email_from") or cfg.get("alerts", "smtp_user") or f"linprint@{host}"
-                msg["To"] = to
-                msg.set_content(f"{text}\n\n-- \nLinPrint {VERSION} auf {host}")
-                port = int(cfg.get("alerts", "smtp_port", "587") or 587)
-                cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
-                with cls(cfg.get("alerts", "smtp_host"), port, timeout=15) as s:
-                    if port != 465 and cfg.getbool("alerts", "smtp_starttls"):
-                        s.starttls(context=ssl.create_default_context())
-                    if cfg.get("alerts", "smtp_user"):
-                        s.login(cfg.get("alerts", "smtp_user"), cfg.get("alerts", "smtp_password"))
-                    s.send_message(msg)
+                send_mail(cfg, to, f"[LinPrint {host}] {title}", f"{text}\n\n-- \nLinPrint {VERSION} auf {host}")
             except Exception as e:
                 errors.append(f"E-Mail: {e}")
         self.last.insert(0, {"time": datetime.datetime.now().isoformat(timespec="seconds"), "title": title,
@@ -3974,13 +4343,13 @@ def doctor(cfg):
     if not cfg.getbool("cups", "enabled"):
         add("ok", "CUPS", "aus – nur Etikettendrucker" + (" (installiert, ungenutzt)" if cups_available() else ""))
     elif not cups_available():
-        add("bad", "CUPS", "eingeschaltet, aber nicht installiert → sudo linprint cups on")
+        add("error", "CUPS", "eingeschaltet, aber nicht installiert → sudo linprint cups on")
     else:
         try:
             running = "is running" in _run(["lpstat", "-r"]).stdout.decode()
         except Exception:
             running = False
-        add("ok" if running else "bad", "CUPS", "läuft" if running else "läuft nicht → sudo systemctl enable --now cups")
+        add("ok" if running else "error", "CUPS", "läuft" if running else "läuft nicht → sudo systemctl enable --now cups")
         if running:
             for p in cups_printers():
                 if p["status"] == "Disabled":
@@ -4483,6 +4852,8 @@ class ApiHandler(BaseHandler):
             if detected in ("pdf", "svg") and kind != detected:
                 kind = detected
             note_client(self.client_ip, self.headers.get("User-Agent", ""), self.headers.get("Origin", ""))
+            note_pc(self.cfg, self.client_ip, self.headers.get("User-Agent", ""),
+                    str(params.get("pc") or self.headers.get("X-LinPrint-PC") or "")[:40])
             cuser = (params.get("user") or params.get("username") or self.headers.get("X-User")
                      or self.headers.get("X-LinPrint-User") or "")
             job = print_document(self.cfg, data or b"", kind=kind,
@@ -4681,6 +5052,9 @@ class WebHandler(BaseHandler):
                 {k: r[k] for k in ("tag", "date", "prerelease", "notes")} for r in rels]})
         if path == "/ui/api/update/progress":
             return self.send_json({**UPDATE_PROG, "current": VERSION})
+        if path == "/ui/api/pcs":
+            return self.send_json({"pcs": pcs_list(self.cfg), "capture": self.cfg.getbool("features", "pc_capture"),
+                                   "stations": [s["name"] for s in load_stations(self.cfg)]})
         if path == "/ui/api/cups/install":
             return self.send_json({**cups_install_state(self.cfg), "enabled": self.cfg.getbool("cups", "enabled")})
         if path == "/ui/api/update":
@@ -4867,6 +5241,7 @@ class WebHandler(BaseHandler):
                 "user": user, "login": self.login_enabled(), "pi": is_raspberry_pi(),
                 "cups": cups_available(), "lpadmin": bool(shutil.which("lpadmin")),
                 "cups_enabled": self.cfg.getbool("cups", "enabled"), "cups_packages": CUPS_PACKAGES,
+                "ticket_to": ticket_to(self.cfg), "smtp": bool(self.cfg.get("alerts", "smtp_host")),
                 "svg": bool(shutil.which("rsvg-convert") or shutil.which("inkscape")),
                 "zplconv": bool(shutil.which("pdftoppm")),
                 "system": [p for p in printers if p["type"] == "system"],
@@ -4948,6 +5323,15 @@ class WebHandler(BaseHandler):
             result["name"] = name
         elif path == "/ui/api/cups/install":
             result.update(cups_install_start(self.cfg))
+        elif path == "/ui/api/pcs":
+            a = str(data.get("action", ""))
+            p = pc_action(self.cfg, a, str(data.get("id", "")), str(data.get("value", "") or ""))
+            log_audit(self.cfg, user, "ADMIN", "PC_" + a.upper(), {"pc": p["id"], "value": data.get("value", "")})
+        elif path == "/ui/api/ticket":
+            if data.get("preview"):
+                result.update(build_ticket(self.cfg, data))
+            else:
+                result.update(send_ticket(self.cfg, data, user))
         elif path == "/ui/api/restart":
             tgt = "device" if data.get("target") == "device" else "service"
             if not do_restart(self.cfg, tgt, user, "Weboberfläche"):
@@ -5503,6 +5887,8 @@ main input:not([type]),main input[type=text],main input[type=email],main input[t
 #spg-card h3.sub{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:18px 0 8px;padding-top:12px;border-top:1px solid var(--line)}
 #spg-card h3.sub:first-of-type{border-top:0;padding-top:0;margin-top:6px}#spg-card .fx{margin:0 0 6px}
 #spg-card textarea{width:100%;resize:vertical;min-height:44px;font:inherit}
+pre.tkpre{max-height:46vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:var(--bg);padding:10px;border-radius:6px}
+.pcn{cursor:text;border-bottom:1px dashed var(--line);font-weight:600}.pcn:hover{border-color:var(--acc)}tr.muted td{opacity:.55}
 details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}details.uh .st{font-weight:700}
 /* Web-Konsole */
 #con{position:fixed;left:16px;right:16px;bottom:16px;height:min(500px,70vh);background:#14171b;border:1px solid var(--line);border-radius:12px;
@@ -5590,6 +5976,10 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
   <h4 style="margin-top:14px">Zuletzt gesehene PCs</h4><div id="clients"></div>
   <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="fallback" onchange='act(()=>api("/ui/api/stations/fallback",{on:this.checked}),"Gespeichert")'>
    Unbekannter Druckername → Drucker des Arbeitsplatzes bzw. Standarddrucker verwenden (statt Fehlermeldung)</label></section>
+ <section class="card adv" id="pc-card"><h2><span>PCs</span><span class="sp"></span><input id="pc-q" placeholder="Suchen: Name, IP, MAC" oninput="pcRender()" style="width:220px;margin:0;font:400 13px/1.3 inherit;padding:6px 30px 6px 9px">
+  <button onclick="loadPcs()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+  <p class="hint">Jeder PC, der druckt, erscheint hier – erkannt an MAC-Adresse, Rechnername oder URL-ID, auch wenn sich die IP ändert. Ein zugeordneter Arbeitsplatz folgt dem PC. Nur Metadaten, keine Inhalte.</p>
+  <div id="pcs"><p class="empty">…</p></div></section>
  <section class="card adv" id="stats-card"><h2><span>Statistik</span><span class="btns"><button class="sv pri" data-v="printer">Drucker</button><button class="sv" data-v="client">Arbeitsplätze / PCs</button></span>
   <span class="sp"></span><span class="small" id="st-since"></span><button onclick="loadStats()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
   <div class="row" id="st-filter" style="display:none;margin-bottom:10px"><label>Drucker<select id="st-printer" onchange="loadStats()"></select></label>
@@ -5634,6 +6024,17 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
     <label>Passwort<input id="rs-pw" type="password" autocomplete="off"></label><button class="del" onclick="restore()">Wiederherstellen</button></div></section>
   <section class="card" id="upd-card"><h2>Update<span class="sp"></span><button onclick="checkUpdate()">Jetzt prüfen</button></h2><div id="upd"></div></section>
  </div>
+ <section class="card adv" id="tk-card"><h2>Support-Ticket</h2>
+  <p class="hint">Für den IT-Support: Ticket per E-Mail an <b id="tk-to">–</b>. Praxis-Stammdaten und Gerät werden automatisch ergänzt. <b>Keine Patientendaten eintragen.</b></p>
+  <div class="form" style="padding:0;max-height:none">
+   <div class="two"><label>Betreff<input id="tk-subject" maxlength="120" placeholder="z.B. Etikettendrucker Empfang druckt nicht"></label>
+    <label>Dringlichkeit<select id="tk-urgency"><option value="normal">Normal</option><option value="hoch">Hoch – stört den Praxisbetrieb</option><option value="dringend">Dringend – Drucken geht nicht</option></select></label></div>
+   <label>Was ist passiert?<textarea id="tk-text" rows="5" maxlength="4000" placeholder="Seit wann, welcher Drucker/PC, was wurde schon versucht?"></textarea></label>
+   <div class="two"><label>Rückruf an<input id="tk-callback" maxlength="160"></label><label>Erfasst von<input id="tk-author" maxlength="80" placeholder="Name des Supporters"></label></div>
+   <label class="chk"><input type="checkbox" id="tk-info" checked> Geräte-Infos anhängen (Version, Netzwerk, Zertifikat)</label>
+   <label class="chk"><input type="checkbox" id="tk-doctor" checked> Diagnose anhängen</label>
+   <label class="chk"><input type="checkbox" id="tk-errors" checked> Letzte Druckfehler anhängen (nur Zeit, Drucker, Fehler)</label>
+   <div class="btns"><button class="pri" onclick="tkSend()">Vorschau &amp; senden …</button><button onclick="tkMail()">Im E-Mail-Programm öffnen</button></div></div></section>
  <section class="card adv" id="px-card"><h2><span>Praxis</span><span class="sp"></span><button class="pri" onclick="savePraxis()">Speichern</button></h2>
   <p class="hint">Stammdaten der Praxis für den IT-Support (ab 2.1 auch für Support-Tickets). Der Praxisname erscheint auch neben dem Logo und auf der Statusseite. Keine Patientendaten.</p>
   <div class="form px" style="padding:0;max-height:none">
@@ -5927,7 +6328,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  <span>Neustart</span><span class="btns"><button onclick="restartAsk('service')">${ic("refresh")} ${esc(T("LinPrint neu starten…"))}</button>
   <button class="del" onclick="restartAsk('device')">${esc(T("Gerät neu starten…"))}</button></span>`;
  const RP=S.reprint||{};
- renderSimple();renderBrand();renderPraxis();
+ renderSimple();renderBrand();renderPraxis();tkFill();
  const STX={ok:"gedruckt",queued:"wartet",error:"Fehler",expired:"verworfen",deleted:"gelöscht",pending:"läuft"};
  $("jobs").innerHTML=S.jobs.length?table(S.jobs,j=>`<tr><td>${esc(j.time.replace("T"," "))}</td><td>${esc(j.type)}</td><td>${esc(j.printer)}${j.route?`<div class="small">${esc(j.route)}</div>`:""}</td>
   <td>${esc(j.source)}${j.client?`<div class="small">${esc(j.client)}</div>`:""}</td>
@@ -6092,7 +6493,7 @@ const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,ac
 let AUD="";
 const AUD_TXT={LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
  PRINTER_UPDATED:"Drucker geändert",STATION_SAVED:"Arbeitsplatz gespeichert",STATION_DELETED:"Arbeitsplatz entfernt",SETTINGS_CHANGED:"Einstellung geändert",
- QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert",UPDATE_STARTED:"Update gestartet",UPDATE_ROLLEDBACK:"Update zurückgerollt",SERVICE_RESTART:"LinPrint neu gestartet",DEVICE_REBOOT:"Gerät neu gestartet"};
+ QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert",UPDATE_STARTED:"Update gestartet",UPDATE_ROLLEDBACK:"Update zurückgerollt",SERVICE_RESTART:"LinPrint neu gestartet",TICKET_SENT:"Ticket gesendet",PC_RENAME:"PC benannt",PC_ASSIGN:"PC zugeordnet",PC_IGNORE:"PC ignoriert",PC_UNIGNORE:"PC wieder erfasst",PC_REMOVE:"PC entfernt",DEVICE_REBOOT:"Gerät neu gestartet"};
 function audDetails(e){const d=e.details||{};if(e.category==="PRINT")
   return [d.printer,d.format&&d.format.toUpperCase(),d.copies&&d.copies+"×",d.station,d.warning,d.error].filter(Boolean).map(esc).join(" · ");
  return Object.entries(d).filter(([k])=>k!=="path").map(([k,v])=>`<span class="small">${esc(k)}:</span> ${esc(typeof v==="object"?JSON.stringify(v):v)}`).join(" · ")}
@@ -6137,6 +6538,50 @@ async function restartAsk(t){let rk={};try{rk=(await api("/ui/api/update")).risk
  if(!await cfAskType(dev?"Gerät neu starten":"LinPrint neu starten",`<div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div>`,dev?"reboot":"restart",dev?"Gerät neu starten":"Neu starten"))return;
  try{await api("/ui/api/restart",{target:t});if(dev){toast(T("Gerät startet neu – Seite lädt automatisch neu"));setTimeout(function w(){fetch("/ui/api/state").then(x=>x.ok?location.reload():setTimeout(w,4000)).catch(()=>setTimeout(w,4000))},30000)}else waitRestart()}
  catch(e){toast(e.message,false)}}
+/* ---- Support-Ticket ---- */
+function tkData(){return {subject:$("tk-subject").value,text:$("tk-text").value,urgency:$("tk-urgency").value,callback:$("tk-callback").value,author:$("tk-author").value,
+ with_info:$("tk-info").checked,with_doctor:$("tk-doctor").checked,with_errors:$("tk-errors").checked}}
+function tkFill(){if(!S)return;const px=S.praxis||{};$("tk-to").textContent=S.ticket_to||T("– keine Adresse (Statusseite → E-Mail des Supports) –");
+ if(!$("tk-callback").value&&document.activeElement!==$("tk-callback"))$("tk-callback").value=[px.contact,px.phone].filter(Boolean).join(", ")}
+async function tkSend(){let t;try{t=await api("/ui/api/ticket",{...tkData(),preview:true})}catch(e){return toast(e.message,false)}
+ if(!S.smtp)return cfAsk("Kein E-Mail-Server",T("Für das direkte Senden fehlt der SMTP-Server (Einstellungen → Benachrichtigungen). Ticket stattdessen im E-Mail-Programm öffnen?"),"Im E-Mail-Programm öffnen").then(o=>o&&tkMail());
+ if(!await cfAsk("Ticket senden",`<p><b>${esc(T("An"))}:</b> ${esc(t.to||"–")}<br><b>${esc(T("Betreff"))}:</b> ${esc(t.subject)}</p><pre class="tkpre">${esc(t.body)}</pre>`,"Senden",false,true))return;
+ try{await api("/ui/api/ticket",tkData());toast(T("Ticket gesendet"));$("tk-subject").value="";$("tk-text").value=""}catch(e){toast(e.message,false)}}
+async function tkMail(){try{const t=await api("/ui/api/ticket",{...tkData(),preview:true});
+ location.href="mailto:"+encodeURIComponent(t.to||"")+"?subject="+encodeURIComponent(t.subject)+"&body="+encodeURIComponent(t.body.slice(0,1800))}catch(e){toast(e.message,false)}}
+/* ---- PCs ---- */
+let PCS=null;
+async function loadPcs(){try{PCS=await api("/ui/api/pcs");pcRender()}catch(e){$("pcs").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+function pcRender(){if(!PCS)return;const q=($("pc-q").value||"").toLowerCase().trim();
+ const rows=PCS.pcs.filter(p=>!q||[p.display,p.host,p.ip,p.mac,p.browser,p.station_effective].join(" ").toLowerCase().includes(q));
+ const off=PCS.capture?"":`<div class="alert warn" style="margin-bottom:10px">${esc(T("PC-Erfassung ist ausgeschaltet – neue PCs erscheinen nicht. Einschalten unter Einstellungen → Funktionen."))}</div>`;
+ if(!rows.length){$("pcs").innerHTML=off+`<p class="empty">${esc(T(q?"Kein Treffer.":"Noch keine PCs – sie erscheinen nach dem ersten Druck."))}</p>`;return}
+ const stOpts=v=>`<option value="">${esc(T("– automatisch –"))}</option>`+PCS.stations.map(n=>`<option ${n===v?"selected":""}>${esc(n)}</option>`).join("");
+ $("pcs").innerHTML=off+table(rows,p=>{const id=J(p.id);return `<tr class="${p.ignored?"muted":""}">
+  <td><span class="pcn" tabindex="0" title="${esc(T("Klicken zum Umbenennen"))}" onclick='pcEdit(this,${id})'>${esc(p.display)}</span>${p.ignored?` <span class="tag">${esc(T("ignoriert"))}</span>`:""}
+   <div class="small">${esc(p.host||"")}</div></td>
+  <td><code>${esc(p.ip||"–")}</code>${p.ip_prev?`<div class="small">${esc(T("vorher"))} ${esc(p.ip_prev)}</div>`:""}</td>
+  <td class="small"><code>${esc(p.mac||"–")}</code></td><td class="small">${esc((p.via||[]).join(", ")||"–")}</td>
+  <td class="small">${esc(p.browser||"–")}</td><td class="small">${esc((p.last||"").replace("T"," ").slice(0,16))}</td>
+  <td class="num">${p.prints||0}</td><td class="small">${esc(p.cert||"–")}</td>
+  <td><select onchange='pcAssign(${id},this)' data-old="${esc(p.station||"")}">${stOpts(p.station||"")}</select>${!p.station&&p.station_effective?`<div class="small">${esc(T("per IP:"))} ${esc(p.station_effective)}</div>`:""}</td>
+  <td class="act">${more(`<button onclick='pcEdit(this.closest("tr").querySelector(".pcn"),${id})'>${esc(T("Name vergeben"))}</button>
+   <button onclick='pcDo(${id},"${p.ignored?"unignore":"ignore"}")'>${esc(T(p.ignored?"Wieder erfassen":"Ignorieren"))}</button><hr>
+   <button class="del" onclick='pcDo(${id},"remove")'>${esc(T("Entfernen"))}</button>`)}</td></tr>`},
+  ["Name","IP","MAC","Erkannt über","Browser","Zuletzt","Drucke","Zertifikat","Arbeitsplatz"])}
+function pcEdit(el,id){if(el.querySelector("input"))return;const old=el.textContent,p=PCS.pcs.find(x=>x.id===id),cur=(p&&p.name)||"";
+ el.innerHTML=`<input value="${esc(cur)}" maxlength="40" placeholder="${esc(old)}" style="margin:0;width:170px">`;const i=el.querySelector("input");i.focus();i.select();
+ const done=async save=>{const v=i.value.trim();el.textContent=old;if(!save||v===cur)return;
+  if(await cfAsk("Name vergeben",`<table><tr><td>${esc(p.host||p.ip)}</td><td class="o">${esc(cur||"–")}</td><td class="a">→</td><td class="n">${esc(v||"–")}</td></tr></table>`,"Bestätigen",false,true))pcSend(id,"rename",v)};
+ i.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();done(true)}if(e.key==="Escape")done(false)};i.onblur=()=>setTimeout(()=>{if(el.contains(i))done(false)},150)}
+async function pcAssign(id,sel){const v=sel.value,o=sel.dataset.old,p=PCS.pcs.find(x=>x.id===id);
+ if(!await cfAsk("Arbeitsplatz zuordnen",`<table><tr><td>${esc(p.display)}</td><td class="o">${esc(o||T("automatisch"))}</td><td class="a">→</td><td class="n">${esc(v||T("automatisch"))}</td></tr></table>
+  <div class="hint">${esc(T("Der PC druckt dann auf die Drucker dieses Arbeitsplatzes – auch wenn sich seine IP ändert."))}</div>`,"Bestätigen",false,true)){sel.value=o;return}pcSend(id,"assign",v)}
+async function pcDo(id,a){const p=PCS.pcs.find(x=>x.id===id);
+ const t={ignore:["PC ignorieren","Der PC wird nicht mehr erfasst und nicht mehr angezeigt (Drucken geht weiter)."],unignore:["Wieder erfassen","Der PC wird wieder erfasst."],
+  remove:["PC entfernen","Der Eintrag wird gelöscht. Druckt der PC wieder, erscheint er neu (ohne Namen und Zuordnung)."]}[a];
+ if(await cfAsk(t[0],`<p><b>${esc(p.display)}</b></p><div class="hint">${esc(T(t[1]))}</div>`,a==="remove"?"Entfernen":"Bestätigen",a==="remove",true))pcSend(id,a,"")}
+async function pcSend(id,a,v){try{await api("/ui/api/pcs",{action:a,id,value:v});toast(T("Übernommen"));loadPcs()}catch(e){toast(e.message,false);loadPcs()}}
 function waitRestart(){toast("Dienst startet neu…");setTimeout(function w(){fetch("/ui/api/state").then(x=>x.ok?location.reload():setTimeout(w,2000)).catch(()=>setTimeout(w,2000))},4000)}
 // ---- Benachrichtigungen ----
 document.addEventListener("input",e=>{if(e.target.id&&e.target.id.startsWith("al-"))e.target.dataset.dirty=1});
@@ -6216,8 +6661,8 @@ function renderTls(){const t=ST.tls||[];const lab={trusted:'<span class="st ok">
 // ---- Navigation (links, aufklappbare Gruppen) ----
 const NAV=[["Übersicht",[["top-grid","Standarddrucker & Dienst"],["q-card","Warteschlange"],["jobs-card","Letzte Druckaufträge"]]],
  ["Drucker",[["raw-card","Etikettendrucker"],["search-card","Drucker suchen"],["pv-card","Etikett prüfen"],["sys-card","Büro-/Dokumentdrucker"]]],
- ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["stats-card","Statistik"]]],
- ["Praxis",[["px-card","Praxis-Stammdaten"]]],
+ ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["pc-card","PCs"],["stats-card","Statistik"]]],
+ ["Praxis",[["px-card","Praxis-Stammdaten"],["tk-card","Support-Ticket"]]],
  ["Einstellungen",[["fx-card","Funktionen"],["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["spg-card","Statusseite"],["bk-card","Sicherung"],["upd-card","Update"]]],
  ["Diagnose",[["tls-card","Zertifikat & Browser"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]],
  ["Info",[["info-card","Info"]]]];
@@ -6448,7 +6893,7 @@ function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn(
  const d=$("side").querySelector(`details[data-g="${g}"]`);if(d)d.open=true;
  const h="#"+(id||"g"+g);if(push&&location.hash!==h)history.pushState(null,"",h);
  try{localStorage.setItem("lp-page",id||"g"+g)}catch(e){}
- window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo()}
+ window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo();if(id==="pc-card"||(NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
 $("side").addEventListener("click",e=>{const sm=e.target.closest("summary"),a=e.target.closest("a");
  if(a&&a.id==="nav-ver"){e.preventDefault();e.stopImmediatePropagation();return pgShow("info-card",true)}
  if(!pgOn())return;
@@ -6989,7 +7434,7 @@ CONSOLE_ALLOWED = {
     "ipconfig", "port", "show", "backup", "sdcard", "reprint", "alerts", "update", "downgrade", "rollback", "doctor",
     "discover", "probe", "printers", "add-printer", "add-cups", "drivers", "remove-printer", "default", "zebra",
     "config", "capture", "test", "cert", "firewall", "web", "praxis", "preview", "version", "help", "info", "feature",
-    "cups", "restart", "reboot",
+    "cups", "restart", "reboot", "pc", "ticket",
 }
 
 
@@ -11214,6 +11659,17 @@ def build_parser():
     p.add_argument("-y", "--yes", action="store_true", help="Vorschlag ohne Rückfrage übernehmen")
     p.add_argument("--model", default="everywhere", help="everywhere (driverless), raw oder Treiber")
     p.add_argument("--description"); p.add_argument("--location")
+    p = add("ticket", "Support-Ticket per E-Mail senden (Praxisdaten werden automatisch ergänzt)")
+    p.add_argument("--subject", required=True, help="Betreff")
+    p.add_argument("--text", help="Beschreibung (ohne: von der Standardeingabe)")
+    p.add_argument("--urgency", default="normal", choices=list(TICKET_URGENCY))
+    p.add_argument("--diagnose", action="store_true", help="Diagnose anhängen")
+    p.add_argument("--dry-run", action="store_true", help="nur anzeigen, nicht senden")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
+    p = add("pc", "PCs anzeigen, benennen, Arbeitsplatz zuordnen (erkannt über MAC/Rechnername)")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "rename", "assign", "ignore", "unignore", "remove"])
+    p.add_argument("pc", nargs="?", help="PC: Name, Rechnername, IP oder MAC")
+    p.add_argument("value", nargs="?", help="neuer Name (rename) bzw. Arbeitsplatz (assign, leer = automatisch)")
     p = add("restart", "LinPrint neu starten (mit Warnung) – mit --device das ganze Gerät")
     p.add_argument("--device", action="store_true", help="das Gerät (Raspberry Pi) neu starten")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage (für RMM-Skripte)")
@@ -11552,7 +12008,7 @@ def main(argv=None):
         "discover": lambda: cmd_discover(cfg, args), "probe": lambda: cmd_probe(cfg, args),
         "printers": lambda: cmd_printers(cfg, args), "add-printer": lambda: cmd_add_printer(cfg, args),
         "add-cups": lambda: cmd_add_cups(cfg, args), "drivers": lambda: cmd_drivers(cfg, args),
-        "cups": lambda: cmd_cups(cfg, args), "restart": lambda: cmd_restart(cfg, args),
+        "pc": lambda: cmd_pc(cfg, args), "ticket": lambda: cmd_ticket(cfg, args), "cups": lambda: cmd_cups(cfg, args), "restart": lambda: cmd_restart(cfg, args),
         "reboot": lambda: (setattr(args, "device", True), cmd_restart(cfg, args)),
         "remove-printer": lambda: cmd_remove_printer(cfg, args), "default": lambda: cmd_default(cfg, args),
         "zebra": lambda: cmd_zebra(cfg, args), "config": lambda: cmd_config(cfg, args),

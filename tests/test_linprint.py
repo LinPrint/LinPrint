@@ -1056,5 +1056,56 @@ class V202RestartTests(Base):
         self.assertNotIn("power-off", lp.cups_polkit_text())
         self.assertIn("restart", lp.CONSOLE_ALLOWED)
 
+
+class V202PcTicketTests(Base):
+    """2.0.2: PCs (MAC/Name/URL-ID), Arbeitsplatz folgt dem PC, Ticket per E-Mail."""
+
+    def test_pc_registry_and_station(self):
+        self.cfg.save_manual_printers([{"name": "Labor", "type": "network", "ip": "10.0.0.6", "port": 9100,
+                                        "language": "zpl", "dpi": 203}])
+        lp.save_station(self.cfg, "Empfang", "10.9.9.0/24", label="Labor")
+        pcs = {"mac:aa:bb:cc:dd:ee:ff": {"id": "mac:aa:bb:cc:dd:ee:ff", "mac": "aa:bb:cc:dd:ee:ff", "ip": "10.0.0.20",
+                                         "host": "EMPF-PC1.praxis.local", "name": "", "station": "", "prints": 3}}
+        lp.save_pcs(self.cfg, pcs)
+        p = lp.find_pc(lp.load_pcs(self.cfg), host="empf-pc1")
+        self.assertEqual(p["id"], "mac:aa:bb:cc:dd:ee:ff")
+        lp.pc_action(self.cfg, "rename", "empf-pc1", "Empfang links")
+        lp.pc_action(self.cfg, "assign", "Empfang links", "Empfang")
+        self.assertEqual(lp.load_pcs(self.cfg)["mac:aa:bb:cc:dd:ee:ff"]["station"], "Empfang")
+        self.assertEqual(lp.match_station(self.cfg, "10.0.0.20")["name"], "Empfang")   # folgt dem PC, nicht dem Netz
+        with self.assertRaises(ValueError):
+            lp.pc_action(self.cfg, "assign", "Empfang links", "GibtsNicht")
+        lp.pc_action(self.cfg, "ignore", "10.0.0.20")
+        self.assertIsNone(lp.match_station(self.cfg, "10.0.0.20"))
+        lp.pc_action(self.cfg, "remove", "10.0.0.20")
+        self.assertEqual(lp.load_pcs(self.cfg), {})
+
+    def test_gateway_mac_ignored(self):
+        real_arp, real_gw = lp._proc_arp, lp.gateway_ip
+        lp._proc_arp = lambda: {"10.0.0.1": "11:11:11:11:11:11", "172.16.5.9": "11:11:11:11:11:11", "10.0.0.7": "22:22:22:22:22:22"}
+        lp.gateway_ip = lambda: "10.0.0.1"
+        try:
+            self.assertEqual(lp.mac_for_ip("172.16.5.9"), "")          # PC hinter dem Router → Router-MAC zählt nicht
+            self.assertEqual(lp.mac_for_ip("10.0.0.7"), "22:22:22:22:22:22")
+        finally:
+            lp._proc_arp, lp.gateway_ip = real_arp, real_gw
+
+    def test_pc_key(self):
+        self.assertEqual(lp._pc_key({"mac": "", "host": ""}, "10.0.0.5", "Empf 1!"), "id:empf1")
+        self.assertEqual(lp._pc_key({"mac": "aa", "host": "x"}, "10.0.0.5", ""), "mac:aa")
+        self.assertEqual(lp._pc_key({"mac": "", "host": "PC7.local"}, "10.0.0.5", ""), "host:pc7")
+
+    def test_ticket(self):
+        with self.assertRaises(ValueError):
+            lp.build_ticket(self.cfg, {"subject": "", "text": "x"})
+        self.cfg.set("status", "support_email", "support@muster-it.ch")
+        lp.save_praxis(self.cfg, {"name": "Praxis Test", "customer_no": "K-42", "phone": "044 1"})
+        t = lp.build_ticket(self.cfg, {"subject": "Drucker", "text": "geht nicht", "urgency": "dringend", "with_info": False})
+        self.assertEqual(t["to"], "support@muster-it.ch")
+        self.assertTrue(t["subject"].startswith("[K-42] LinPrint Praxis Test"))
+        self.assertIn("Dringend", t["body"]); self.assertIn("044 1", t["body"])
+        self.cfg.set("ticket", "email", "tickets@x.ch")
+        self.assertEqual(lp.ticket_to(self.cfg), "tickets@x.ch")
+
 if __name__ == "__main__":
     unittest.main()
