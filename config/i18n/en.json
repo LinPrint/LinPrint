@@ -937,6 +937,9 @@
   "Neuer Drucker": "New printer",
   "Support abwesend": "Support absent",
   "Etiketten nachbestellen": "Reorder labels",
-  "Hinweis ist ausgeschaltet – einschalten": "Notice is off – turn on"
+  "Hinweis ist ausgeschaltet – einschalten": "Notice is off – turn on",
+  "Zertifikat & Browser": "Certificate & browser",
+  "Standarddrucker & Dienst": "Default printers & service",
+  "Etikett prüfen": "Check label"
  }
 }

@@ -1070,6 +1070,9 @@ T = [
     ('Support abwesend', 'Support absent', 'Support absent', 'Assistenza assente'),
     ('Etiketten nachbestellen', 'Reorder labels', 'Commander des étiquettes', 'Riordinare etichette'),
     ('Hinweis ist ausgeschaltet – einschalten', 'Notice is off – turn on', 'L’avis est désactivé – activer', 'L’avviso è disattivato – attivare'),
+    ('Zertifikat & Browser', 'Certificate & browser', 'Certificat et navigateur', 'Certificato e browser'),
+    ('Standarddrucker & Dienst', 'Default printers & service', 'Imprimantes par défaut et service', 'Stampanti predefinite e servizio'),
+    ('Etikett prüfen', 'Check label', 'Vérifier l’étiquette', 'Verifica etichetta'),
 ]
 
 LANGS = ("en", "fr", "it")
