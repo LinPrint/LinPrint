@@ -6267,7 +6267,7 @@ function spgSave(){const ch=[],d={};SPG.forEach(k=>{const v=$("sp-"+k).value.tri
  const lab=k=>T({support_name:"Name des Supports",support_phone:"Telefon",support_email:"E-Mail",support_hours:"Erreichbarkeit",remote_label:"Text Fernwartungs-Knopf",remote_url:"Fernwartungs-Link",notice_text:"Hinweistext",notice_until:"Hinweis bis",notice_enabled:"Hinweis anzeigen",show_author:"Entwickler unten anzeigen"}[k]);
  cfOpen(`<h3>${esc(T("Änderungen bestätigen"))}</h3><div class="bd"><table>${ch.map(([k,a,b])=>`<tr><td>${esc(lab(k))}</td><td class="o" style="width:auto">${esc(a)}</td><td class="a">→</td><td class="n" style="width:auto">${esc(b)}</td></tr>`).join("")}</table></div>
  <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="pri" id="sp-ok">${esc(T("Bestätigen"))}</button></div>`);
- $("sp-ok").onclick=async()=>{$("cf-dlg").close();try{await api("/ui/api/statuspage",d);toast(T("Gespeichert"));await load();spgFill()}catch(e){toast(e.message,false)}}}
+ $("sp-ok").onclick=async()=>{$("cf-dlg").close();try{await api("/ui/api/statuspage",d);toast(T("Gespeichert"));await load();spgFill();loadInfo()}catch(e){toast(e.message,false)}}}
 /* ---- Info ---- */
 let INFO=null;
 async function loadInfo(){try{INFO=await api("/ui/api/info");const d=INFO,u=d.uptime||0,kv=(a)=>`<div class="kv">${a.map(([k,v])=>`<span>${esc(T(k))}</span><span>${v}</span>`).join("")}</div>`;
@@ -6278,12 +6278,18 @@ async function loadInfo(){try{INFO=await api("/ui/api/info");const d=INFO,u=d.up
    ["Hostname",esc(d.hostname)],["IP",esc((d.ips||[]).join(", ")||"–")],["MAC",esc(d.mac||"–")],["Laufzeit",`${Math.floor(u/86400)} ${esc(T("Tage"))} ${Math.floor(u%86400/3600)} ${esc(T("Std."))}`]])+
   `<h3>${esc(T("Sicherheit"))}</h3>`+kv([["Zertifikat gültig bis",esc(d.cert.expires||"–")],["Fingerabdruck",`<code>${esc(d.cert.fingerprint||"–")}</code>`],["Gehärteter Modus",esc(T(d.hardened?"ja":"nein"))]])+
   `<h3>${esc(T("Über"))}</h3><p class="about">${esc(T(d.about||""))}</p>`+kv([["Entwickelt von",esc(d.author)],["Copyright",esc(T(d.copyright||""))],["GitHub",`<a href="https://github.com/${esc(d.repo)}" target="_blank" rel="noopener" style="color:var(--acc)">github.com/${esc(d.repo)}</a>`]].concat(
-   d.support.support_name||d.support.support_phone?[["Support",esc([d.support.support_name,d.support.support_phone,d.support.support_email].filter(Boolean).join(" · "))]]:[]))+
+   infoSup(d.support)))+
   `<p style="margin-top:16px"><button onclick="copyTxt(infoText(),this)">${ic("copy")} ${esc(T("Infos kopieren"))}</button></p>`}catch(e){$("info").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+/* Support-Angaben wie auf der Statusseite (Statusseite → Support & Hinweis) */
+function infoSup(x){x=x||{};const r=[];if(x.support_name||x.support_phone||x.support_email)r.push(["Support",esc([x.support_name,x.support_phone,x.support_email].filter(Boolean).join(" · "))]);
+ if(x.support_hours)r.push(["Erreichbarkeit",esc(x.support_hours)]);
+ if(x.remote_url)r.push(["Fernwartung",`<a href="${esc(x.remote_url)}" target="_blank" rel="noopener" style="color:var(--acc)">${esc(x.remote_label||T("Fernwartung starten"))}</a>`]);
+ r.push(["",`<a onclick="pgShow('spg-card',true)" style="color:var(--acc);cursor:pointer" class="small">✎ ${esc(T("Support-Angaben bearbeiten"))}</a>`]);return r}
 function infoText(){const d=INFO;if(!d)return"";const u=d.uptime||0;return [`LinPrint ${d.version} (${d.channel})${d.update.available?" · Update "+d.update.latest+" verfügbar":" · aktuell"}`,
  `Gerät: ${d.model}`,`System: ${d.os} · Kernel ${d.kernel} · Python ${d.python}`,`Speicher: ${d.storage} · RAM ${d.mem_mb} MB`,
  `Netzwerk: ${d.hostname} · ${(d.ips||[]).join(", ")} · MAC ${d.mac||"–"}`,`Laufzeit: ${Math.floor(u/86400)} Tage ${Math.floor(u%86400/3600)} Std.`,
- `Zertifikat: gültig bis ${d.cert.expires||"–"} · SHA-256 ${d.cert.fingerprint||"–"}`,`Gehärtet: ${d.hardened?"ja":"nein"} · Weboberfläche: ${d.web_mode}`,"",d.about||"",d.copyright||""].join("\n")}
+ `Zertifikat: gültig bis ${d.cert.expires||"–"} · SHA-256 ${d.cert.fingerprint||"–"}`,`Gehärtet: ${d.hardened?"ja":"nein"} · Weboberfläche: ${d.web_mode}`,
+ ...(d.support&&(d.support.support_name||d.support.support_phone)?[`Support: ${[d.support.support_name,d.support.support_phone,d.support.support_email,d.support.support_hours].filter(Boolean).join(" · ")}`]:[]),"",d.about||"",d.copyright||""].join("\n")}
 /* ---- Web-Konsole ---- */
 const CON={open:false,ok:false,job:null,pos:0,raw:"",el:null,hist:[],hi:-1,timer:null};
 const A16=["#1b1f24","#ff7b72","#56c271","#e3b341","#58a6ff","#d2a8ff","#4fd1bf","#d6dde6"],A16B=["#6e7681","#ffa198","#7ee787","#f2cc60","#79c0ff","#e2c5ff","#76e3ea","#ffffff"];
