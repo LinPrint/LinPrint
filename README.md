@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch 1.9 (PDF)](docs/LinPrint_Handbuch_1.9.pdf)** · Release-Notizen [1.9.1](docs/RELEASE_NOTES_1.9.1.md) · [1.9.0](docs/RELEASE_NOTES_1.9.0.md)
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.2.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.2.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.2.pdf)** · Release-Notizen [2.0.2](docs/RELEASE_NOTES_2.0.2.md)
 
 </div>
 
@@ -36,9 +36,9 @@ die Adresse der Weboberfläche und das Admin-Passwort.
 **Als Debian-Paket** (ab 2.0, z.B. für NinjaOne – ohne Fragen, Zugangsdaten in `/root/linprint-zugang.txt`):
 
 ```bash
-wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.1_all.deb
-sudo apt install -y ./linprint_2.0.1_all.deb
-# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.1_all.deb
+wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.2_all.deb
+sudo apt install -y ./linprint_2.0.2_all.deb
+# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.2_all.deb
 ```
 
 **Ohne git** (ZIP von GitHub):
@@ -67,6 +67,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ## Inhalt
 
+- [Neu in 2.0.2](#neu-in-202)
 - [Was ist LinPrint?](#was-ist-linprint)
 - [Funktionen](#funktionen)
 - [Unterstützte Drucker](#unterstützte-drucker)
@@ -89,6 +90,25 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 - [Credits & Lizenz](#credits--lizenz)
 
 ---
+
+## Neu in 2.0.2
+
+Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.2.md) und im [Handbuch für IT-Dienstleister](docs/LinPrint_Handbuch_IT_2.0.2.pdf).
+
+| | |
+|---|---|
+| 🧭 **Bedienung** | Navigation links (ein Klick = eine Seite), Glocke mit Meldungen, Statusseite als Startseite, „Vereinfacht \| Erweitert“, Grau-Modus, Info-Seite, Web-Konsole „>_“ |
+| ✅ **Bestätigen** | Jede Änderung in der Weboberfläche mit Bestätigungsfenster „bisher → neu“; riskante Aktionen rot, Neustart nur mit Eintippen von `restart` |
+| 🎚️ **Funktionen** | Alle Schalter an einem Ort – auch per Shell: `linprint feature NAME on\|off` |
+| 🛟 **Update-Sicherheit** | Sicherung vor jedem Update (die letzten 3), Selbsttest und automatisches Zurückrollen, Verlauf „von → nach“, Kanal stabil/test |
+| 🔐 **Zertifikat** | Eigene Zertifizierungsstelle, die nur für dieses Gerät gilt – einmal verteilen (`/zertifikat`, RMM, GPO), Erneuerung automatisch |
+| 🛡️ **Sicherheit** | Gehärteter Modus, Sicherheitscheck, Uhrzeit-Prüfung, Browser-Prüfung „Lokaler Netzwerkzugriff“ |
+| 🏢 **Büro-Drucker** | CUPS per Schalter, aus dem Browser installierbar; HP/Brother werden erkannt (`linprint add-cups IP`); Etiketten und Seiten getrennt gezählt |
+| 🖥️ **PCs** | Erkennung über MAC/Rechnername/URL-ID – der Arbeitsplatz folgt dem PC auch bei neuer IP (`linprint pc`) |
+| 📈 **Überwachung** | NinjaOne, Action1, Checkmk, Uptime Kuma (je ein Schalter), `linprint rmm status`, `/api/v1/…` |
+| 🎫 **Support-Ticket** | Per E-Mail aus dem Adminbereich, vorausgefüllt mit den Praxis-Stammdaten (`linprint ticket`) |
+| 🍓 **Pi-Image** | Pi 4 und Pi 5, Ordner `linprint-firstboot/`, IP per `linprint-netz.txt` auf der SD-Karte mit Rückkehr nach 2 Minuten |
+| 🔁 **Neustart** | LinPrint oder das Gerät neu starten – Weboberfläche, `linprint restart`, `linprint reboot` |
 
 ## Was ist LinPrint?
 
@@ -386,7 +406,22 @@ linprint zebra --help      # dasselbe
 | `linprint reprint [ID] [--printer NAME]` | Liste der wiederholbaren Aufträge bzw. erneut drucken |
 | `linprint alerts [test]` | Benachrichtigungen anzeigen / Testmeldung senden |
 | `linprint sdcard` · `sudo linprint sdcard on\|off` | SD-Karten-Schutz anzeigen/schalten |
+| `linprint feature [NAME on\|off] [--yes]` | Funktionen-Schalter anzeigen/ändern (wie Weboberfläche → Funktionen) |
+| `linprint info` | Version, Gerät, Zertifikat, Support |
+| `sudo linprint restart [--device] [--yes]` · `sudo linprint reboot` | LinPrint bzw. das Gerät neu starten (Bestätigung durch Eintippen von `restart`/`reboot`) |
+| `linprint cups [on\|off] [--purge]` | Büro-/Dokumentdrucker (CUPS) ein/aus, installieren, entfernen |
+| `linprint add-cups IP [--name NAME] [--default]` | Büro-Drucker per IP einrichten, kurzer Name wird vorgeschlagen |
+| `linprint pc [rename\|assign\|ignore\|unignore\|remove] PC [WERT]` | PC-Liste (PC = Name, Rechnername, IP oder MAC) |
+| `linprint ticket --subject … --text … [--urgency hoch] [--dry-run]` | Support-Ticket per E-Mail |
+| `linprint security [check\|harden\|unharden\|dhcp-ok]` | Sicherheitscheck, gehärteter Modus |
+| `linprint cert ca\|self\|share` | Eigene Zertifizierungsstelle ein/aus, Verteil-Befehle anzeigen |
+| `linprint rmm [show\|status\|checkmk-install]` | Überwachung; `rmm status` mit Exit 0/1/2 |
+| `linprint update --history` · `update --channel stable\|test` | Update-Verlauf und Sicherungen · Update-Kanal |
+| `linprint net template` | Vorlage `linprint-netz.txt` auf die Boot-Partition legen |
+| `linprint zebra counter-clean\|counter-head NAME` | Zebra-Zähler zurücksetzen |
 | `linprint version` | Version |
+
+Ab 2.0.2 lassen sich Drucker überall per **IP, Hostname oder Namensanfang** ansprechen (`linprint zebra status emp`).
 
 `linprint` ohne Befehl öffnet die **Konsole**: Kopf, Systemübersicht und Status erscheinen einmal, danach
 Befehle ohne „linprint“ eingeben (Tab ergänzt), `help` zeigt die Übersicht, `system` die Maschine,
@@ -864,10 +899,16 @@ sudo bash update.sh        # Konto, Drucker, Zertifikat und Einstellungen bleibe
 `update.sh` legt eine Sicherung der alten Version an (`linprint.py.bak`), installiert ab 2.0 das
 Debian-Paket und startet den Dienst neu.
 
+**Ab 2.0.2 ist jedes Update abgesichert:** Vorher wird automatisch gesichert (Einstellungen + Programm,
+die letzten 3 in `/opt/linprint/backups`); schlägt die Sicherung fehl, wird nichts verändert. Nach dem Start
+prüft sich die neue Version selbst – läuft sie nicht, geht LinPrint automatisch auf die vorherige zurück
+(auch wenn die neue Version gar nicht startet). `linprint update --history` zeigt den Verlauf „von → nach“.
+In der Shell fragt `update`/`downgrade`/`rollback` mit [j/N] nach; für RMM-Skripte `--yes`.
+
 **Update mit dem Debian-Paket** (z.B. als NinjaOne-Skript):
 
 ```bash
-sudo apt install -y ./linprint_2.0.1_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
+sudo apt install -y ./linprint_2.0.2_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
 sudo linprint update --yes                      # oder direkt von GitHub (nimmt das .deb, falls installiert als Paket)
 ```
 
@@ -888,7 +929,7 @@ sudo linprint config set update.repo ''    # Updates ausschalten
 ```
 
 Eine neue Version veröffentlichen: `VERSION` in `linprint.py` erhöhen, committen, dann
-`git tag v2.0.1 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
+`git tag v2.0.2 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
 testet und erstellt das Release mit `linprint.py`, `linprint_VERSION_all.deb` und den Prüfsummen. Vor dem Ersetzen werden
 Prüfsumme, Syntax und Versionsnummer kontrolliert; die alte Version bleibt als `linprint.py.bak`.
 
@@ -913,12 +954,16 @@ Alle Befehle laufen ohne Rückfragen und ohne Terminal; der Exit-Code zeigt Erfo
 
 | Aufgabe | Skript (als root) |
 |---|---|
-| Installieren | `apt-get install -y ./linprint_2.0.1_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
+| Installieren | `apt-get install -y ./linprint_2.0.2_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
 | Update | `linprint update --yes` oder `apt-get install -y ./linprint_X.Y.Z_all.deb` |
 | Bestimmte Version | `linprint update --version 2.0.0 --yes` |
+| Zustand für RMM (ab 2.0.2) | `linprint rmm status` → `OK/WARN/CRIT – Text`, Exit **0/1/2** |
 | Zustand überwachen | `linprint status --check` → eine Zeile, Exit-Code **0** OK, **1** Störung (Papier, Deckel, Warteschlange), **2** Dienst aus |
 | Details als JSON | `linprint status --json` |
 | Weboberfläche aus/an | `linprint web off` / `linprint web on` |
+| Funktion schalten | `linprint feature rmm_ninjaone on --yes` |
+| Zertifikat verteilen (Windows) | Befehl aus `linprint cert share` bzw. Weboberfläche → Zertifikat verteilen |
+| Neustart | `linprint restart --yes` · Gerät: `linprint reboot --yes` |
 | Entfernen | `linprint uninstall --yes [--purge]` oder `apt-get purge -y linprint` |
 
 Die Zugangsdaten einer Neuinstallation stehen in `/root/linprint-zugang.txt` (nur root lesbar) und in der
@@ -1028,7 +1073,7 @@ Systemdateien: `/etc/systemd/system/linprint.service`, `/usr/bin/linprint` (Pake
 
 **LinPrint** wurde entwickelt von **Adrian Meier**.
 
-Lizenz: *noch festzulegen* (z.B. MIT). Bitte eine `LICENSE`-Datei ergänzen.
+© 2026 Adrian Meier · Alle Rechte vorbehalten. Eine eigene Lizenz (Quellcode einsehbar, kommerzielle Nutzung nur mit Erlaubnis) folgt nach 2.0.2.
 
 LinPrint ist ein unabhängiges Projekt und steht in keiner Verbindung zu Zebra Technologies,
 Anbietern von Befundportalen oder Herstellern von Praxissoftware. Zebra, ZPL, Link-OS und die Modellbezeichnungen

@@ -37,6 +37,7 @@ systemctl stop linprint 2>/dev/null || true
 cp "$TARGET/linprint.py" "$TARGET/linprint.py.bak"
 install -m 755 "$SRC/linprint.py" "$TARGET/linprint.py"
 [[ -f "$SRC/README.md" ]] && install -m 644 "$SRC/README.md" "$TARGET/README.md"
+install -d "$TARGET/docs"; for f in "$SRC"/docs/LinPrint_*_2*.pdf; do [[ -f "$f" ]] && install -m 644 "$f" "$TARGET/docs/"; done
 cp -f "$SRC/config/i18n/"*.json "$TARGET/config/i18n/" 2>/dev/null || true
 cat > /usr/local/bin/linprint <<EOF
 #!/bin/sh

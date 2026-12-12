@@ -395,6 +395,7 @@ else
   install -d -m 750 "$TARGET" "$TARGET/config" "$TARGET/config/https" "$TARGET/config/i18n" "$TARGET/logs"
   install -m 755 "$SRC/linprint.py" "$TARGET/linprint.py"
   [[ -f "$SRC/README.md" ]] && install -m 644 "$SRC/README.md" "$TARGET/README.md"
+  install -d "$TARGET/docs"; for f in "$SRC"/docs/LinPrint_*_2*.pdf; do [[ -f "$f" ]] && install -m 644 "$f" "$TARGET/docs/"; done
   cp -n "$SRC/config/i18n/"*.json "$TARGET/config/i18n/" 2>/dev/null || true
   [[ -f "$TARGET/config/printer.conf" ]] || echo "[]" > "$TARGET/config/printer.conf"
   cat > /usr/local/bin/linprint <<EOF

@@ -1,6 +1,6 @@
 # LinPrint – Datenschutz (Schweiz DSG / EU DSGVO)
 
-Stand: LinPrint 2.0.1. Dieses Dokument beschreibt, welche Daten LinPrint verarbeitet, wo sie liegen,
+Stand: LinPrint 2.0.2. Dieses Dokument beschreibt, welche Daten LinPrint verarbeitet, wo sie liegen,
 wie lange sie bleiben und was das Gerät verlässt. Es ersetzt keine rechtliche Beurteilung; es ist die
 technische Grundlage für das Verzeichnis der Bearbeitungstätigkeiten der Praxis bzw. des IT-Dienstleisters.
 
@@ -9,7 +9,7 @@ technische Grundlage für das Verzeichnis der Bearbeitungstätigkeiten der Praxi
 - LinPrint läuft **lokal im Praxisnetz** (Raspberry Pi oder Linux-Server). Es gibt **keine Cloud, kein
   Konto beim Hersteller, keine Telemetrie** und kein Fernwartungs-Programm in LinPrint.
 - **Druckinhalte** (die Etiketten mit Patientendaten) werden **nie auf den Datenträger geschrieben** und
-  nach spätestens 30 Minuten (Warteschlange) bzw. 10 Minuten („Erneut drucken“) aus dem Arbeitsspeicher
+  nach spätestens 5 Minuten (Warteschlange, standardmässig aus) bzw. 10 Minuten („Erneut drucken“) aus dem Arbeitsspeicher
   gelöscht. Ein Neustart löscht sie sofort.
 - Gespeichert werden nur **Metadaten** (Zeit, Drucker, Arbeitsplatz-PC, Ergebnis), die **Einstellungen**
   und die **Praxis-Stammdaten**, die der Administrator selbst einträgt.
@@ -28,13 +28,16 @@ technische Grundlage für das Verzeichnis der Bearbeitungstätigkeiten der Praxi
 
 | Daten | Inhalt | Ort | Aufbewahrung |
 |---|---|---|---|
-| Druckaufträge (Inhalt) | PDF/SVG/ZPL, kann Patientendaten enthalten | nur Arbeitsspeicher; beim Umwandeln ein privater, sofort gelöschter Temp-Ordner | Warteschlange max. `queue.max_age_minutes` (30 Min.), „Erneut drucken“ max. `jobs.reprint_minutes` (10 Min., 0 = aus), Neustart löscht alles |
+| Druckaufträge (Inhalt) | PDF/SVG/ZPL, kann Patientendaten enthalten | nur Arbeitsspeicher; beim Umwandeln ein privater, sofort gelöschter Temp-Ordner | Warteschlange max. `queue.max_age_minutes` (5 Min., standardmässig ausgeschaltet), „Erneut drucken“ max. `jobs.reprint_minutes` (10 Min., 0 = aus), Neustart löscht alles |
 | Auftragsliste | Zeit, Format, Seiten/Kopien, Drucker, IP und Name des PCs, Ergebnis – **kein Inhalt** | Arbeitsspeicher (letzte 200) und Audit-Log | siehe Audit-Log |
 | Audit-Log | Druckaufträge (Metadaten wie oben) und Admin-Änderungen (wer, was, wann) – keine Passwörter, keine Inhalte | `/opt/linprint/audit.db` | 365 Tage |
 | Statistik | Anzahl Etiketten pro Tag, Drucker und PC (IP, Name, Browser-Typ) | `/opt/linprint/stats.json` | Tage 800, pro PC 400 Tage, Stunden 90 Tage |
 | Programm-Log | Start/Stopp, Fehler, Logins (Benutzer, IP), Metadaten der Aufträge – keine Inhalte | `/opt/linprint/logs/` bzw. bei „SD-Karte schonen“ nur im Arbeitsspeicher | `logging.retention_days` (7 Tage) |
 | Mitschnitt-Modus | Aufbau der Anfragen der Praxissoftware; Druckdaten nur als Grösse/Typ, ZPL-Text maskiert | Programm-Log | nur wenn eingeschaltet, endet automatisch (Standard 60 Min.) |
 | Arbeitsplätze | Name, IP/Netz/Hostname, zugeordneter Drucker | `config/stations.json` | bis gelöscht |
+| PC-Liste (ab 2.0.2) | pro druckendem PC: vergebener Name, Rechnername, IP (und vorherige), MAC-Adresse, Browser-Typ, Anzahl Drucke, Zertifikat-Vertrauen, zuletzt gesehen – **keine Inhalte, keine Benutzer** | `config/pcs.json` | bis gelöscht (max. 500 Einträge); abschaltbar: `features.pc_capture` |
+| Update-Verlauf, Sicherungen vor Updates | Versionen „von → nach“, Zeit, Benutzer; Sicherung = Einstellungen + Programm (ohne Druckinhalte) | `update-history.json`, `backups/` | 30 Einträge bzw. die letzten 3 Sicherungen |
+| Zertifizierungsstelle (ab 2.0.2, optional) | privater Schlüssel der eigenen CA, gilt nur für die Adressen des Geräts (Name Constraints) | `config/https/ca.key` | bis zurückgestellt |
 | Praxis-Stammdaten | Praxisname, Adresse, Telefon, E-Mail, Ansprechperson, Kunden-/Vertragsnummer, GLPI-Entität/Standort; Ärztinnen/Ärzte mit Fachrichtung, ZSR, GLN, Einsender-Nummer | `config/praxis.json`, Name in `linprint.ini` | bis gelöscht; nur der Name erscheint auf der Statusseite |
 | Admin-Konto | Benutzername, Passwort als gesalzener Hash (PBKDF2) | `linprint.ini` | bis geändert |
 | HTTPS-Schlüssel | privater Schlüssel des Geräts | `config/https/` | bis erneuert |
@@ -49,9 +52,12 @@ oder Einstellungen. Sie lässt sich abschalten (`general.status_page = false`).
 |---|---|---|---|
 | GitHub (`api.github.com`, Downloads) | alle 12 Stunden und bei „Update“ | Abfrage der neuesten Versionsnummer; es werden keine Daten über die Praxis gesendet | `sudo linprint config set update.check false` oder `update.repo ''` |
 | E-Mail (SMTP) / Webhook | nur wenn eingerichtet, bei Dauerstörung oder Neustart | Gerätename, Druckername, Art der Störung – keine Inhalte | Felder leer lassen |
+| Support-Ticket (E-Mail) | nur wenn ein Supporter es im Adminbereich sendet | Text des Supporters, Praxis-Stammdaten, optional Geräte-Infos, Diagnose, letzte Druckfehler (Zeit, Drucker, Fehler) – **keine Druckinhalte** | nicht verwenden |
+| Überwachung (NinjaOne, Action1, Checkmk, Uptime Kuma) | nur wenn der jeweilige Schalter an ist (Standard aus) | Zustand (OK/Warnung/Kritisch), Anzahl Drucker, Störungen, Warteschlange, Etiketten heute – keine Inhalte, keine Namen von Patienten oder PCs | Schalter unter „Funktionen“ bzw. `linprint feature rmm_… off` |
+| Uptime-Kuma-Push | nur wenn eine Push-URL eingetragen ist | „up/down“ und Kurztext wie oben | Push-URL leer lassen |
 | Drucker | beim Drucken | Druckdaten an den Zebra/CUPS-Drucker im Praxisnetz | – |
 
-LinPrint sendet nichts an den Hersteller und enthält keinen Überwachungs-Agenten. Eine Überwachung
+LinPrint sendet nichts an den Hersteller und enthält keinen Überwachungs-Agenten. Die PC-Erkennung (MAC, Rechnername) findet nur im Praxisnetz statt. Eine Überwachung
 durch den IT-Dienstleister (z.B. NinjaOne) ist ein eigenes Programm mit eigener Datenschutzbeurteilung;
 LinPrint stellt dafür nur lokale Befehle bereit (`linprint status --check`, `--json`).
 
@@ -65,6 +71,9 @@ LinPrint stellt dafür nur lokale Befehle bereit (`linprint status --check`, `--
 - Druck-API auf bestimmte PCs/Netze beschränkbar (`security.api_allow`), optional mit API-Token.
 - Weboberfläche ganz abschaltbar (`sudo linprint web off`), dann gibt es keinen Admin-Login im Netz.
 - Betrieb nur im internen Praxisnetz, nie direkt aus dem Internet erreichbar.
+- Ab 2.0.2: gehärteter Modus und Sicherheitscheck; jede Änderung in der Weboberfläche mit Bestätigung und im Audit-Log;
+  Web-Konsole nur mit LinPrint-Befehlen und erneuter Passworteingabe; Hilfsprogramme mit root-Rechten (CUPS-Installation,
+  IP-Änderung, Boot-Partition) liegen root-eigen ausserhalb von `/opt/linprint` und führen nur feste, geprüfte Aktionen aus.
 
 ## Rechte der betroffenen Personen
 

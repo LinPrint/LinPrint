@@ -18,6 +18,8 @@ install -d "$R/DEBIAN" "$R/opt/linprint/config/i18n" "$R/usr/bin" "$R/usr/share/
 chmod 750 "$R/opt/linprint"
 install -m 755 "$SRC/linprint.py" "$R/opt/linprint/linprint.py"
 install -m 644 "$SRC/README.md" "$R/opt/linprint/README.md"
+install -d "$R/opt/linprint/docs"
+for f in "$SRC"/docs/LinPrint_*_2*.pdf "$SRC"/docs/DATENSCHUTZ.md; do [[ -f "$f" ]] && install -m 644 "$f" "$R/opt/linprint/docs/"; done
 install -m 644 "$SRC"/config/i18n/*.json "$R/opt/linprint/config/i18n/"
 install -m 755 "$SRC/packaging/linprint.sh" "$R/usr/bin/linprint"
 for f in preinst postinst prerm postrm; do install -m 755 "$SRC/packaging/debian/$f" "$R/DEBIAN/$f"; done
