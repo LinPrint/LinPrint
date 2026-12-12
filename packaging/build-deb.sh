@@ -20,7 +20,8 @@ install -m 755 "$SRC/linprint.py" "$R/opt/linprint/linprint.py"
 install -m 644 "$SRC/README.md" "$R/opt/linprint/README.md"
 install -m 644 "$SRC"/config/i18n/*.json "$R/opt/linprint/config/i18n/"
 install -m 755 "$SRC/packaging/linprint.sh" "$R/usr/bin/linprint"
-for f in postinst prerm postrm; do install -m 755 "$SRC/packaging/debian/$f" "$R/DEBIAN/$f"; done
+for f in preinst postinst prerm postrm; do install -m 755 "$SRC/packaging/debian/$f" "$R/DEBIAN/$f"; done
+sed -i "s/@VERSION@/$VERSION/" "$R/DEBIAN/preinst"
 
 cat > "$R/usr/share/doc/linprint/copyright" <<TXT
 LinPrint – Etiketten-Druckdienst für Zebra & CUPS

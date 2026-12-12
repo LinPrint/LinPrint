@@ -26,6 +26,13 @@ if [[ "$TARGET" == /opt/linprint && -f "$SRC/packaging/build-deb.sh" ]] && comma
   echo "  Zurück zur alten Version:  sudo linprint rollback"
   exit 0
 fi
+# Sicherung vor dem Update (wie das Debian-Paket): Einstellungen + Programm, die letzten 3 bleiben
+mkdir -p "$TARGET/backups"
+BK="$TARGET/backups/vor-update-${OLD##* }-nach-${NEW##* }-$(date +%Y%m%d-%H%M%S).tar.gz"
+LIST=""; for f in linprint.ini stats.json audit.db config linprint.py; do [[ -e "$TARGET/$f" ]] && LIST="$LIST $f"; done
+tar -C "$TARGET" --exclude=config/i18n -czf "$BK" $LIST || { echo "Sicherung fehlgeschlagen – Update abgebrochen, nichts verändert." >&2; rm -f "$BK"; exit 1; }
+chmod 600 "$BK"; ls -1t "$TARGET"/backups/vor-update-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
+echo "  ${D}gesichert: $BK${N}"
 systemctl stop linprint 2>/dev/null || true
 cp "$TARGET/linprint.py" "$TARGET/linprint.py.bak"
 install -m 755 "$SRC/linprint.py" "$TARGET/linprint.py"

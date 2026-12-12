@@ -3283,6 +3283,502 @@ h1{font-size:22px}code,.fp{font:13px ui-monospace,monospace;background:#e8edf1;p
 <p><small>{{note}}</small></p></body></html>"""
 
 
+
+# --------------------------------------------------------------------------
+# Boot-Helfer (2.0.2, root): Dateien auf der Boot-Partition + IP-Einrichtung aus der Weboberfläche.
+# Liegt root-eigen unter /usr/lib/linprint (der Dienst-Benutzer kann ihn nicht ändern) und führt bei
+# Anfragen aus der Weboberfläche NIE linprint.py aus – nur nmcli/hostnamectl mit geprüften Werten.
+# --------------------------------------------------------------------------
+
+BOOT_HELPER = "/usr/lib/linprint/linprint-boot.py"
+BOOT_UNIT = "linprint-boot.service"
+NETZ_UNIT = "linprint-netz-apply.service"
+NETZ_FALLBACK = 120   # Sekunden bis zur automatischen Rückkehr
+
+BOOT_SRC = r'''#!/usr/bin/python3
+"""LinPrint Boot-Helfer (root). Aufgaben:
+  (ohne Argument, beim Start)  Boot-Partition: linprint-firstboot/ (Erstinstallation, Admin, RMM-Skripte),
+                               linprint-netz.txt (IP), linprint-web-an (Notausgang Weboberfläche)
+  --apply-request              IP-Änderung aus der Weboberfläche (/opt/linprint/netz-request.json)
+Bei jeder IP-Änderung: Rückkehr zur alten Einstellung nach 120 s, wenn nicht bestätigt."""
+import ipaddress, json, os, re, shutil, subprocess, sys, time
+
+ROOT = "/opt/linprint"
+LP = ["/usr/bin/python3", ROOT + "/linprint.py", "--root", ROOT]
+STATE = ROOT + "/netz-state.json"
+CONFIRM = ROOT + "/netz-confirm"
+FALLBACK = %d
+
+
+def boot_dir():
+    for d in ("/boot/firmware", "/boot"):
+        if os.path.ismount(d) or os.path.exists(d + "/config.txt"):
+            return d
+    return "/boot"
+
+
+def log(msg, where=None):
+    line = time.strftime("%%Y-%%m-%%d %%H:%%M:%%S ") + msg
+    print(line, flush=True)
+    if where:
+        try:
+            with open(where, "a", encoding="utf-8") as f:
+                f.write(line + "\r\n")
+        except OSError:
+            pass
+
+
+def run(cmd, timeout=120, inp=None):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=inp)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return 1, str(e)
+
+
+def write_state(d):
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(d, f)
+    os.replace(tmp, STATE)
+    os.chmod(STATE, 0o644)
+
+
+# ---------- Netzwerk (nur NetworkManager) ----------
+def nm_con():
+    rc, out = run(["nmcli", "-t", "-f", "NAME,DEVICE,TYPE", "connection", "show", "--active"], 15)
+    for ln in out.splitlines():
+        p = ln.split(":")
+        if len(p) >= 3 and p[1] and p[1] != "lo" and "ethernet" in p[2]:
+            return p[0]
+    for ln in out.splitlines():
+        p = ln.split(":")
+        if len(p) >= 3 and p[1] and p[1] != "lo":
+            return p[0]
+    return ""
+
+
+def nm_get(con):
+    rc, out = run(["nmcli", "-t", "-g", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns",
+                   "connection", "show", con], 15)
+    v = (out.splitlines() + [""] * 5)[:5]
+    return dict(zip(["ipv4.method", "ipv4.addresses", "ipv4.gateway", "ipv4.dns", "ipv4.ignore-auto-dns"], v))
+
+
+def nm_set(con, vals):
+    args = []
+    order = ["ipv4.method"] if vals.get("ipv4.method") == "auto" else []
+    for k in order + [k for k in vals if k not in order]:
+        args += [k, vals[k]]
+    rc, out = run(["nmcli", "connection", "modify", con] + args, 30)
+    if rc != 0:
+        raise RuntimeError("NetworkManager: " + out[:200])
+    run(["nmcli", "connection", "up", con], 60)
+
+
+def validate(req):
+    """Nur geprüfte Werte – nichts aus der Anfrage wird als Befehl ausgeführt."""
+    out = {"mode": req.get("mode")}
+    if out["mode"] not in ("dhcp", "static"):
+        raise ValueError("MODUS muss dhcp oder statisch sein")
+    if out["mode"] == "static":
+        ip = ipaddress.ip_interface(str(req.get("ip", "")) if "/" in str(req.get("ip", "")) else str(req.get("ip", "")) + "/24")
+        gw = ipaddress.ip_address(str(req.get("gateway", "")))
+        if ip.version != 4 or gw not in ip.network:
+            raise ValueError("Gateway liegt nicht im Netz der IP-Adresse")
+        dns = [str(ipaddress.ip_address(x)) for x in re.split(r"[,\s]+", str(req.get("dns") or gw)) if x][:3]
+        out.update(ip=str(ip), gateway=str(gw), dns=dns)
+    hn = str(req.get("hostname") or "").strip()
+    if hn:
+        if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", hn):
+            raise ValueError("Ungültiger Hostname")
+        out["hostname"] = hn
+    return out
+
+
+def set_hostname(name):
+    run(["hostnamectl", "set-hostname", name], 15)
+    hosts = open("/etc/hosts").read()
+    hosts = re.sub(r"^127\.0\.1\.1\s.*$", "127.0.1.1\t" + name, hosts, flags=re.M) if re.search(r"^127\.0\.1\.1\s", hosts, re.M) \
+        else hosts + "\n127.0.1.1\t" + name + "\n"
+    with open("/etc/hosts", "w") as f:
+        f.write(hosts)
+    run(["systemctl", "restart", "avahi-daemon"], 20)
+
+
+def default_gw():
+    rc, out = run(["ip", "-4", "route", "show", "default"], 5)
+    m = re.search(r"default via (\S+)", out)
+    return m.group(1) if m else ""
+
+
+def gateway_ok(gw, wait):
+    end = time.time() + wait
+    while time.time() < end:
+        if gw and run(["ping", "-c", "1", "-W", "1", gw], 5)[0] == 0:
+            return True
+        time.sleep(2)
+    return False
+
+
+def apply_net(v, source, logf=None, auto_confirm=False):
+    """Übernehmen mit Sicherheitsnetz: ohne Bestätigung (Web) bzw. ohne Gateway (Datei) nach FALLBACK s zurück."""
+    con = nm_con()
+    if not con or not shutil.which("nmcli"):
+        raise RuntimeError("Keine aktive NetworkManager-Verbindung – IP bitte in der Shell ändern (linprint net set)")
+    old = nm_get(con)
+    if v["mode"] == "static":
+        new = {"ipv4.method": "manual", "ipv4.addresses": v["ip"], "ipv4.gateway": v["gateway"],
+               "ipv4.dns": ",".join(v["dns"]), "ipv4.ignore-auto-dns": "yes"}
+    else:
+        new = {"ipv4.method": "auto", "ipv4.addresses": "", "ipv4.gateway": "", "ipv4.dns": "", "ipv4.ignore-auto-dns": "no"}
+    try:
+        os.remove(CONFIRM)
+    except OSError:
+        pass
+    deadline = time.time() + FALLBACK
+    write_state({"state": "pending", "source": source, "new": v, "old": old, "deadline": deadline})
+    log(f"IP-Änderung ({source}): {v} – Rückkehr in {FALLBACK} s ohne Bestätigung", logf)
+    nm_set(con, new)
+    if v.get("hostname"):
+        set_hostname(v["hostname"])
+    ok = False
+    while time.time() < deadline:
+        if os.path.exists(CONFIRM):
+            ok = True
+            break
+        if auto_confirm:   # Datei auf der Boot-Partition: bestätigt, sobald das Gateway antwortet
+            gw = v.get("gateway") if v["mode"] == "static" else default_gw()
+            if gw and gateway_ok(gw, 3):
+                ok = True
+                break
+        time.sleep(2)
+    if ok:
+        write_state({"state": "confirmed", "source": source, "new": v, "time": time.time()})
+        log("IP-Änderung bestätigt – bleibt dauerhaft.", logf)
+        run(["systemctl", "try-restart", "linprint"], 60)   # neues Zertifikat/Adressen laden
+        return True
+    log("Keine Bestätigung – alte Netzwerkeinstellungen werden wiederhergestellt.", logf)
+    nm_set(con, old)
+    write_state({"state": "reverted", "source": source, "new": v, "old": old, "time": time.time()})
+    return False
+
+
+def parse_netz(text):
+    d = {}
+    for ln in text.splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if "=" in ln:
+            k, _, val = ln.partition("=")
+            d[k.strip().upper()] = val.strip()
+    mode = d.get("MODUS", "").lower()
+    return {"mode": {"statisch": "static", "static": "static", "fest": "static", "dhcp": "dhcp"}.get(mode, mode),
+            "ip": d.get("IP", ""), "gateway": d.get("GATEWAY", ""), "dns": d.get("DNS", ""), "hostname": d.get("HOSTNAME", "")}
+
+
+# ---------- Boot-Partition ----------
+def firstboot(bd):
+    fb = os.path.join(bd, "linprint-firstboot")
+    logf = os.path.join(fb, "protokoll.txt") if os.path.isdir(fb) else None
+    inst = "/opt/linprint-install"
+    debs = sorted(f for f in os.listdir(inst) if f.endswith(".deb")) if os.path.isdir(inst) else []
+    if debs and run(["dpkg", "-s", "linprint"], 20)[0] != 0:
+        log("Erstinstallation von LinPrint …", logf)
+        for i in range(30):   # auf Netzwerk warten (max. 5 Min.)
+            if run(["getent", "hosts", "deb.debian.org"], 10)[0] == 0:
+                break
+            time.sleep(10)
+        run(["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"], 900)
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        r = subprocess.run(["apt-get", "-o", "DPkg::Lock::Timeout=600", "install", "-y", os.path.join(inst, debs[-1])],
+                           capture_output=True, text=True, env=env, timeout=1800)
+        if r.returncode == 0:
+            log("LinPrint installiert.", logf)
+            shutil.rmtree(inst, ignore_errors=True)
+            acc = "/root/linprint-zugang.txt"
+            if os.path.exists(acc) and os.path.isdir(fb) and not os.path.exists(os.path.join(fb, "linprint-admin.txt")):
+                shutil.copy(acc, os.path.join(fb, "ZUGANG-bitte-loeschen.txt"))
+                log("Erste Zugangsdaten: linprint-firstboot/ZUGANG-bitte-loeschen.txt – nach dem ersten Login Passwort ändern.", logf)
+        else:
+            log("Installation fehlgeschlagen: " + (r.stdout + r.stderr)[-600:], logf)
+    if not os.path.isdir(fb):
+        return
+    adm = os.path.join(fb, "linprint-admin.txt")
+    if os.path.exists(adm) and os.path.exists(ROOT + "/linprint.py"):
+        d = {}
+        for ln in open(adm, encoding="utf-8", errors="replace").read().splitlines():
+            if "=" in ln and not ln.strip().startswith("#"):
+                k, _, v = ln.partition("=")
+                d[k.strip().upper()] = v.strip()
+        user, pw = d.get("BENUTZER") or "admin", d.get("PASSWORT", "")
+        os.remove(adm)   # Passwort nicht auf der Karte lassen
+        if len(pw) >= 8:
+            rc, out = run(LP + ["passwd", "--user", user, "--password-stdin"], 60, pw + "\n")
+            log(f"Admin-Konto „{user}“ " + ("gesetzt." if rc == 0 else "NICHT gesetzt: " + out[-200:]), logf)
+        else:
+            log("linprint-admin.txt: PASSWORT fehlt oder kürzer als 8 Zeichen – nicht übernommen.", logf)
+    rmm = os.path.join(fb, "rmm")
+    if os.path.isdir(rmm):
+        for f in sorted(os.listdir(rmm)):
+            if f.endswith(".sh"):
+                p = os.path.join(rmm, f)
+                rc, out = run(["/bin/bash", p], 1800)
+                log(f"RMM-Skript {f}: " + ("ok" if rc == 0 else f"Fehler {rc}: {out[-300:]}"), logf)
+                os.replace(p, p + ".erledigt")
+    zug = os.path.join(fb, "ZUGANG-bitte-loeschen.txt")
+    if os.path.exists(zug):   # Passwort geändert? → Datei löschen
+        ini = open(ROOT + "/linprint.ini", encoding="utf-8", errors="replace").read() if os.path.exists(ROOT + "/linprint.ini") else ""
+        mark = "/var/lib/linprint-boot/zugang.hash"
+        os.makedirs(os.path.dirname(mark), exist_ok=True)
+        h = re.search(r"^web_password_hash\s*=\s*(\S+)", ini, re.M)
+        h = h.group(1) if h else ""
+        if not os.path.exists(mark):
+            open(mark, "w").write(h)
+        elif open(mark).read() != h:
+            os.remove(zug)
+            log("Passwort wurde geändert – erste Zugangsdaten gelöscht.", logf)
+
+
+def boot():
+    bd = boot_dir()
+    try:
+        firstboot(bd)
+    except Exception as e:
+        log(f"Erststart: {e}")
+    on = os.path.join(bd, "linprint-web-an")
+    if os.path.exists(on):
+        os.remove(on)
+        rc, out = run(LP + ["web", "on"], 120)
+        log("Notausgang: Weboberfläche " + ("eingeschaltet." if rc == 0 else "konnte nicht eingeschaltet werden: " + out[-200:]))
+    for cand in (os.path.join(bd, "linprint-netz.txt"), os.path.join(bd, "linprint-firstboot", "linprint-netz.txt")):
+        if not os.path.exists(cand):
+            continue
+        text = open(cand, encoding="utf-8", errors="replace").read()
+        req = parse_netz(text)
+        if not req["mode"]:
+            continue   # Vorlage ohne Angaben
+        res = cand[:-4] + "-ergebnis.txt"
+        try:
+            v = validate(req)
+            ok = apply_net(v, "Datei linprint-netz.txt", res, auto_confirm=True)
+            log("Übernommen." if ok else "Zurückgesetzt: Gateway nicht erreichbar – Angaben prüfen.", res)
+        except Exception as e:
+            log(f"Nicht übernommen: {e}", res)
+        os.replace(cand, cand + ".erledigt")
+
+
+def apply_request():
+    p = ROOT + "/netz-request.json"
+    try:
+        req = json.load(open(p))
+        os.remove(p)
+        v = validate(req)
+    except Exception as e:
+        write_state({"state": "error", "error": str(e), "time": time.time()})
+        return 1
+    try:
+        apply_net(v, "Weboberfläche")
+    except Exception as e:
+        write_state({"state": "error", "error": str(e), "time": time.time()})
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(apply_request() if "--apply-request" in sys.argv else (boot() or 0))
+''' % NETZ_FALLBACK
+
+
+def boot_units_text():
+    return {BOOT_UNIT: f"""[Unit]
+Description=LinPrint: Boot-Partition auswerten (Erststart, linprint-netz.txt, linprint-web-an)
+After=NetworkManager.service network.target
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {BOOT_HELPER}
+TimeoutStartSec=2400
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+""", NETZ_UNIT: f"""[Unit]
+Description=LinPrint: IP-Änderung aus der Weboberfläche (mit Rückkehr nach {NETZ_FALLBACK} s)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {BOOT_HELPER} --apply-request
+TimeoutStartSec=300
+"""}
+
+
+def install_boot_helper(cfg):
+    """Root-eigenen Helfer + Einheiten ablegen (install / pkg configure)."""
+    if not is_root():
+        return False
+    os.makedirs(os.path.dirname(BOOT_HELPER), exist_ok=True)
+    with open(BOOT_HELPER, "w", encoding="utf-8") as f:
+        f.write(BOOT_SRC)
+    os.chmod(BOOT_HELPER, 0o755)
+    os.chown(BOOT_HELPER, 0, 0)
+    if systemd_running():
+        for name, text in boot_units_text().items():
+            with open(f"/etc/systemd/system/{name}", "w") as f:
+                f.write(text)
+        subprocess.run(["systemctl", "daemon-reload"], capture_output=True)
+        subprocess.run(["systemctl", "enable", BOOT_UNIT], capture_output=True)
+    return True
+
+
+def netz_state(cfg):
+    d = _jread(os.path.join(cfg.root, "netz-state.json"), {}) or {}
+    if d.get("state") == "pending":
+        d["left"] = max(0, int(d.get("deadline", 0) - time.time()))
+    return d
+
+
+def netz_request(cfg, data, user="-"):
+    """IP-Änderung aus der Weboberfläche: geprüft hier UND im root-Helfer; Rückkehr nach 120 s ohne Bestätigung."""
+    mode = str(data.get("mode", ""))
+    req = {"mode": mode, "hostname": _clean_text(data.get("hostname"), 63)}
+    if mode == "static":
+        ipi = ipaddress.ip_interface(str(data.get("ip", "")).strip() if "/" in str(data.get("ip", "")) else str(data.get("ip", "")).strip() + "/24")
+        gw = ipaddress.ip_address(str(data.get("gateway", "")).strip())
+        if ipi.version != 4 or gw not in ipi.network:
+            raise ValueError("Das Gateway liegt nicht im Netz der IP-Adresse")
+        dns = [str(ipaddress.ip_address(x)) for x in re.split(r"[,\s]+", str(data.get("dns") or gw)) if x][:3]
+        req.update(ip=str(ipi), gateway=str(gw), dns=",".join(dns))
+    elif mode != "dhcp":
+        raise ValueError("Modus fehlt (statisch oder DHCP)")
+    if req["hostname"] and not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", req["hostname"]):
+        raise ValueError("Ungültiger Hostname (Buchstaben, Ziffern, Bindestrich)")
+    if not os.path.exists(f"/etc/systemd/system/{NETZ_UNIT}"):
+        raise PrintError("IP-Änderung aus dem Browser ist noch nicht eingerichtet. Einmalig auf dem Gerät: "
+                         "sudo linprint service install – oder in der Shell: sudo linprint net set ip …")
+    _jwrite(os.path.join(cfg.root, "netz-request.json"), req)
+    try:
+        os.remove(os.path.join(cfg.root, "netz-confirm"))
+    except OSError:
+        pass
+    r = subprocess.run(["systemctl", "start", "--no-block", NETZ_UNIT], capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        raise PrintError("IP-Änderung konnte nicht gestartet werden: " + (r.stderr or r.stdout).strip()[:200])
+    log_audit(cfg, user, "ADMIN", "NETWORK_CHANGE", {k: v for k, v in req.items() if v})
+    return req
+
+
+def netz_confirm(cfg, user="-"):
+    st = netz_state(cfg)
+    if st.get("state") != "pending":
+        raise PrintError("Keine IP-Änderung wartet auf Bestätigung")
+    with open(os.path.join(cfg.root, "netz-confirm"), "w") as f:
+        f.write(user)
+    log_audit(cfg, user, "ADMIN", "NETWORK_CONFIRMED", {"new": st.get("new")})
+    return True
+
+
+NETZ_TEMPLATE = """# LinPrint – Netzwerk einstellen (ohne Bildschirm und Tastatur)
+# 1. Werte unten ausfüllen und das # vor den Zeilen entfernen.
+# 2. Datei speichern, SD-Karte/SSD zurück in den Pi, Pi einschalten.
+# 3. LinPrint übernimmt die Einstellungen beim Start. Ist das Gateway danach
+#    nicht erreichbar, kehrt der Pi nach 2 Minuten zur alten Einstellung zurück.
+#    Ergebnis: Datei linprint-netz-ergebnis.txt auf dieser Partition.
+#
+# MODUS=statisch
+# IP=192.168.1.50/24
+# GATEWAY=192.168.1.1
+# DNS=192.168.1.1, 1.1.1.1
+# HOSTNAME=linprint-empfang
+#
+# Zurück auf automatisch (DHCP):
+# MODUS=dhcp
+"""
+
+
+
+FIRSTBOOT_README = """LinPrint – Erststart                                         by Adrian Meier
+==========================================================================
+
+Diese Dateien liest LinPrint beim Start des Raspberry Pi (Pi 4 und Pi 5).
+Am Windows-PC ist diese Partition als Laufwerk „bootfs“ sichtbar.
+
+1. Netzwerk (optional, sonst DHCP):
+   linprint-netz.txt öffnen, Werte eintragen, # entfernen, speichern.
+   Ist das Gateway danach nicht erreichbar, kehrt der Pi nach 2 Minuten
+   automatisch zur alten Einstellung zurück. Ergebnis: linprint-netz-ergebnis.txt
+
+2. Admin-Konto (empfohlen):
+   linprint-admin.txt.vorlage in linprint-admin.txt umbenennen,
+   BENUTZER und PASSWORT (mind. 8 Zeichen) eintragen.
+   Die Datei wird nach dem Übernehmen sofort gelöscht.
+   Ohne diese Datei: erste Zugangsdaten stehen nach dem Start in
+   ZUGANG-bitte-loeschen.txt – nach dem ersten Login Passwort ändern,
+   dann wird die Datei beim nächsten Start automatisch gelöscht.
+
+3. Fernwartung/RMM (optional, nur für IT-Dienstleister):
+   eigenes Installationsskript (z.B. NinjaOne/Action1) als *.sh in den
+   Ordner rmm/ legen. Es läuft einmal beim Start als root und wird danach
+   in *.erledigt umbenannt. Keine Schlüssel in öffentliche Images legen!
+
+4. Danach im Browser:  https://<IP-des-Pi>:33601
+   (die IP zeigt der Router; mit Bonjour auch https://linprint.local:33601)
+
+Notausgang, wenn die Weboberfläche ausgeschaltet wurde:
+   leere Datei  linprint-web-an  auf diese Partition legen und neu starten.
+
+Protokoll des Erststarts: protokoll.txt
+"""
+
+ADMIN_TEMPLATE = """# LinPrint – Admin-Konto beim ersten Start setzen
+# Datei in linprint-admin.txt umbenennen, Werte eintragen. Wird danach gelöscht.
+BENUTZER=admin
+PASSWORT=
+"""
+
+
+def image_files(dest):
+    """Für build-image.sh: Boot-Helfer + Einheiten in ein Root-Dateisystem schreiben (Image-Bau, ohne Chroot)."""
+    if not dest or not os.path.isdir(dest):
+        raise SystemExit("Aufruf: linprint pkg image-files /mnt/rootfs")
+    helper = os.path.join(dest, BOOT_HELPER.lstrip("/"))
+    os.makedirs(os.path.dirname(helper), exist_ok=True)
+    with open(helper, "w", encoding="utf-8") as f:
+        f.write(BOOT_SRC)
+    os.chmod(helper, 0o755)
+    unitdir = os.path.join(dest, "etc/systemd/system")
+    os.makedirs(os.path.join(unitdir, "multi-user.target.wants"), exist_ok=True)
+    for name, text in boot_units_text().items():
+        with open(os.path.join(unitdir, name), "w") as f:
+            f.write(text)
+    link = os.path.join(unitdir, "multi-user.target.wants", BOOT_UNIT)
+    if not os.path.lexists(link):
+        os.symlink(f"/etc/systemd/system/{BOOT_UNIT}", link)
+    print(f"Boot-Helfer und Einheiten in {dest} abgelegt")
+
+
+def firstboot_files(dest):
+    """Inhalt des Ordners linprint-firstboot/ auf der Boot-Partition (CRLF, am Windows-PC lesbar)."""
+    fb = os.path.join(dest, "linprint-firstboot")
+    os.makedirs(os.path.join(fb, "rmm"), exist_ok=True)
+    for name, text in (("LIESMICH.txt", FIRSTBOOT_README), ("linprint-netz.txt", NETZ_TEMPLATE),
+                       ("linprint-admin.txt.vorlage", ADMIN_TEMPLATE),
+                       ("rmm/LIESMICH.txt", "Eigene RMM-Installationsskripte (*.sh) hier ablegen – laufen einmal beim Start als root.\n")):
+        with open(os.path.join(fb, name), "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(text)
+    return fb
+
+
+def net_overview(cfg):
+    """Aktuelle Netzwerkeinstellungen für die Weboberfläche."""
+    gw_if, gw = default_route()
+    iface = gw_if or next((e["name"] for e in net_interfaces() if not e["virtual"]), "")
+    a = next((x for e in net_interfaces() if e["name"] == iface for x in e["addrs"] if x["family"] == "inet"), {})
+    return {"iface": iface, "ip": a.get("ip", ""), "prefix": a.get("prefix", ""), "dhcp": a.get("dhcp"),
+            "gateway": gw, "dns": dns_servers()[:3], "hostname": socket.gethostname(), "backend": net_backend(),
+            "helper": os.path.exists(f"/etc/systemd/system/{NETZ_UNIT}"), "state": netz_state(cfg)}
+
+
 class Alerts:
     def __init__(self):
         self.since = {}      # Drucker -> (Zeit, Problemtext)
@@ -5600,6 +6096,8 @@ class WebHandler(BaseHandler):
                 {k: r[k] for k in ("tag", "date", "prerelease", "notes")} for r in rels]})
         if path == "/ui/api/update/progress":
             return self.send_json({**UPDATE_PROG, "current": VERSION})
+        if path == "/ui/api/netz":
+            return self.send_json(net_overview(self.cfg))
         if path == "/ui/api/security/check":
             ci = cert_info(self.cfg.cert_file) if os.path.exists(self.cfg.cert_file) else None
             lvl, text, _ = rmm_status(self.cfg)
@@ -5802,6 +6300,7 @@ class WebHandler(BaseHandler):
                 "cups": cups_available(), "lpadmin": bool(shutil.which("lpadmin")),
                 "cups_enabled": self.cfg.getbool("cups", "enabled"), "cups_packages": CUPS_PACKAGES,
                 "ticket_to": ticket_to(self.cfg), "smtp": bool(self.cfg.get("alerts", "smtp_host")),
+                "netz": netz_state(self.cfg),
                 "svg": bool(shutil.which("rsvg-convert") or shutil.which("inkscape")),
                 "zplconv": bool(shutil.which("pdftoppm")),
                 "system": [p for p in printers if p["type"] == "system"],
@@ -5887,6 +6386,10 @@ class WebHandler(BaseHandler):
             a = str(data.get("action", ""))
             p = pc_action(self.cfg, a, str(data.get("id", "")), str(data.get("value", "") or ""))
             log_audit(self.cfg, user, "ADMIN", "PC_" + a.upper(), {"pc": p["id"], "value": data.get("value", "")})
+        elif path == "/ui/api/netz":
+            result["request"] = netz_request(self.cfg, data, user)
+        elif path == "/ui/api/netz/confirm":
+            netz_confirm(self.cfg, user)
         elif path == "/ui/api/security/harden":
             result["changes"] = set_hardened(self.cfg, bool(data.get("on")))
             result["restart"] = restart_self_later(2.5)
@@ -6566,6 +7069,16 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
    <label>Zeitraum<select id="st-days" onchange="loadStats()"><option value="1">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="365">1 Jahr</option><option value="0">Gesamt</option></select></label>
    <label>Suchen<input id="st-q" placeholder="IP, Name, Browser, Benutzer" oninput="renderStats()"></label></div>
   <div id="stats"><p class="empty">–</p></div><div id="st-act"></div></section>
+ <section class="card adv" id="net-card"><h2><span>Netzwerk</span><span class="sp"></span><button onclick="loadNet()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+  <div id="net-now"><p class="empty">…</p></div>
+  <h3 class="sub" style="margin-top:16px">IP-Adresse ändern</h3>
+  <p class="hint">Nach dem Übernehmen ist LinPrint unter der neuen Adresse erreichbar. Dort innerhalb von 2 Minuten „Bestätigen“ klicken – sonst kehrt der Pi automatisch zur alten Einstellung zurück. Am besten die IP zusätzlich im Router reservieren.</p>
+  <div class="form" style="padding:0;max-height:none">
+   <div class="seg"><label><input type="radio" name="nmode" value="static" checked onchange="netMode()"> Feste IP</label><label><input type="radio" name="nmode" value="dhcp" onchange="netMode()"> Automatisch (DHCP)</label></div>
+   <div id="net-static"><div class="two"><label>IP-Adresse / Präfix<input id="net-ip" placeholder="192.168.1.50/24"></label><label>Gateway<input id="net-gw" placeholder="192.168.1.1"></label></div>
+    <div class="two"><label>DNS (durch Komma getrennt)<input id="net-dns" placeholder="192.168.1.1, 1.1.1.1"></label><label>Hostname (optional)<input id="net-host" placeholder="linprint-empfang"></label></div></div>
+   <div><button class="pri" onclick="netAsk()">Übernehmen …</button></div></div>
+  <p class="small" style="margin-top:12px">Ohne Bildschirm: Datei <code>linprint-netz.txt</code> auf die Boot-Partition legen (Vorlage: <code>linprint net template</code>). Shell: <code>sudo linprint net set ip 192.168.1.50/24 --gateway 192.168.1.1</code></p></section>
  <section class="card adv" id="ca-card"><h2>Zertifikat verteilen</h2><div id="ca"><p class="empty">…</p></div></section>
  <section class="card adv" id="tls-card"><h2><span>HTTPS-Zertifikat &amp; Browser</span><span class="sp"></span><a class="small" href="/linprint.crt">Zertifikat herunterladen</a><button onclick="loadStats()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
   <p class="hint">Welche PCs/Browser dem LinPrint-Zertifikat vertrauen (seit Dienststart). „Warnung weggeklickt“ oder „abgelehnt“: Zertifikat auf dem PC importieren – Anleitung in der Konsole: <code>linprint cert</code></p>
@@ -6919,7 +7432,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  <span>Neustart</span><span class="btns"><button onclick="restartAsk('service')">${ic("refresh")} ${esc(T("LinPrint neu starten…"))}</button>
   <button class="del" onclick="restartAsk('device')">${esc(T("Gerät neu starten…"))}</button></span>`;
  const RP=S.reprint||{};
- renderSimple();renderBrand();renderPraxis();tkFill();
+ renderSimple();renderBrand();renderPraxis();tkFill();netzBanner();
  const STX={ok:"gedruckt",queued:"wartet",error:"Fehler",expired:"verworfen",deleted:"gelöscht",pending:"läuft"};
  $("jobs").innerHTML=S.jobs.length?table(S.jobs,j=>`<tr><td>${esc(j.time.replace("T"," "))}</td><td>${esc(j.type)}</td><td>${esc(j.printer)}${j.route?`<div class="small">${esc(j.route)}</div>`:""}</td>
   <td>${esc(j.source)}${j.client?`<div class="small">${esc(j.client)}</div>`:""}</td>
@@ -7084,7 +7597,7 @@ const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,ac
 let AUD="";
 const AUD_TXT={LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
  PRINTER_UPDATED:"Drucker geändert",STATION_SAVED:"Arbeitsplatz gespeichert",STATION_DELETED:"Arbeitsplatz entfernt",SETTINGS_CHANGED:"Einstellung geändert",
- QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert",UPDATE_STARTED:"Update gestartet",UPDATE_ROLLEDBACK:"Update zurückgerollt",SERVICE_RESTART:"LinPrint neu gestartet",TICKET_SENT:"Ticket gesendet",CERT_CA_ENABLED:"Eigene Zertifizierungsstelle aktiviert",CERT_CA_DISABLED:"Zurück auf bisheriges Zertifikat",CERT_RENEWED:"Zertifikat erneuert",PC_RENAME:"PC benannt",PC_ASSIGN:"PC zugeordnet",PC_IGNORE:"PC ignoriert",PC_UNIGNORE:"PC wieder erfasst",PC_REMOVE:"PC entfernt",DEVICE_REBOOT:"Gerät neu gestartet"};
+ QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert",UPDATE_STARTED:"Update gestartet",UPDATE_ROLLEDBACK:"Update zurückgerollt",SERVICE_RESTART:"LinPrint neu gestartet",TICKET_SENT:"Ticket gesendet",NETWORK_CHANGE:"Netzwerk geändert",NETWORK_CONFIRMED:"Netzwerk bestätigt",CERT_CA_ENABLED:"Eigene Zertifizierungsstelle aktiviert",CERT_CA_DISABLED:"Zurück auf bisheriges Zertifikat",CERT_RENEWED:"Zertifikat erneuert",PC_RENAME:"PC benannt",PC_ASSIGN:"PC zugeordnet",PC_IGNORE:"PC ignoriert",PC_UNIGNORE:"PC wieder erfasst",PC_REMOVE:"PC entfernt",DEVICE_REBOOT:"Gerät neu gestartet"};
 function audDetails(e){const d=e.details||{};if(e.category==="PRINT")
   return [d.printer,d.format&&d.format.toUpperCase(),d.copies&&d.copies+"×",d.station,d.warning,d.error].filter(Boolean).map(esc).join(" · ");
  return Object.entries(d).filter(([k])=>k!=="path").map(([k,v])=>`<span class="small">${esc(k)}:</span> ${esc(typeof v==="object"?JSON.stringify(v):v)}`).join(" · ")}
@@ -7170,6 +7683,34 @@ function rmmSave(){const d={kuma_push_url:$("rmm-kuma_push_url").value.trim(),ni
  if(d.kuma_push_url!==(r.kuma_push_url||""))ch.push(["Uptime Kuma Push-URL",r.kuma_push_url||"–",d.kuma_push_url||"–"]);if(d.ninja_field!==(r.ninja_field||""))ch.push(["NinjaOne-Feld",r.ninja_field||"–",d.ninja_field||"–"]);
  if(!ch.length)return toast(T("Keine Änderung"));cfAsk("Änderungen bestätigen",`<table>${ch.map(([k,a,b])=>`<tr><td>${esc(T(k))}</td><td class="o" style="width:auto">${esc(a)}</td><td class="a">→</td><td class="n" style="width:auto">${esc(b)}</td></tr>`).join("")}</table>`,"Bestätigen",false,true)
  .then(async o=>{if(!o)return;try{await api("/ui/api/rmm",d);toast(T("Gespeichert"));loadSec()}catch(e){toast(e.message,false)}})}
+/* ---- Netzwerk (mit Rückkehr nach 2 Min.) ---- */
+let NET=null;
+async function loadNet(){try{NET=await api("/ui/api/netz");netRender()}catch(e){}}
+function netMode(){$("net-static").style.display=radio("nmode")==="static"?"":"none"}
+function netRender(){if(!NET)return;const n=NET;
+ $("net-now").innerHTML=`<div class="kv" style="grid-template-columns:170px 1fr"><span>${esc(T("Schnittstelle"))}</span><span>${esc(n.iface||"–")} <span class="small">(${esc(n.backend||"?")})</span></span>
+  <span>IP</span><span><b>${esc(n.ip||"–")}/${esc(n.prefix||"")}</b> ${n.dhcp===true?`<span class="tag">DHCP</span>`:n.dhcp===false?`<span class="tag">${esc(T("fest"))}</span>`:""}</span>
+  <span>Gateway</span><span>${esc(n.gateway||"–")}</span><span>DNS</span><span>${esc((n.dns||[]).join(", ")||"–")}</span><span>Hostname</span><span>${esc(n.hostname)} · ${esc(n.hostname)}.local</span></div>
+  ${n.state&&n.state.state==="reverted"?`<div class="alert warn" style="margin-top:10px">${esc(T("Die letzte IP-Änderung wurde nicht bestätigt und automatisch zurückgesetzt."))}</div>`:""}
+  ${n.state&&n.state.state==="error"?`<div class="alert bad" style="margin-top:10px">${esc(n.state.error||"")}</div>`:""}
+  ${n.backend!=="networkmanager"?`<div class="alert warn" style="margin-top:10px">${esc(T("IP-Änderung aus dem Browser geht nur mit NetworkManager (Raspberry Pi OS Bookworm). Bitte in der Shell ändern."))}</div>`:""}`;
+ if(document.activeElement.closest&&!document.activeElement.closest("#net-card")){if(!$("net-ip").value&&n.ip)$("net-ip").placeholder=`${n.ip}/${n.prefix}`;if(!$("net-gw").value&&n.gateway)$("net-gw").placeholder=n.gateway}}
+async function netAsk(){const m=radio("nmode"),d={mode:m,ip:$("net-ip").value.trim(),gateway:$("net-gw").value.trim(),dns:$("net-dns").value.trim(),hostname:$("net-host").value.trim()};
+ if(m==="static"&&(!d.ip||!d.gateway))return toast(T("Bitte IP-Adresse und Gateway eintragen"),false);
+ const ip=(d.ip||"").split("/")[0],port=location.port?":"+location.port:"",url=m==="static"?`${location.protocol}//${ip}${port}/`:"";
+ const body=`<table><tr><td>IP</td><td class="o" style="width:auto">${esc(NET.ip+"/"+NET.prefix)}${NET.dhcp?" (DHCP)":""}</td><td class="a">→</td><td class="n" style="width:auto">${esc(m==="static"?d.ip:"DHCP")}</td></tr>
+  ${m==="static"?`<tr><td>Gateway</td><td class="o" style="width:auto">${esc(NET.gateway)}</td><td class="a">→</td><td class="n" style="width:auto">${esc(d.gateway)}</td></tr>`:""}
+  ${d.hostname?`<tr><td>Hostname</td><td class="o" style="width:auto">${esc(NET.hostname)}</td><td class="a">→</td><td class="n" style="width:auto">${esc(d.hostname)}</td></tr>`:""}</table>
+  <div class="hint">• ${esc(T("Die Verbindung zu dieser Seite bricht ab."))}<br>• ${url?esc(T("Neu öffnen:"))+` <b>${esc(url)}</b>`:esc(T("Die neue Adresse vergibt der Router – im Router nachsehen."))}<br>
+  • <b>${esc(T("Dort innerhalb von 2 Minuten „Bestätigen“ klicken"))}</b>${esc(T(" – sonst kehrt der Pi zur alten Einstellung zurück."))}<br>
+  • ${esc(T("Befundportale und PCs, die LinPrint per IP ansprechen, müssen angepasst werden. Das Zertifikat wird beim Bestätigen neu geladen."))}</div>`;
+ if(!await cfAskType("IP-Adresse ändern",body,"ip","Übernehmen"))return;
+ try{await api("/ui/api/netz",d);toast(T("Wird übernommen – bitte die neue Adresse öffnen"));if(url)setTimeout(()=>{location.href=url},4000)}catch(e){toast(e.message,false)}}
+/* Banner: IP-Änderung wartet auf Bestätigung (auf der NEUEN Adresse) */
+function netzBanner(){const st=S&&S.netz;let b=$("netz-ban");if(!st||st.state!=="pending"){if(b)b.remove();return}
+ if(!b){b=document.createElement("div");b.id="netz-ban";b.className="alert warn";b.style.cssText="position:fixed;left:50%;transform:translateX(-50%);top:70px;z-index:60;display:flex;gap:14px;align-items:center;box-shadow:0 6px 20px #0006";document.body.appendChild(b)}
+ b.innerHTML=`<b>${esc(T("Neue Netzwerkeinstellung"))}</b><span>${esc(T("Rückkehr zur alten Einstellung in {0} s").replace("{0}",st.left))}</span><button class="pri" onclick="netzOk()">${esc(T("Bestätigen"))}</button>`}
+async function netzOk(){try{await api("/ui/api/netz/confirm",{});toast(T("Bestätigt – die neue Einstellung bleibt"));const b=$("netz-ban");if(b)b.remove()}catch(e){toast(e.message,false)}}
 /* ---- Support-Ticket ---- */
 function tkData(){return {subject:$("tk-subject").value,text:$("tk-text").value,urgency:$("tk-urgency").value,callback:$("tk-callback").value,author:$("tk-author").value,
  with_info:$("tk-info").checked,with_doctor:$("tk-doctor").checked,with_errors:$("tk-errors").checked}}
@@ -7296,7 +7837,7 @@ const NAV=[["Übersicht",[["top-grid","Standarddrucker & Dienst"],["q-card","War
  ["Drucker",[["raw-card","Etikettendrucker"],["search-card","Drucker suchen"],["pv-card","Etikett prüfen"],["sys-card","Büro-/Dokumentdrucker"]]],
  ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["pc-card","PCs"],["stats-card","Statistik"]]],
  ["Praxis",[["px-card","Praxis-Stammdaten"],["tk-card","Support-Ticket"]]],
- ["Einstellungen",[["fx-card","Funktionen"],["sc-card","Sicherheitscheck"],["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["rmm-card","Überwachung (RMM)"],["spg-card","Statusseite"],["bk-card","Sicherung"],["upd-card","Update"]]],
+ ["Einstellungen",[["fx-card","Funktionen"],["sc-card","Sicherheitscheck"],["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["rmm-card","Überwachung (RMM)"],["spg-card","Statusseite"],["net-card","Netzwerk"],["bk-card","Sicherung"],["upd-card","Update"]]],
  ["Diagnose",[["tls-card","Zertifikat & Browser"],["ca-card","Zertifikat verteilen"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]],
  ["Info",[["info-card","Info"]]]];
 function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
@@ -7526,7 +8067,7 @@ function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn(
  const d=$("side").querySelector(`details[data-g="${g}"]`);if(d)d.open=true;
  const h="#"+(id||"g"+g);if(push&&location.hash!==h)history.pushState(null,"",h);
  try{localStorage.setItem("lp-page",id||"g"+g)}catch(e){}
- window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo();if(["sc-card","rmm-card","ca-card","tls-card"].includes(id)||(!id&&["Einstellungen","Diagnose"].includes(NAV[g][0])))loadSec();if(id==="pc-card"||(NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
+ window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo();if(id==="net-card")loadNet();if(["sc-card","rmm-card","ca-card","tls-card"].includes(id)||(!id&&["Einstellungen","Diagnose"].includes(NAV[g][0])))loadSec();if(id==="pc-card"||(NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
 $("side").addEventListener("click",e=>{const sm=e.target.closest("summary"),a=e.target.closest("a");
  if(a&&a.id==="nav-ver"){e.preventDefault();e.stopImmediatePropagation();return pgShow("info-card",true)}
  if(!pgOn())return;
@@ -8279,6 +8820,10 @@ def serve(cfg, debug=False):
     except PermissionError as e:
         print(f"Warnung: {e} – bitte mit sudo oder als Benutzer '{SERVICE_USER}' starten.", file=sys.stderr)
     setup_logging(cfg, console=debug, level="DEBUG" if debug else None)
+    try:   # eigene CA: neue IP/Hostname (z.B. nach IP-Änderung) sofort ins Serverzertifikat
+        ca_renew_if_due(cfg)
+    except Exception as e:
+        log.warning("Zertifikat prüfen: %s", e)
     if getattr(cfg, "migrated", None):  # Einstellungen von vor 2.0.2 übernommen
         try:
             cfg.save()
@@ -9284,8 +9829,9 @@ def service_install(cfg, quiet=False):
         f.write(unit_text(cfg))
     try:
         install_cups_helper(cfg)
+        install_boot_helper(cfg)
     except OSError as e:
-        warn(f"CUPS-Installation aus dem Browser nicht eingerichtet: {e}")
+        warn(f"Hilfsdienste (CUPS-Installation, IP-Einrichtung, Boot-Partition) nicht eingerichtet: {e}")
     subprocess.run(["systemctl", "daemon-reload"], check=True)
     _run(["systemctl", "enable", "linprint"])
     _run(["systemctl", "restart", "linprint"])
@@ -9670,7 +10216,8 @@ def cups_polkit_text():
     return f"""// LinPrint: der Dienst darf nur die feste CUPS-Installation starten – sonst nichts.
 polkit.addRule(function(action, subject) {{
     if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "{SERVICE_USER}" &&
-        action.lookup("unit") == "{CUPS_UNIT}" && action.lookup("verb") == "start") {{
+        (action.lookup("unit") == "{CUPS_UNIT}" || action.lookup("unit") == "linprint-netz-apply.service") &&
+        action.lookup("verb") == "start") {{
         return polkit.Result.YES;
     }}
     // „Gerät neu starten“ aus der Weboberfläche (nur Neustart, kein Herunterfahren)
@@ -10333,7 +10880,7 @@ def install_deb(cfg, rel, step, bar=None, via="shell", user=""):
         os.chmod(tmpdir, 0o755)
         os.chmod(path, 0o644)  # apt liest lokale Pakete als Benutzer _apt
         step(65, "Paket installieren (apt)")
-        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LINPRINT_NO_BANNER="1")
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LINPRINT_NO_BANNER="1", LINPRINT_FROM_LINPRINT="1")
         r = subprocess.run(["apt-get", "install", "-y", "--allow-downgrades", "-o", "DPkg::Lock::Timeout=300", path],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=900)
     finally:
@@ -10540,7 +11087,9 @@ def cmd_uninstall(cfg, args):
     ports = configured_ports(cfg)
     steps = [
         ("Dienst wird gestoppt", lambda: systemctl("disable", "--now", "linprint")),
-        ("systemd-Dienst wird entfernt", lambda: [os.remove(p) for p in (UNIT_PATH, f"/etc/systemd/system/{CUPS_UNIT}", CUPS_POLKIT)
+        ("systemd-Dienst wird entfernt", lambda: [os.remove(p) for p in (UNIT_PATH, f"/etc/systemd/system/{CUPS_UNIT}", CUPS_POLKIT,
+                                                                           BOOT_HELPER, f"/etc/systemd/system/{BOOT_UNIT}",
+                                                                           f"/etc/systemd/system/{NETZ_UNIT}")
                                                   if os.path.exists(p)] and None),
         ("Befehl und Anmeldeanzeige werden entfernt",
          lambda: [os.remove(p) for p in (WRAPPER_PATH, MOTD_PATH) if os.path.exists(p)] and None),
@@ -10634,6 +11183,11 @@ def pkg_configure(cfg, old_version=""):
     if os.environ.get("LINPRINT_PKG_DEFER"):
         own_tree(cfg.root)
         return
+    if old_version and old_version != VERSION and os.path.exists(os.path.join(cfg.root, "linprint.py.bak")):
+        try:   # neue Version muss sich gesund melden, sonst zurück (Wächter + Selbsttest)
+            mark_update_pending(cfg, old_version, VERSION, "deb")
+        except OSError:
+            pass
     print(f"LinPrint {VERSION}: " + (f"Update von {old_version}" if old_version else
                                      "Einrichtung" if fresh else "bestehende Installation übernommen (Einstellungen bleiben)"))
     if fresh:
@@ -10672,7 +11226,8 @@ def pkg_configure(cfg, old_version=""):
 def pkg_remove(cfg, purge=False):
     """prerm remove: Dienst stoppen und alles ausserhalb von /opt/linprint entfernen."""
     systemctl("disable", "--now", "linprint")
-    for path in (UNIT_PATH, MOTD_PATH, WRAPPER_PATH, f"/etc/systemd/system/{CUPS_UNIT}", CUPS_POLKIT):
+    for path in (UNIT_PATH, MOTD_PATH, WRAPPER_PATH, f"/etc/systemd/system/{CUPS_UNIT}", CUPS_POLKIT, BOOT_HELPER,
+                 f"/etc/systemd/system/{BOOT_UNIT}", f"/etc/systemd/system/{NETZ_UNIT}"):
         if os.path.exists(path):
             os.remove(path)
     if os.path.exists(JOURNALD_DROPIN):
@@ -10689,6 +11244,10 @@ def cmd_pkg(cfg, args):
         pkg_configure(cfg, args.old or "")
     elif args.action == "remove":
         pkg_remove(cfg)
+    elif args.action == "image-files":
+        image_files(args.old)
+    elif args.action == "firstboot-files":
+        print(firstboot_files(args.old or "."))
 
 
 # --------------------------------------------------------------------------
@@ -10940,6 +11499,15 @@ def cmd_net(cfg, args):
         return print_net(cfg)
     if a == "test":
         return run_checks("Netzwerk & Internet", net_checks(cfg))
+    if a == "template":
+        bd = next((d for d in ("/boot/firmware", "/boot") if os.path.isdir(d)), "")
+        if bd and is_root() and not os.path.exists(os.path.join(bd, "linprint-netz.txt")):
+            with open(os.path.join(bd, "linprint-netz.txt"), "w", encoding="utf-8", newline="\r\n") as f:
+                f.write(NETZ_TEMPLATE)
+            ok(f"Vorlage abgelegt: {bd}/linprint-netz.txt (am PC als Laufwerk „bootfs“ sichtbar)")
+        else:
+            print(NETZ_TEMPLATE)
+        return
     if a == "confirm":
         need_root("net confirm")
         if not rollback_pending():
@@ -12260,7 +12828,7 @@ def build_parser():
     p.add_argument("target", nargs="?", help="Druckername, IP oder DNS-Name (bei nur einem Drucker optional)")
     p.add_argument("-c", "--count", type=int, default=4, help="Anzahl Pings (Standard 4)")
     p = add("net", "Netzwerk anzeigen/ändern (IP, DHCP, DNS, Hostname) und testen")
-    p.add_argument("action", nargs="?", default="show", choices=["show", "set", "confirm", "rollback", "test"])
+    p.add_argument("action", nargs="?", default="show", choices=["show", "set", "confirm", "rollback", "test", "template"])
     p.add_argument("values", nargs="*", metavar="ip|dhcp|dns|hostname WERT")
     p.add_argument("--gateway", help="Gateway/Router bei 'set ip'")
     p.add_argument("--dns", help="DNS-Server, kommagetrennt")
@@ -12425,8 +12993,8 @@ def build_parser():
     p.add_argument("--type", choices=["pdf", "svg"], help="Format (Standard: automatisch)")
     p.add_argument("--pages", type=int, default=4, help="höchstens so viele Seiten (Standard 4)")
     p = sub.add_parser("pkg")  # intern: von den .deb-Skripten aufgerufen (ohne Hilfeeintrag)
-    p.add_argument("action", choices=["configure", "remove"])
-    p.add_argument("old", nargs="?", default="")
+    p.add_argument("action", choices=["configure", "remove", "image-files", "firstboot-files"])
+    p.add_argument("old", nargs="?", default="", help="configure: alte Version · image-files: Zielordner (Root-Dateisystem)")
     add("fix-permissions", "Dateirechte reparieren")
     add("run", "Dienst starten (systemd)")
     add("debug", "Im Vordergrund mit Debug-Ausgabe")

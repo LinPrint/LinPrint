@@ -1,0 +1,29 @@
+#!/bin/sh
+# LinPrint: vor einem Update automatisch sichern (Einstellungen + Programm, die letzten 3 bleiben).
+# Schlägt die Sicherung fehl, wird das Update abgebrochen – es wird nichts verändert.
+set -e
+R=/opt/linprint
+case "$1" in
+  upgrade|install)
+    [ -n "$2" ] && [ -f "$R/linprint.py" ] || exit 0
+    if [ -n "$LINPRINT_FROM_LINPRINT" ]; then exit 0; fi   # Update über LinPrint selbst: dort schon gesichert
+    OLD="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$R/linprint.py" | head -n1)"
+    NEW="@VERSION@"
+    mkdir -p "$R/backups"
+    F="$R/backups/vor-update-${OLD:-alt}-nach-${NEW}-$(date +%Y%m%d-%H%M%S).tar.gz"
+    LIST=""
+    for f in linprint.ini stats.json audit.db config/printer.conf config/stations.json config/praxis.json config/pcs.json \
+             config/https/server.crt config/https/server.key config/https/ca.crt config/https/ca.key config/logo linprint.py; do
+      [ -e "$R/$f" ] && LIST="$LIST $f"
+    done
+    if ! tar -C "$R" -czf "$F.tmp" $LIST; then
+      echo "LinPrint: Sicherung vor dem Update fehlgeschlagen – Update abgebrochen, nichts verändert." >&2
+      rm -f "$F.tmp"; exit 1
+    fi
+    mv "$F.tmp" "$F"; chmod 600 "$F"
+    cp -p "$R/linprint.py" "$R/linprint.py.bak"
+    ls -1t "$R"/backups/vor-update-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
+    echo "LinPrint: gesichert nach $F"
+    ;;
+esac
+exit 0

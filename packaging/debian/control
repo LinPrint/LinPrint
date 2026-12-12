@@ -4,8 +4,8 @@ Architecture: all
 Maintainer: Adrian Meier <linprint@users.noreply.github.com>
 Installed-Size: @SIZE@
 Depends: python3 (>= 3.8), openssl, poppler-utils, librsvg2-bin, ca-certificates
-Recommends: avahi-daemon, avahi-utils, curl
-Suggests: cups, cups-client
+Recommends: avahi-daemon, avahi-utils, curl, iputils-ping
+Suggests: cups, cups-client, hplip, printer-driver-brlaser
 Section: net
 Priority: optional
 Homepage: https://github.com/LinPrint/LinPrint

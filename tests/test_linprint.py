@@ -1179,5 +1179,51 @@ class V202SecurityTests(Base):
         self.assertEqual(l["policy"], "LocalNetworkAccessAllowedForUrls")
         self.assertIn("Policies\\Google\\Chrome", l["reg"])
 
+
+class V202ImageNetTests(Base):
+    """2.0.2: Boot-Helfer (linprint-netz.txt), IP aus der Weboberfläche, Image-Dateien."""
+
+    def _helper(self):
+        ns = {"__name__": "boot"}
+        exec(compile(lp.BOOT_SRC, "linprint-boot.py", "exec"), ns)
+        return ns
+
+    def test_netz_file(self):
+        h = self._helper()
+        self.assertEqual(h["parse_netz"](lp.NETZ_TEMPLATE)["mode"], "")          # Vorlage: nichts tun
+        r = h["parse_netz"]("MODUS=statisch\r\nIP=192.168.1.50/24\nGATEWAY=192.168.1.1 # Router\nDNS=192.168.1.1, 1.1.1.1\nHOSTNAME=lp-empfang")
+        v = h["validate"](r)
+        self.assertEqual((v["mode"], v["ip"], v["gateway"], v["dns"], v["hostname"]),
+                         ("static", "192.168.1.50/24", "192.168.1.1", ["192.168.1.1", "1.1.1.1"], "lp-empfang"))
+        with self.assertRaises(ValueError):
+            h["validate"]({"mode": "static", "ip": "192.168.1.50/24", "gateway": "10.0.0.1"})
+        with self.assertRaises(ValueError):
+            h["validate"]({"mode": "dhcp", "hostname": "bad name;rm -rf"})
+        self.assertEqual(h["validate"]({"mode": "dhcp"})["mode"], "dhcp")
+
+    def test_netz_request_validation(self):
+        with self.assertRaises(ValueError):
+            lp.netz_request(self.cfg, {"mode": "static", "ip": "192.168.1.50/24", "gateway": "10.0.0.1"})
+        with self.assertRaises(ValueError):
+            lp.netz_request(self.cfg, {"mode": "dhcp", "hostname": "x y"})
+        if not os.path.exists("/etc/systemd/system/" + lp.NETZ_UNIT):
+            with self.assertRaises(lp.PrintError):
+                lp.netz_request(self.cfg, {"mode": "dhcp"})
+        self.assertEqual(lp.netz_state(self.cfg), {})
+
+    def test_image_files(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        lp.image_files(d)
+        self.assertTrue(os.path.islink(os.path.join(d, "etc/systemd/system/multi-user.target.wants", lp.BOOT_UNIT)))
+        helper = open(os.path.join(d, lp.BOOT_HELPER.lstrip("/"))).read()
+        self.assertNotIn("linprint.py\", \"--apply", helper)
+        fb = lp.firstboot_files(d)
+        self.assertIn(b"\r\n", open(os.path.join(fb, "linprint-netz.txt"), "rb").read())   # Windows-lesbar
+        self.assertTrue(os.path.exists(os.path.join(fb, "linprint-admin.txt.vorlage")))
+
+    def test_preinst_syntax(self):
+        r = subprocess.run(["sh", "-n", os.path.join(os.path.dirname(lp.__file__), "packaging", "debian", "preinst")])
+        self.assertEqual(r.returncode, 0)
+
 if __name__ == "__main__":
     unittest.main()
