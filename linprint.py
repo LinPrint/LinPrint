@@ -4324,7 +4324,8 @@ class WebHandler(BaseHandler):
                          f'{html.escape(t("Zur Verwaltung") if self.current_user(touch=False) else t("Anmelden"))}</a>')
         page = (STATUS_HTML.replace("{{lang}}", lang).replace("{{brand}}", brand_html(self.cfg))
                 .replace("{{theme}}", ui_theme(self.cfg)).replace("{{login}}", login_btn)
-                .replace("{{support}}", support_html(self.cfg, t)).replace("{{notice}}", notice_html(self.cfg))
+                .replace("{{support}}", support_html(self.cfg, t))
+                .replace("{{notice}}", notice_html(self.cfg, edit=bool(not self.status_only and self.current_user(touch=False)), t=t))
                 .replace("{{footer}}", html.escape(f"LinPrint {VERSION} · {socket.gethostname()}"
                                                    + (f" · {AUTHOR}" if self.cfg.getbool("status", "show_author") else "")))
                 .replace("{{title}}", html.escape(self.cfg.get("general", "site_name", "").strip() or "LinPrint")
@@ -4736,6 +4737,7 @@ footer{text-align:center;color:var(--mute);font-size:12px;padding:6px 0 20px}
 @media(max-width:600px){header{padding:10px 12px}.clock{font-size:18px}#upd{display:none}main{padding:0 8px;margin:10px auto}}
 .btn-login{background:var(--acc);color:var(--onacc);text-decoration:none;font-weight:600;border-radius:8px;padding:7px 14px;font-size:13px}
 .notice{background:var(--accbg);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:14px}.notice b{color:var(--acc)}
+.notice .nedit{float:right;color:var(--acc);font-size:13px;text-decoration:none;font-weight:600}.notice.empty{background:transparent;border-style:dashed;padding:8px 14px}
 .sup{display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:12px;padding:14px 18px}
 .sup-tx{flex:1;min-width:200px}.sup-tx b{font-size:15px}.sup-tx div{color:var(--mute);font-size:13px}.sup-tx a{color:var(--acc)}
 .sup-tel{font-size:20px;font-weight:700;color:var(--acc);text-decoration:none}
@@ -4931,7 +4933,7 @@ body.simple #b-con{display:none!important}
 .seg .sw2 button.on{background:var(--acc);color:var(--onacc);font-weight:600;cursor:default}
 .seg .sw2 button:not(.on):hover{background:rgba(255,255,255,.08);color:#fff}
 /* Meldungen (Glocke) */
-#nt{position:fixed;top:72px;right:16px;width:min(430px,94vw);max-height:calc(100vh - 88px);overflow:auto;background:var(--card);color:var(--ink);
+#nt{position:fixed;top:calc(var(--hh,57px) + 16px);right:16px;width:min(430px,94vw);max-height:calc(100vh - 88px);overflow:auto;background:var(--card);color:var(--ink);
  border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px var(--shadow);z-index:40;display:none;flex-direction:column}
 #nt.open{display:flex}
 #nt .ph{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);font-weight:700}
@@ -4949,8 +4951,9 @@ body.simple #b-con{display:none!important}
 #nav-ver:hover{color:var(--acc)}
 /* Seitenmodus (Desktop): links gewählt = rechts angezeigt, Seite füllt das Fenster */
 @media(min-width:1200px){
- body.pages main{max-width:none;margin:16px 16px 0 240px;min-height:calc(100vh - 92px);display:flex;flex-direction:column;gap:14px}
- body.pages footer{margin-left:240px}
+ body.pages{overflow:hidden}
+ body.pages main{max-width:none;margin:16px 16px 0 240px;height:calc(100vh - var(--hh,57px) - 32px);overflow:auto;display:flex;flex-direction:column;gap:14px;padding:0 4px 0 0}
+ body.pages footer{display:none}
  body.pages .cat-bar,body.pages .cat-h{display:none}
  body.pages main .cat{display:none;margin:0}body.pages main .cat.pg-on{display:flex;flex-direction:column;flex:1}
  body.pages .cat.pg-on>.cat-b{display:flex!important;flex-direction:column;gap:14px;padding-top:0;flex:1}
@@ -4959,7 +4962,7 @@ body.simple #b-con{display:none!important}
  body.pages .cat.one .cat-b>:not(.pg-hide){flex:1;display:flex;flex-direction:column}
  body.pages .cat.one pre{max-height:calc(100vh - 230px);flex:1}
  body.pages #side summary.on{background:var(--accbg);color:var(--acc)}
- body.pages #side{top:72px!important;bottom:16px;max-height:none}
+ body.pages #side{top:calc(var(--hh,57px) + 16px)!important;bottom:16px;max-height:none}
 }
 #side .nb{margin-left:auto;font-size:10px;font-weight:700;padding:1px 7px;border-radius:999px;text-transform:none;letter-spacing:0}#side .nb:empty{display:none}
 #side .nb.bad{background:var(--badbg);color:var(--bad)}#side .nb.warn{background:var(--warnbg);color:var(--warnink,var(--warn))}
@@ -4997,8 +5000,8 @@ button.danger{background:var(--bad);color:#fff;border-color:var(--bad)}button.da
 /* Web-Konsole */
 #con{position:fixed;left:16px;right:16px;bottom:16px;height:min(500px,70vh);background:#14171b;border:1px solid var(--line);border-radius:12px;
  box-shadow:0 14px 36px var(--shadow);display:none;flex-direction:column;overflow:hidden;z-index:45}
-@media(min-width:1200px){body:not(.simple) #con{left:244px}}
-#con.open{display:flex}#con.max{top:72px;height:auto}#con.min{height:44px}
+@media(min-width:1200px){body:not(.simple) #con{left:240px}}
+#con.open{display:flex}#con.max{top:calc(var(--hh,57px) + 16px);height:auto}#con.min{height:44px}
 #con .hd{height:44px;flex:none;display:flex;align-items:center;gap:10px;padding:0 10px 0 14px;background:var(--card);border-bottom:1px solid var(--line);font-size:13px;color:var(--ink)}
 #con .hd .st{color:#56c271;font-size:12px}#con .hd .m{color:var(--mute);font-size:12px}#con .hd .sp{flex:1}
 #con .hd button{border:0;background:none;color:var(--mute);padding:4px 7px}#con .hd button:hover{color:var(--ink)}
@@ -5026,7 +5029,7 @@ button.danger{background:var(--bad);color:#fff;border-color:var(--bad)}button.da
  <button class="chip upd" id="upd-chip" style="display:none" onclick="openUpdate()"></button>
  <div class="right"><button class="hb" id="b-con" title="LinPrint-Konsole" onclick="conToggle()" style="display:none">&gt;_</button>
   <button class="hb" id="b-bell" title="Meldungen" onclick="ntToggle()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="n" id="nt-n" hidden></span><span class="d" id="nt-d" hidden></span></button>
-  <span class="seg"><span data-t="view_lbl">Ansicht:</span><span class="sw2" id="b-mode"><button data-m="simple">Vereinfacht</button><button data-m="advanced">Erweitert</button></span></span>
+  <span class="seg"><span class="sw2" id="b-mode"><button data-m="simple">Vereinfacht</button><button data-m="advanced">Erweitert</button></span></span>
   <details class="menu um" id="u-menu"><summary title="Konto, Sprache, Darstellung"><i data-ic="user"></i><span id="u-name">Menü</span><i data-ic="chev"></i></summary>
    <div class="pop">
     <button id="b-acc" onclick="closeMenus();openAccount()"><i data-ic="key"></i><span>Konto &amp; Passwort</span></button>
@@ -5857,7 +5860,7 @@ function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn(
  const d=$("side").querySelector(`details[data-g="${g}"]`);if(d)d.open=true;
  const h="#"+(id||"g"+g);if(push&&location.hash!==h)history.pushState(null,"",h);
  try{localStorage.setItem("lp-page",id||"g"+g)}catch(e){}
- window.scrollTo(0,0);if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo()}
+ window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo()}
 $("side").addEventListener("click",e=>{const sm=e.target.closest("summary"),a=e.target.closest("a");
  if(a&&a.id==="nav-ver"){e.preventDefault();e.stopImmediatePropagation();return pgShow("info-card",true)}
  if(!pgOn())return;
@@ -6027,6 +6030,8 @@ function whatsNew(){if(!S||WN_SHOWN)return;if(V_PAGE===null)V_PAGE=S.version;
  ${stale?`<p class="small" style="color:var(--warnink,var(--warn))">${esc(T("Diese Seite zeigt noch die alte Version. Bitte neu laden."))}</p>`:""}</div>
  <div class="ft"><button onclick="wnClose()">${esc(T("Schliessen"))}</button><button class="pri focus" onclick="wnClose(true)">${esc(T("Seite neu laden"))}</button></div>`)}
 function wnClose(reload){try{localStorage.setItem("lp-seen-ver",S.version)}catch(e){}$("cf-dlg").close();if(reload)location.reload()}
+function setHH(){const h=document.querySelector("header");if(h)document.documentElement.style.setProperty("--hh",Math.round(h.getBoundingClientRect().height)+"px")}
+setHH();addEventListener("resize",setHH);
 /* ---- bei jedem Laden ---- */
 function ui202(){whatsNew();ntRender();if(!document.activeElement.closest("#fx"))fxRender();spgFill();$("nav-ver").textContent="v"+S.version;
  $("b-con").style.display=S.web_console?"":"none";if(!S.web_console&&CON.open){CON.open=false;$("con").classList.remove("open")}
@@ -6170,11 +6175,12 @@ def support_html(cfg, t=lambda x: x):
             + (f'<a class="sup-tel" href="tel:{e(tel)}">{e(phone)}</a>' if phone else "") + btn + "</div>")
 
 
-def notice_html(cfg):
+def notice_html(cfg, edit=False, t=lambda x: x):
     txt, until = cfg.get("status", "notice_text", ""), cfg.get("status", "notice_until", "")
+    link = f' <a class="nedit" href="/#spg-card">✎ {html.escape(t("Bearbeiten"))}</a>' if edit else ""
     if not txt or (until and datetime.date.today().isoformat() > until):
-        return ""
-    return f'<div class="notice"><b>Hinweis:</b> {html.escape(txt)}</div>'
+        return f'<div class="notice empty"><a class="nedit" href="/#spg-card">+ {html.escape(t("Hinweis hinzufügen"))}</a></div>' if edit else ""
+    return f'<div class="notice"><b>{html.escape(t("Hinweis"))}:</b> {html.escape(txt)}{link}</div>'
 
 
 class Notices:
