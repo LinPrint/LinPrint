@@ -1,6 +1,6 @@
 # LinPrint 2.0.2 – Testplan (Abnahme vor dem Release)
 
-Nach 2.0.2 gilt ein Funktionsstopp. Diese Liste wird auf **Pi 4 und Pi 5** abgearbeitet; erst wenn alles ✓ ist,
+Nach 2.0.2 gilt ein Funktionsstopp – 2.0.3 enthält nur noch optische Anpassungen und Fehlerbehebungen (Funde aus diesem Testplan). Diese Liste wird auf **Pi 4 und Pi 5** abgearbeitet; erst wenn alles ✓ ist,
 wird `release/2.0.2` nach `main` übernommen und `v2.0.2` getaggt.
 
 Automatisch (bei jedem Commit): `python3 -m unittest tests.test_linprint` – u.a. Migration, Update-Sicherheit,

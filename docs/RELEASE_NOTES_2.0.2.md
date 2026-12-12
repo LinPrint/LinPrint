@@ -1,7 +1,7 @@
 # LinPrint 2.0.2 – Linux
 
 Grösstes Update seit 2.0: einfacher für die Praxis, sicherer im Betrieb, vollständig per Shell und RMM bedienbar.
-Danach gilt ein Funktionsstopp – 2.1 bringt nur noch die Aufteilung in Module und Fehlerbehebungen.
+Danach gilt ein Funktionsstopp: 2.0.3 bringt nur noch optische Anpassungen und Fehlerbehebungen, 2.1 die Aufteilung in Module.
 
 ## Bedienung
 - **Navigation links:** ein Klick zeigt genau diese Seite, Kategorien auf- und zuklappbar, Badges bei Störungen, unten links die Version (öffnet „Info“).
