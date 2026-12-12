@@ -1225,5 +1225,40 @@ class V202ImageNetTests(Base):
         r = subprocess.run(["sh", "-n", os.path.join(os.path.dirname(lp.__file__), "packaging", "debian", "preinst")])
         self.assertEqual(r.returncode, 0)
 
+
+class V202ParityDesignTests(Base):
+    """2.0.2: Alles aus der Weboberfläche auch in der Shell (#27) und einheitliches Design (#34)."""
+
+    def test_every_web_change_has_shell(self):
+        ap, sub = lp.build_parser()
+        cmds = set(sub.choices)
+        for path in lp.ADMIN_AUDIT:
+            self.assertIn(path, lp.SHELL_EQUIV, f"{path}: kein Shell-Gegenstück dokumentiert")
+        for path, how in lp.SHELL_EQUIV.items():
+            for part in how.split(" · "):
+                self.assertIn(part.split()[0], cmds, f"{path} → „{part}“: Befehl fehlt")
+        for f in lp.FEATURES:   # jeder Schalter: feature NAME on|off und config set
+            self.assertIn(f"{f[1]}.{f[2]}", lp.CONFIG_DOCS)
+            ap.parse_args(["feature", f[0], "on", "--yes"])
+        internal = {"security.web_password_hash", "security.session_secret", "general.rootdir", "general.logo_type",
+                    "general.config_version"}
+        for sec in ("status", "rmm", "cups", "ticket", "update", "features", "queue", "security", "general"):
+            for k in lp.DEFAULTS.get(sec, {}):
+                if f"{sec}.{k}" not in internal:
+                    self.assertIn(f"{sec}.{k}", lp.CONFIG_DOCS, f"{sec}.{k} nicht per config set änderbar")
+
+    def test_uniform_design(self):
+        ui = lp.WEB_UI
+        import re
+        calls = [m.start() for m in re.finditer(r"(?<![\w.])confirm\(", ui)]
+        self.assertEqual(calls, [], "Browser-confirm() statt Bestätigungsfenster")
+        self.assertNotRegex(ui, r"(?<![\w.])alert\(")
+        self.assertNotRegex(ui, r'<input type="checkbox"[^>]*onchange=[^>]*api\(', "Schalter ohne Bestätigung")
+        self.assertNotRegex(ui, r'<input type="checkbox"[^>]*onchange=[^>]*secSave', "Schalter ohne Bestätigung")
+        for m in re.finditer(r'<button class="sw"[^>]*>', ui):
+            self.assertIn('role="switch"', m.group(0))
+        self.assertNotIn("Ansicht:", ui)
+        self.assertEqual(lp.ui_theme(lp.Config(tempfile.mkdtemp())), "gray")
+
 if __name__ == "__main__":
     unittest.main()

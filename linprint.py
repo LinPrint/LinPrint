@@ -243,7 +243,7 @@ DEFAULTS = {
                "remote_label": "Fernwartung starten", "remote_url": "", "notice_text": "", "notice_until": "", "notice_enabled": "false",
                "show_author": "true"},
     "queue": {"enabled": "false", "max_age_minutes": "5", "retry_seconds": "10", "hold_on_problem": "false"},
-    "update": {"repo": "LinPrint/LinPrint", "check": "true"},
+    "update": {"repo": "LinPrint/LinPrint", "check": "true", "channel": "stable"},
     "stats": {"head_warn_km": "0"},
     "diagnose": {"targets": ""},
     "system": {"sd_protect": "false"},
@@ -311,6 +311,7 @@ CONFIG_DOCS = {
     "security.hardened": ("Gehärteter Modus (true/false) – umstellen mit: sudo linprint security harden", "bool", False),
     "security.cert_mode": ("Zertifikat: self (selbst signiert) oder ca (eigene Zertifizierungsstelle)", "str", False),
     "security.dhcp_ack": ("DHCP-Hinweis ausblenden (IP ist im Router reserviert)", "bool", False),
+    "update.channel": ("Update-Kanal: stable (nur freigegebene Versionen) oder test (auch Vorabversionen)", "str", False),
     "ticket.email": ("Support-Ticket: Empfänger-Adresse (leer = E-Mail des Supports auf der Statusseite)", "str", False),
     "cups.enabled": ("Büro-/Dokumentdrucker über CUPS (true/false) – einschalten mit: sudo linprint cups on", "bool", False),
     "features.pc_capture": ("PC-Erfassung: MAC und Rechnername für die PC-Liste (true/false)", "bool", False),
@@ -3769,6 +3770,25 @@ def firstboot_files(dest):
     return fb
 
 
+
+# Alles, was die Weboberfläche ändern kann, geht auch in der Shell (Test: V202ParityTests; Handbuch IT-Dienstleister)
+SHELL_EQUIV = {
+    "/ui/api/account": "passwd", "/ui/api/alerts": "config set alerts.…", "/ui/api/backup": "backup create",
+    "/ui/api/restore": "backup restore", "/ui/api/branding": "logo · config set general.site_name",
+    "/ui/api/capture": "capture", "/ui/api/cert/ca": "cert ca · cert self", "/ui/api/cups/add": "add-cups",
+    "/ui/api/cups/delete": "remove-printer", "/ui/api/cups/install": "cups on", "/ui/api/defaults": "default",
+    "/ui/api/features": "feature", "/ui/api/odometer": "zebra counter-clean|counter-head", "/ui/api/praxis": "praxis",
+    "/ui/api/printers/add": "add-printer", "/ui/api/printers/delete": "remove-printer", "/ui/api/queue": "queue",
+    "/ui/api/rmm": "config set rmm.…", "/ui/api/security": "config set security.… · net", "/ui/api/security/dhcp_ack": "security dhcp-ok",
+    "/ui/api/security/harden": "security harden|unharden", "/ui/api/stations/delete": "station remove",
+    "/ui/api/stations/fallback": "config set printers.unknown_fallback", "/ui/api/stations/save": "station add",
+    "/ui/api/statuspage": "config set status.…", "/ui/api/update": "update · downgrade", "/ui/api/update/channel": "update --channel",
+    "/ui/api/zebra/action": "zebra", "/ui/api/zebra/send": "zebra send", "/ui/api/zebra/settings": "zebra settings",
+    "/ui/api/pcs": "pc", "/ui/api/netz": "net set", "/ui/api/netz/confirm": "net confirm", "/ui/api/ticket": "ticket",
+    "/ui/api/restart": "restart · reboot",
+}
+
+
 def net_overview(cfg):
     """Aktuelle Netzwerkeinstellungen für die Weboberfläche."""
     gw_if, gw = default_route()
@@ -4075,6 +4095,7 @@ def _http_get(url, limit=10 * 1024 * 1024, accept="*/*"):
     req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": f"LinPrint/{VERSION}"})
     with urllib.request.urlopen(req, timeout=15) as r:
         data = r.read(limit + 1)
+        clock_from_http(r.headers.get("Date"))
     if len(data) > limit:
         raise PrintError("Download zu gross")
     return data
@@ -4085,6 +4106,44 @@ def _deb_assets(assets):
     return {"deb_url": assets.get(deb, "") if deb else "", "deb_sha_url": assets.get(deb + ".sha256", "") if deb else ""}
 
 
+CLOCK = {"drift": None, "source": "", "warned": False}
+
+
+def clock_from_http(date_hdr):
+    """Uhrzeit-Prüfung nebenbei: Datum der GitHub-Antwort mit der Uhr des Pi vergleichen."""
+    if not date_hdr:
+        return
+    try:
+        import email.utils
+        remote = email.utils.parsedate_to_datetime(date_hdr).timestamp()
+    except (TypeError, ValueError):
+        return
+    note_clock(time.time() - remote, "GitHub")
+
+
+def note_clock(drift, source):
+    CLOCK.update(drift=round(drift), source=source)
+    if abs(drift) > 300 and not CLOCK["warned"]:
+        CLOCK["warned"] = True
+        NOTICES.add("Uhrzeit des Geräts stimmt nicht",
+                    f"Abweichung {abs(int(drift)) // 60} Min. ({source}). Zertifikate, Logs und Statistik können falsche Zeiten zeigen – "
+                    "Internet/NTP prüfen: linprint doctor", "#doc-card", "warn")
+
+
+def ntp_synced():
+    """True/False aus timedatectl, None wenn unbekannt."""
+    try:
+        r = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], capture_output=True, text=True, timeout=5)
+        v = r.stdout.strip()
+        return {"yes": True, "no": False}.get(v)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def update_channel(cfg):
+    return "test" if cfg.get("update", "channel", "stable").strip().lower() == "test" else "stable"
+
+
 def check_update(cfg):
     repo = cfg.get("update", "repo", "").strip().strip("/")
     if not repo:
@@ -4092,8 +4151,15 @@ def check_update(cfg):
                       available=False)
         return UPDATE
     try:
-        rel = json.loads(_http_get(f"https://api.github.com/repos/{repo}/releases/latest",
-                                   accept="application/vnd.github+json"))
+        if update_channel(cfg) == "test":   # Testkanal: neueste Version inkl. Vorabversionen
+            rels = [r for r in json.loads(_http_get(f"https://api.github.com/repos/{repo}/releases?per_page=30",
+                                                    accept="application/vnd.github+json")) if not r.get("draft")]
+            if not rels:
+                raise urllib.error.HTTPError(repo, 404, "keine Releases", None, None)
+            rel = max(rels, key=lambda r: _vtuple((r.get("tag_name") or "").lstrip("vV")))
+        else:
+            rel = json.loads(_http_get(f"https://api.github.com/repos/{repo}/releases/latest",
+                                       accept="application/vnd.github+json"))
     except urllib.error.HTTPError as e:
         now = datetime.datetime.now().isoformat(timespec="seconds")
         if e.code == 404:  # Repository öffentlich, aber noch ohne Release (oder privat)
@@ -4109,6 +4175,7 @@ def check_update(cfg):
     assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets", [])}
     UPDATE.update(**_deb_assets(assets))
     UPDATE.update(info="", latest=tag, checked=datetime.datetime.now().isoformat(timespec="seconds"),
+                  prerelease=bool(rel.get("prerelease")), channel=update_channel(cfg),
                   notes=(rel.get("body") or "")[:4000], url=assets.get("linprint.py", ""),
                   sha_url=assets.get("linprint.py.sha256", ""), html=rel.get("html_url", ""),
                   available=_vtuple(tag) > _vtuple(VERSION) and bool(assets.get("linprint.py")),
@@ -5356,6 +5423,14 @@ def doctor(cfg):
             missing = [ip for ip in local_ips() if ip not in ci["san"]]
             if missing:
                 add("warn", "Zertifikat-Adressen", f"IP {', '.join(missing)} fehlt → sudo linprint cert --trust")
+    ntp = ntp_synced()
+    drift = CLOCK.get("drift")
+    if drift is not None and abs(drift) > 300:
+        add("warn", "Uhrzeit", f"weicht um {abs(drift) // 60} Min. ab ({CLOCK['source']}) → Internet/NTP prüfen")
+    elif ntp is False:
+        add("warn", "Uhrzeit", "nicht mit einem Zeitserver abgeglichen (NTP) → sudo timedatectl set-ntp true")
+    else:
+        add("ok", "Uhrzeit", datetime.datetime.now().strftime("%d.%m.%Y %H:%M") + (" · NTP abgeglichen" if ntp else ""))
     if not cfg.getbool("cups", "enabled"):
         add("ok", "CUPS", "aus – nur Etikettendrucker" + (" (installiert, ungenutzt)" if cups_available() else ""))
     elif not cups_available():
@@ -5912,7 +5987,7 @@ ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/branding": "SETTINGS_CHANGED", "/ui/api/praxis": "SETTINGS_CHANGED",
     "/ui/api/features": "SETTINGS_CHANGED", "/ui/api/statuspage": "SETTINGS_CHANGED",
     "/ui/api/cups/install": "SETTINGS_CHANGED", "/ui/api/security/harden": "SETTINGS_CHANGED",
-    "/ui/api/security/dhcp_ack": "SETTINGS_CHANGED", "/ui/api/cert/ca": "SETTINGS_CHANGED", "/ui/api/rmm": "SETTINGS_CHANGED",
+    "/ui/api/security/dhcp_ack": "SETTINGS_CHANGED", "/ui/api/update/channel": "SETTINGS_CHANGED", "/ui/api/cert/ca": "SETTINGS_CHANGED", "/ui/api/rmm": "SETTINGS_CHANGED",
 }
 
 
@@ -6300,7 +6375,8 @@ class WebHandler(BaseHandler):
                 "cups": cups_available(), "lpadmin": bool(shutil.which("lpadmin")),
                 "cups_enabled": self.cfg.getbool("cups", "enabled"), "cups_packages": CUPS_PACKAGES,
                 "ticket_to": ticket_to(self.cfg), "smtp": bool(self.cfg.get("alerts", "smtp_host")),
-                "netz": netz_state(self.cfg),
+                "netz": netz_state(self.cfg), "server_time": int(time.time() * 1000),
+                "update_channel": update_channel(self.cfg),
                 "svg": bool(shutil.which("rsvg-convert") or shutil.which("inkscape")),
                 "zplconv": bool(shutil.which("pdftoppm")),
                 "system": [p for p in printers if p["type"] == "system"],
@@ -6388,6 +6464,17 @@ class WebHandler(BaseHandler):
             log_audit(self.cfg, user, "ADMIN", "PC_" + a.upper(), {"pc": p["id"], "value": data.get("value", "")})
         elif path == "/ui/api/netz":
             result["request"] = netz_request(self.cfg, data, user)
+        elif path == "/ui/api/clock":   # Browser meldet Abweichung zur eigenen Uhr
+            d = float(data.get("drift", 0))
+            if abs(d) > 300:
+                note_clock(d, "Browser")
+        elif path == "/ui/api/update/channel":
+            ch = "test" if data.get("channel") == "test" else "stable"
+            self.cfg.set("update", "channel", ch)
+            self.cfg.save()
+            RELEASES_CACHE["t"] = 0
+            check_update(self.cfg)
+            result["channel"] = ch
         elif path == "/ui/api/netz/confirm":
             netz_confirm(self.cfg, user)
         elif path == "/ui/api/security/harden":
@@ -7030,7 +7117,7 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
  <section class="card simple-only" id="simple-card"><h2><span id="simple-title">Übersicht</span><span class="sp"></span><a class="small" id="st-link" href="/status" target="_blank" rel="noopener">Statusseite <i data-ic="ext"></i></a><button onclick="load()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
   <div id="sum"></div><div id="simple"></div><div id="simple-search"></div></section>
  <section class="card simple-only" id="simple-setup" style="display:none"><h2>Einrichtung</h2>
-  <p class="hint">Das Wichtigste für eine Praxis mit einem Etikettendrucker. Alles Weitere unter „Ansicht: Erweitert“ (oben rechts).</p>
+  <p class="hint">Das Wichtigste für eine Praxis mit einem Etikettendrucker. Alles Weitere unter „Erweitert“ (oben rechts).</p>
   <div class="setup" id="setup-btns"></div></section>
  <section class="card simple-only" id="recent-card"><h2>Letzte Drucke</h2><div id="recent"></div></section>
  <section class="card adv" id="raw-card"><h2><span data-t="raw">Zebra- und Etikettendrucker</span><span class="sp"></span><button onclick="load()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2><div id="raw"></div></section>
@@ -7057,8 +7144,8 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
    mit „immer“ auch dann, wenn ein anderer Drucker angefragt wird. Dein PC: <code id="my-ip"></code></p>
   <div id="stations"></div>
   <h4 style="margin-top:14px">Zuletzt gesehene PCs</h4><div id="clients"></div>
-  <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="fallback" onchange='act(()=>api("/ui/api/stations/fallback",{on:this.checked}),"Gespeichert")'>
-   Unbekannter Druckername → Drucker des Arbeitsplatzes bzw. Standarddrucker verwenden (statt Fehlermeldung)</label></section>
+  <div class="fx" style="margin-top:10px"><div class="tx"><b>Unbekannter Druckername → Arbeitsplatz-/Standarddrucker</b><span>Statt einer Fehlermeldung wird auf den Drucker des Arbeitsplatzes bzw. den Standarddrucker gedruckt.</span></div>
+   <button class="sw" id="fallback" role="switch" onclick='swAsk("fallback","Unbekannter Druckername → Standarddrucker",S.unknown_fallback,v=>api("/ui/api/stations/fallback",{on:v}))'><span class="lb">Aus</span><span class="tr"></span></button></div></section>
  <section class="card adv" id="pc-card"><h2><span>PCs</span><span class="sp"></span><input id="pc-q" placeholder="Suchen: Name, IP, MAC" oninput="pcRender()" style="width:220px;margin:0;font:400 13px/1.3 inherit;padding:6px 30px 6px 9px">
   <button onclick="loadPcs()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
   <p class="hint">Jeder PC, der druckt, erscheint hier – erkannt an MAC-Adresse, Rechnername oder URL-ID, auch wenn sich die IP ändert. Ein zugeordneter Arbeitsplatz folgt dem PC. Nur Metadaten, keine Inhalte.</p>
@@ -7100,11 +7187,14 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
     <div class="inl"><label>Druck-API nur für diese PCs/Netze (leer = alle)<input id="sec-allow" placeholder="z.B. 192.168.1.0/24, empfang-pc"></label>
      <button onclick="saveAllow()">Speichern</button></div>
     <p class="hint" id="sec-allow-hint"></p>
-    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="sec-https" style="width:auto" onchange="httpsOnly(this)"> Nur HTTPS (HTTP-Ports schliessen)</label>
-    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="sec-check" style="width:auto" onchange='secSave({status_check:this.checked})'> Zebra-Status vor jedem Druck prüfen (Papier leer, Deckel offen … im Auftrag vermerken)</label>
-    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="sec-hold" style="width:auto" onchange='secSave({hold_on_problem:this.checked})'> Bei Papier leer / Deckel offen Aufträge in LinPrint zurückhalten (umleitbar) statt im Drucker warten lassen</label>
+    <div class="fx"><div class="tx"><b>Nur HTTPS</b><span>HTTP-Ports schliessen – Portale müssen https:// verwenden</span></div>
+     <button class="sw" id="sec-https" role="switch" onclick="httpsOnly()"><span class="lb">Aus</span><span class="tr"></span></button></div>
+    <div class="fx"><div class="tx"><b>Zebra-Status vor jedem Druck prüfen</b><span>Papier leer, Deckel offen … im Auftrag vermerken</span></div>
+     <button class="sw" id="sec-check" role="switch" onclick='swAsk("sec-check","Zebra-Status vor jedem Druck prüfen",S.status_check,v=>api("/ui/api/security",{status_check:v}))'><span class="lb">Aus</span><span class="tr"></span></button></div>
+    <div class="fx"><div class="tx"><b>Aufträge bei Papier leer / Deckel offen zurückhalten</b><span>in LinPrint (umleitbar) statt im Drucker warten lassen</span></div>
+     <button class="sw" id="sec-hold" role="switch" onclick='swAsk("sec-hold","Aufträge zurückhalten",S.hold_on_problem,v=>api("/ui/api/security",{hold_on_problem:v}))'><span class="lb">Aus</span><span class="tr"></span></button></div>
     <div class="inl"><label>„Erneut drucken“: Inhalte so lange im Arbeitsspeicher halten (Minuten, 0 = aus)<input id="sec-rp" type="number" min="0" max="120"></label>
-     <button onclick='secSave({reprint_minutes:$("sec-rp").value})'>Speichern</button></div>
+     <button onclick='cfChange("„Erneut drucken“",[["Minuten im Arbeitsspeicher",S.reprint_minutes,$("sec-rp").value]]).then(o=>o&&secSave({reprint_minutes:$("sec-rp").value}))'>Speichern</button></div>
    </div></section>
   <section class="card" id="al-card"><h2>Benachrichtigungen<span class="sp"></span><button onclick="alertTest()">Test senden</button></h2>
    <p class="hint">Meldung an den IT-Support, wenn ein Drucker länger gestört ist, Aufträge verworfen wurden oder der Pi neu gestartet hat. Ohne Patientendaten.</p>
@@ -7348,8 +7438,9 @@ async function api(p,b){const r=await fetch(p,b?{method:"POST",headers:{"Content
  if(r.status===401){location="/login";throw new Error("Bitte anmelden")}
  const j=await r.json().catch(()=>({}));if(!r.ok||j.ok===false)throw new Error(j.error||r.statusText);return j}
 function applyLang(){document.querySelectorAll("[data-t]").forEach(e=>{if(!e.dataset.orig)e.dataset.orig=e.textContent;e.textContent=t(e.dataset.t,e.dataset.orig)})}
-function defBtns(n){return `<button onclick='act(()=>api("/ui/api/defaults",{label:${J(n)}}),"Gespeichert")'>Als Standard für Etiketten</button>
- <button onclick='act(()=>api("/ui/api/defaults",{document:${J(n)}}),"Gespeichert")'>Als Standard für Dokumente</button>`}
+function defBtns(n){return `<button onclick='setDef("label",${J(n)})'>Als Standard für Etiketten</button>
+ <button onclick='setDef("document",${J(n)})'>Als Standard für Dokumente</button>`}
+async function setDef(k,n){if(await cfChange("Standarddrucker",[[k==="label"?"Standard Etikett":"Standard Dokument",S.defaults[k]||"",n]]))act(()=>api("/ui/api/defaults",{[k]:n}),"Gespeichert")}
 function tags(n){const d=S.defaults;return (n===d.label?`<span class="badge on">Standard Etikett</span>`:"")+(n===d.document?`<span class="badge on">Standard Dokument</span>`:"")}
 function rawRow(p){const n=J(p.name);const where=p.conn==="usb"?`USB ${esc(p.device)}`:`${esc(p.ip)}:${esc(p.port)}`;
  return `<tr><td><b>${esc(p.name)}</b>${tags(p.name)}<div class="small">${esc(p.model||"")}</div></td><td>${where}<div class="small">${p.language==="zpl"?"ZPL":"unverändert"} · ${esc(p.dpi)} dpi</div></td>
@@ -7406,7 +7497,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
   <select onchange='if(this.value)qAct({action:"redirect",id:${J(i.id)},printer:this.value})'>${opts("","Umleiten an…")}</select>
   <button class="del" onclick='qAct({action:"delete",id:${J(i.id)}})'>Löschen</button></td></tr>`,["Seit","Drucker","Fehler"]):"";
  const u=S.update;$("upd-chip").style.display=u.available?"":"none";if(u.available)$("upd-chip").textContent="Update "+u.latest+" verfügbar";
- $("my-ip").textContent=S.my_ip;$("fallback").checked=S.unknown_fallback;
+ $("my-ip").textContent=S.my_ip;swSet("fallback",!!S.unknown_fallback);
  $("stations").innerHTML=S.stations.length?table(S.stations,s=>`<tr><td><b>${esc(s.name)}</b></td><td><code>${esc(s.match)}</code></td><td>${esc(s.label||"–")}</td><td>${esc(s.document||"–")}</td>
   <td>${s.override?'<span class="badge lab">immer</span>':'<span class="small">wenn nichts angegeben</span>'}</td>
   <td class="act"><button onclick='openStation(${J(s)})'>Bearbeiten</button><button class="del" onclick='cfAsk("Arbeitsplatz entfernen",${J(s.name)},"Entfernen",true).then(o=>o&&act(()=>api("/ui/api/stations/delete",{name:${J(s.name)}}),"Entfernt"))'>Entfernen</button></td></tr>`,
@@ -7432,7 +7523,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  <span>Neustart</span><span class="btns"><button onclick="restartAsk('service')">${ic("refresh")} ${esc(T("LinPrint neu starten…"))}</button>
   <button class="del" onclick="restartAsk('device')">${esc(T("Gerät neu starten…"))}</button></span>`;
  const RP=S.reprint||{};
- renderSimple();renderBrand();renderPraxis();tkFill();netzBanner();
+ renderSimple();renderBrand();renderPraxis();tkFill();netzBanner();clockCheck();
  const STX={ok:"gedruckt",queued:"wartet",error:"Fehler",expired:"verworfen",deleted:"gelöscht",pending:"läuft"};
  $("jobs").innerHTML=S.jobs.length?table(S.jobs,j=>`<tr><td>${esc(j.time.replace("T"," "))}</td><td>${esc(j.type)}</td><td>${esc(j.printer)}${j.route?`<div class="small">${esc(j.route)}</div>`:""}</td>
   <td>${esc(j.source)}${j.client?`<div class="small">${esc(j.client)}</div>`:""}</td>
@@ -7444,13 +7535,13 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  pv.innerHTML=lbl.map(n=>`<option ${n===cur?"selected":""}>${esc(n)}</option>`).join("");
  if(document.activeElement!==$("sec-allow"))$("sec-allow").value=S.api_allow||"";
  $("sec-allow-hint").innerHTML=S.api_allow?`Andere Geräte erhalten „403“. Die Weboberfläche ist davon nicht betroffen.`:`Derzeit darf jedes Gerät im Netz drucken.${S.api_key?" (API-Token aktiv)":""} Empfohlen: Praxisnetz eintragen, z.B. <code>${esc((S.subnets[0]||"192.168.1.0/24"))}</code>.`;
- $("sec-https").checked=S.net.http_enabled!=="true";$("sec-check").checked=S.status_check;$("sec-hold").checked=S.hold_on_problem;
+ swSet("sec-https",S.net.http_enabled!=="true");swSet("sec-check",!!S.status_check);swSet("sec-hold",!!S.hold_on_problem);
  if(document.activeElement!==$("sec-rp"))$("sec-rp").value=S.reprint_minutes;
  for(const k of ["webhook_url","email_to","email_from","smtp_host","smtp_port","smtp_user","after_minutes"]){const e=$("al-"+k);if(document.activeElement!==e&&!e.dataset.dirty)e.value=S.alerts[k]||""}
  $("al-on_start").checked=S.alerts.on_start==="true";$("al-smtp_password").placeholder=S.alerts.smtp_password_set?"(gespeichert – leer lassen)":"";
  $("al-last").innerHTML=S.alerts.last.length?`<h4>Zuletzt gesendet</h4>`+S.alerts.last.map(a=>`<div class="small">${esc(a.time.replace("T"," "))} · ${esc(a.title)} ${a.error?`<span style="color:var(--bad)">– ${esc(a.error)}</span>`:"✓"}</div>`).join(""):""}
 // ---- Einfache Ansicht ----
-// Ansicht: ein Drucker → einfach, mehrere → erweitert. Eine Umschaltung von Hand gilt, bis sich das ändert
+// Ansichtswahl: ein Drucker → einfach, mehrere → erweitert. Eine Umschaltung von Hand gilt, bis sich das ändert
 // (z.B. ein zweiter Drucker dazukommt).
 function autoMode(){const n=S?S.raw.length:0,dv=(S&&S.default_view)||"auto";return dv==="advanced"?dv:(n<=1?"simple":"advanced")}  // "simple" (Standard bis 1.7) = auto
 function getMode(){let m="",at="";try{m=localStorage.getItem("lp-mode")||"";at=localStorage.getItem("lp-mode-n")||""}catch(e){}
@@ -7570,7 +7661,11 @@ function pxDel(i){PXDIRTY=true;PXDOCS.splice(i,1);pxDocs()}
 document.addEventListener("input",e=>{const t=e.target;if(t.closest&&t.closest("#px-card")){PXDIRTY=true;
  if(t.dataset.k)PXDOCS[+t.dataset.i][t.dataset.k]=t.value}});
 async function savePraxis(){const body={doctors:(PXDOCS||[]).filter(d=>Object.values(d).some(v=>String(v).trim()))};
- PXF.forEach(k=>body[k]=$("px-"+k).value);
+ PXF.forEach(k=>body[k]=$("px-"+k).value);const old=S.praxis||{};
+ const rows=PXF.map(k=>[($("px-"+k).closest("label")||{}).firstChild?($("px-"+k).closest("label").firstChild.textContent||k):k,old[k]||"",body[k]||""]);
+ rows.push(["Ärztinnen und Ärzte",(old.doctors||[]).length,body.doctors.length]);
+ const docsChanged=JSON.stringify(old.doctors||[])!==JSON.stringify(body.doctors);if(docsChanged&&rows[rows.length-1][1]===rows[rows.length-1][2])rows[rows.length-1][2]+=" ("+T("geändert")+")";
+ if(!await cfChange("Praxis-Stammdaten speichern",rows))return;
  try{const r=await api("/ui/api/praxis",body);PXDIRTY=false;S.praxis=r.praxis;renderPraxis();toast("Praxis-Stammdaten gespeichert")}
  catch(e){toast(e.message,false)}}
 // ---- Personalisieren ----
@@ -7580,7 +7675,8 @@ function renderBrand(){const b=S.branding||{};if(document.activeElement!==$("pz-
  const k=String(b.logo)+(b.site_name||"");if(k!==PZK){PZK=k;$("pz-prev").innerHTML=`<img src="/logo?t=${Date.now()}" alt="">`}
  const n=S.net||{},u=location.origin+"/status";
  $("pz-link").href=u;$("pz-link").textContent=u}
-async function saveBrand(rm){const f=$("pz-file").files[0],body={site_name:$("pz-name").value};
+async function saveBrand(rm){const f=$("pz-file").files[0],body={site_name:$("pz-name").value},b=S.branding||{};
+ if(!await cfChange(rm?"Eigenes Logo entfernen":"Logo & Name",[["Name der Praxis",b.site_name||"",body.site_name],["Logo",b.logo?"eigenes":"Standard",rm?"Standard":(f?f.name:(b.logo?"eigenes":"Standard"))]],"",!!rm))return;
  if(rm)body.remove_logo=true;
  else if(f){if(f.size>512*1024)return toast("Logo zu gross (max. 512 KB)",false);
   body.logo_data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=no;r.readAsDataURL(f)})}
@@ -7631,9 +7727,9 @@ async function printFile(){const f=$("pv-file").files[0];if(!f)return toast("Bit
  try{const r=await api("/ui/api/print_file",{data:await fileB64(f),printer:$("pv-printer").value,title:f.name,kind:f.name.toLowerCase().endsWith(".svg")?"svg":(f.name.toLowerCase().endsWith(".zpl")?"zpl":"pdf")});toast(r.job.status==="queued"?"In der Warteschlange: "+r.job.message:"Gesendet: "+r.job.message,r.job.status!=="error");load()}catch(e){toast(e.message,false)}}
 // ---- Sicherheit ----
 const secSave=b=>act(async()=>{const r=await api("/ui/api/security",b);if(r.restart)waitRestart()},"Gespeichert");
-const saveAllow=()=>secSave({api_allow:$("sec-allow").value});
-function httpsOnly(cb){const n=S.net;const msg=cb.checked?`HTTP-Ports ${n.api_port_http} und ${n.web_port_http} werden geschlossen.\n\nWICHTIG: Wenn das Befundportal heute http://…:${n.api_port_http} verwendet, muss die Adresse vorher auf https://…:${n.api_port_https} umgestellt werden – sonst wird nicht mehr gedruckt.\n\nDer Dienst startet kurz neu. Fortfahren?`:"HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.";
- cfAsk(cb.checked?"Nur HTTPS":"HTTP wieder öffnen",msg,"Übernehmen",cb.checked).then(o=>{if(!o){cb.checked=!cb.checked;return}secSave({https_only:cb.checked})})}
+const saveAllow=async()=>{const v=$("sec-allow").value.trim();if(await cfChange("Druck-API",[["Druck-API nur für",S.api_allow||"alle",v||"alle"]],v?"":"Jedes Gerät im Netz darf dann drucken."))secSave({api_allow:v})};
+function httpsOnly(){const cb={checked:S.net.http_enabled==="true"};const n=S.net;const msg=cb.checked?`HTTP-Ports ${n.api_port_http} und ${n.web_port_http} werden geschlossen.\n\nWICHTIG: Wenn das Befundportal heute http://…:${n.api_port_http} verwendet, muss die Adresse vorher auf https://…:${n.api_port_https} umgestellt werden – sonst wird nicht mehr gedruckt.\n\nDer Dienst startet kurz neu. Fortfahren?`:"HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.";
+ cfAsk(cb.checked?"Nur HTTPS":"HTTP wieder öffnen",msg,"Übernehmen",cb.checked).then(o=>{if(o)secSave({https_only:cb.checked})})}
 /* Neustart von LinPrint bzw. des Geräts – rotes Fenster mit allem, was dabei verloren geht */
 async function restartAsk(t){let rk={};try{rk=(await api("/ui/api/update")).risk||{}}catch(e){}
  const dev=t==="device",li=[dev?T("Das Gerät ist etwa 1 Minute nicht erreichbar – Drucken geht in dieser Zeit nicht."):T("Der Druckdienst ist einige Sekunden nicht erreichbar.")];
@@ -7711,6 +7807,14 @@ function netzBanner(){const st=S&&S.netz;let b=$("netz-ban");if(!st||st.state!==
  if(!b){b=document.createElement("div");b.id="netz-ban";b.className="alert warn";b.style.cssText="position:fixed;left:50%;transform:translateX(-50%);top:70px;z-index:60;display:flex;gap:14px;align-items:center;box-shadow:0 6px 20px #0006";document.body.appendChild(b)}
  b.innerHTML=`<b>${esc(T("Neue Netzwerkeinstellung"))}</b><span>${esc(T("Rückkehr zur alten Einstellung in {0} s").replace("{0}",st.left))}</span><button class="pri" onclick="netzOk()">${esc(T("Bestätigen"))}</button>`}
 async function netzOk(){try{await api("/ui/api/netz/confirm",{});toast(T("Bestätigt – die neue Einstellung bleibt"));const b=$("netz-ban");if(b)b.remove()}catch(e){toast(e.message,false)}}
+/* ---- Uhrzeit: Browser-Uhr mit der Uhr des Pi vergleichen (einmal pro Sitzung) ---- */
+let CLK=false;
+function clockCheck(){if(CLK||!S||!S.server_time)return;CLK=true;const d=(Date.now()-S.server_time)/1000;
+ if(Math.abs(d)>300)api("/ui/api/clock",{drift:-d}).catch(()=>{})}
+/* ---- Update-Kanal ---- */
+async function setChannel(ch){if(!await cfChange("Update-Kanal",[["Update-Kanal",S.update_channel==="test"?"Test":"Stabil",ch==="test"?"Test":"Stabil"]],
+ ch==="test"?"Test: auch Vorabversionen – für Testgeräte, nicht für den Praxisbetrieb.":""))return renderUpdate(false);
+ try{await api("/ui/api/update/channel",{channel:ch});S.update_channel=ch;toast(T("Übernommen"));renderUpdate(false)}catch(e){toast(e.message,false)}}
 /* ---- Support-Ticket ---- */
 function tkData(){return {subject:$("tk-subject").value,text:$("tk-text").value,urgency:$("tk-urgency").value,callback:$("tk-callback").value,author:$("tk-author").value,
  with_info:$("tk-info").checked,with_doctor:$("tk-doctor").checked,with_errors:$("tk-errors").checked}}
@@ -7760,7 +7864,9 @@ function waitRestart(){toast("Dienst startet neu…");setTimeout(function w(){fe
 // ---- Benachrichtigungen ----
 document.addEventListener("input",e=>{if(e.target.id&&e.target.id.startsWith("al-"))e.target.dataset.dirty=1});
 function alertBody(){const b={on_start:$("al-on_start").checked};for(const k of ["webhook_url","email_to","email_from","smtp_host","smtp_port","smtp_user","smtp_password","after_minutes"])b[k]=$("al-"+k).value;return b}
-const alertSave=()=>act(async()=>{await api("/ui/api/alerts",alertBody());document.querySelectorAll("[id^=al-]").forEach(e=>delete e.dataset.dirty);$("al-smtp_password").value=""},"Gespeichert");
+const alertSave=async()=>{const ch=[...document.querySelectorAll("[id^=al-][data-dirty]")].map(e=>[(e.closest("label")||{}).textContent||e.id,"…",e.type==="password"?"••••":(e.type==="checkbox"?onoff(e.checked):e.value)]);
+ if(!ch.length)return toast(T("Keine Änderung"));if(!await cfAsk("Benachrichtigungen speichern",`<table>${ch.map(([k,,b])=>`<tr><td>${esc(k.trim().slice(0,40))}</td><td class="a">→</td><td class="n" style="width:auto">${esc(b||"–")}</td></tr>`).join("")}</table>`,"Bestätigen",false,true))return;
+ return act(async()=>{await api("/ui/api/alerts",alertBody());document.querySelectorAll("[id^=al-]").forEach(e=>delete e.dataset.dirty);$("al-smtp_password").value=""},"Gespeichert")};
 const alertTest=()=>act(async()=>{await api("/ui/api/alerts",alertBody());await api("/ui/api/alerts/test",{});toast("Testmeldung gesendet")});
 // ---- Drucker hinzufügen: testen / USB ----
 async function testConn(){const ip=$("f-ip").value.trim(),port=$("f-port").value.trim()||"9100",e=$("f-test");if(!ip){e.textContent="Bitte IP-Adresse eingeben";return}
@@ -7896,7 +8002,9 @@ async function renderUpdate(check){const e=$("upd");if(check)e.innerHTML='<p cla
  const u=await api("/ui/api/update"+(check?"?check=1":"")).catch(x=>({error:x.message}));UPD=u;
  if(!u.repo){e.innerHTML=`<p class="hint">Updates sind aus. Auf dem Gerät einmalig das GitHub-Repository eintragen:<br><code>sudo linprint config set update.repo LinPrint/LinPrint</code></p>`;return u}
  e.innerHTML=`<div class="kv"><span>Installiert</span><span>${esc(u.current)}</span><span>Neueste</span><span>${esc(u.latest||"–")}</span>
-  <span>Repository</span><span><code>${esc(u.repo)}</code></span><span>Geprüft</span><span>${esc((u.checked||"noch nie").replace("T"," "))}</span></div>
+  <span>Repository</span><span><code>${esc(u.repo)}</code></span><span>Geprüft</span><span>${esc((u.checked||"noch nie").replace("T"," "))}</span>
+  <span>Kanal</span><span class="btns"><button class="${(S.update_channel||"stable")==="stable"?"pri":""}" onclick="${(S.update_channel||"stable")==="stable"?"":"setChannel('stable')"}">Stabil</button><button class="${S.update_channel==="test"?"pri":""}" onclick="${S.update_channel==="test"?"":"setChannel('test')"}">Test</button>
+   ${u.prerelease?` <span class="tag">Vorabversion</span>`:""}</span></div>
   ${u.error?`<div class="alert bad" style="margin-top:10px">${esc(u.error)}</div>`:""}${u.info?`<div class="alert ok" style="margin-top:10px">${esc(u.info)}</div>`:""}
   ${u.available?`<div class="alert" style="margin-top:10px">Version ${esc(u.latest)} ist verfügbar.</div>${u.notes?`<h4>Änderungen</h4><div class="notes">${mdLite(u.notes)}</div>`:""}
    <div style="margin-top:10px"><button class="pri" id="upd-btn" onclick="doUpdate()">Jetzt aktualisieren</button></div>`:(u.latest?`<div class="alert ok" style="margin-top:10px">LinPrint ist aktuell.</div>`:"")}
@@ -7961,7 +8069,8 @@ function logRender(){const e=$("logs"),n=Math.min(LOG_N,LOG_L.length);e.textCont
 async function loadDoctor(){$("doc").innerHTML='<p class="empty">prüfe…</p>';const r=await api("/ui/api/doctor");
  $("doc").innerHTML=`<div class="tw"><table>${r.checks.map(c=>`<tr><td class="st ${c.level}" style="width:28px">${ic(c.level==="ok"?"check":c.level==="warn"?"warn":"x")}</td><td>${esc(c.check)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</table></div>`}
 async function act(fn,okmsg){try{const r=await fn();if(okmsg)toast(okmsg);await load();return r}catch(e){toast(e.message,false)}}
-const saveDefaults=()=>act(()=>api("/ui/api/defaults",{document:$("d-doc").value,label:$("d-label").value}),"Gespeichert");
+const saveDefaults=async()=>{const d={document:$("d-doc").value,label:$("d-label").value};
+ if(await cfChange("Standarddrucker",[["Standard Etikett",S.defaults.label||"",d.label],["Standard Dokument",S.defaults.document||"",d.document]]))act(()=>api("/ui/api/defaults",d),"Gespeichert")};
 /* Drucker entfernen – überall mit rotem Warnfenster (auch in der vereinfachten Ansicht) */
 function delPrinter(n,type){const li=[],q=(S.queue||[]).filter(x=>x.printer===n).length,st=(S.stations||[]).filter(s=>s.label===n||s.document===n).map(s=>s.name);
  if(S.defaults.label===n)li.push(T("Ist der Standard-Etikettendrucker – Aufträge ohne Druckerangabe schlagen danach fehl, bis ein neuer Standard gewählt ist."));
@@ -8003,7 +8112,7 @@ async function openZebra(name){ZN=name;$("z-title").textContent="Zebra verwalten
  <h4>ZPL-/SGD-Konsole</h4><textarea id="z-cmd" rows="3" placeholder='z.B. ! U1 getvar "ip.addr"'></textarea>
  <div><button type="button" onclick="zSend()">Senden</button></div><pre id="z-out" style="display:none"></pre>`}
 async function zAction(a){if(["cancel","reset"].includes(a)&&!await cfAsk("Befehl an den Drucker",a==="reset"?"Drucker zurücksetzen?":"Aufträge im Drucker abbrechen?","Ausführen",true))return;try{await api("/ui/api/zebra/action",{name:ZN,action:a});toast("Befehl gesendet")}catch(e){toast(e.message,false)}}
-async function zSave(){try{await api("/ui/api/zebra/settings",{name:ZN,darkness:$("z-dark").value,speed:$("z-speed").value,method:$("z-method").value,media:$("z-media").value,width:$("z-width").value,length:$("z-len").value});toast("Einstellungen gespeichert")}catch(e){toast(e.message,false)}}
+async function zSave(){if(!await cfAsk("Druckereinstellungen speichern",T("Die Einstellungen werden an {0} gesendet und im Drucker dauerhaft gespeichert.").replace("{0}",ZN),"Speichern"))return;try{await api("/ui/api/zebra/settings",{name:ZN,darkness:$("z-dark").value,speed:$("z-speed").value,method:$("z-method").value,media:$("z-media").value,width:$("z-width").value,length:$("z-len").value});toast("Einstellungen gespeichert")}catch(e){toast(e.message,false)}}
 async function zSend(){try{const r=await api("/ui/api/zebra/send",{name:ZN,zpl:$("z-cmd").value});const o=$("z-out");o.style.display="block";o.textContent=r.reply||"(keine Antwort)"}catch(e){toast(e.message,false)}}
 // ---- Suche ----
 async function startSearch(){try{await api("/ui/api/discover",{subnets:$("s-net").value});poll()}catch(e){toast(e.message,false)}}
@@ -8052,7 +8161,7 @@ IC.bell='<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a
 IC.gray='<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>';
 IC.copy='<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>';
 const SMALL=()=>!matchMedia("(min-width:1200px)").matches;
-/* ---- Ansicht: Vereinfacht | Erweitert ---- */
+/* ---- Vereinfacht | Erweitert ---- */
 $("b-mode").addEventListener("click",e=>{const b=e.target.closest("button");if(b&&!b.classList.contains("on"))toggleMode()});
 /* ---- Seitenmodus (Desktop): links gewählt = rechts angezeigt (Variante A) ---- */
 function pgOn(){return !SMALL()&&!document.body.classList.contains("simple")}
@@ -8097,7 +8206,7 @@ document.addEventListener("click",e=>{if($("nt").classList.contains("open")&&!e.
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("nt").classList.contains("open"))ntToggle(false)});
 /* ---- Bestätigungsfenster ---- */
 let CF_RES=null;
-/* Bestätigungsfenster statt Browser-confirm(): cfAsk(Titel, Text/HTML, Knopf, rot) → Promise<bool> */
+/* Bestätigungsfenster statt Browser-Dialog: cfAsk(Titel, Text/HTML, Knopf, rot) → Promise<bool> */
 function cfAsk(title,body,ok,red,html){return new Promise(res=>{if(CF_RES)CF_RES(false);CF_RES=res;
  const b=html?body:esc(T(body)).replace(/\n/g,"<br>");
  const d=cfOpen(`<h3>${esc(T(title))}</h3><div class="bd">${b}</div><div class="ft"><button class="focus" onclick="cfDone(false)">${esc(T("Abbrechen"))}</button><button class="${red?"del":"pri"}" onclick="cfDone(true)">${esc(T(ok||"Bestätigen"))}</button></div>`,red);
@@ -8120,6 +8229,12 @@ function cfAskType(title,body,word,ok){return new Promise(res=>{if(CF_RES)CF_RES
   <div class="ft"><button onclick="cfDone(false)">${esc(T("Abbrechen"))}</button><button class="del" id="cf-go" disabled onclick="cfDone(true)">${esc(T(ok))}</button></div>`,true);
  const i=$("cf-word"),g=$("cf-go");i.oninput=()=>{g.disabled=i.value.trim().toLowerCase()!==word};i.onkeydown=e=>{if(e.key==="Enter"&&!g.disabled)cfDone(true)};setTimeout(()=>i.focus(),40);
  d.onclose=()=>{if(CF_RES){const r=CF_RES;CF_RES=null;r(false)}}})}
+/* Einheitliche Bestätigung für Änderungen: Tabelle „bisher → neu“ */
+function cfChange(title,rows,note,red){const R=rows.filter(r=>String(r[1])!==String(r[2]));if(!R.length){toast(T("Keine Änderung"));return Promise.resolve(false)}
+ return cfAsk(title||"Änderungen bestätigen",`<table>${R.map(([k,a,b])=>`<tr><td>${esc(T(k))}</td><td class="o" style="width:auto">${esc(a===""||a==null?"–":T(String(a)))}</td><td class="a">→</td><td class="n" style="width:auto">${esc(b===""||b==null?"–":T(String(b)))}</td></tr>`).join("")}</table>${note?`<div class="hint">${esc(T(note))}</div>`:""}`,"Bestätigen",!!red,true)}
+const onoff=v=>v?"Ein":"Aus";
+async function swAsk(id,label,cur,fn){const v=!cur;if(!await cfChange("Änderung bestätigen",[[label,onoff(!!cur),onoff(v)]]))return;
+ try{await fn(v);toast(T("Übernommen"));await load()}catch(e){toast(e.message,false)}}
 function cfDone(v){const r=CF_RES;CF_RES=null;$("cf-dlg").close();if(r)r(v)}
 function cfOpen(html,red){const d=$("cf-dlg");d.className="cf"+(red?" red":"");d.innerHTML=html;d.showModal();setTimeout(()=>{const c=d.querySelector(".focus");if(c)c.focus()},30);return d}
 function copyTxt(t,btn){const done=()=>{if(btn){const o=btn.innerHTML;btn.innerHTML=esc(T("Kopiert"))+" ✓";btn.classList.add("pri");setTimeout(()=>{btn.innerHTML=o;btn.classList.remove("pri")},1600)}};
@@ -8556,7 +8671,7 @@ def device_info(cfg):
     except (OSError, ValueError):
         pass
     hardened = is_hardened(cfg)
-    return {"version": VERSION, "channel": cfg.get("update", "channel", "stable") if cfg.cp.has_option("update", "channel") else "stable",
+    return {"version": VERSION, "channel": update_channel(cfg),
             "update": {"available": bool(UPDATE.get("available")), "latest": UPDATE.get("latest")},
             "model": _read("/proc/device-tree/model") or platform.machine(),
             "os": osr.get("PRETTY_NAME", platform.platform()), "kernel": platform.release(),
@@ -10486,6 +10601,11 @@ def cmd_zebra(cfg, args):
     elif a == "settings":
         zebra_settings(p, args.darkness, args.speed, args.method, args.media, args.width, args.length)
         print("Einstellungen gesendet und im Drucker gespeichert.")
+    elif a in ("counter-clean", "counter-head"):
+        if not getattr(args, "yes", False) and not ask_confirm(f"  Zähler „{'seit Reinigung' if a == 'counter-clean' else 'Druckkopf'}“ von {p['name']} auf 0 setzen?"):
+            raise SystemExit("Abgebrochen – nichts verändert.")
+        zebra_send(p, f'! U1 setvar "{"odometer.headclean" if a == "counter-clean" else "odometer.headnew"}" "0"\r\n')
+        ok("Zähler zurückgesetzt")
     elif a == "send":
         data = open(args.file, encoding="utf-8").read() if args.file else " ".join(args.command)
         if not data:
@@ -10922,6 +11042,14 @@ def print_update_history(cfg):
 def cmd_update(cfg, args):
     if getattr(args, "history", False):
         return print_update_history(cfg)
+    if getattr(args, "channel", None):
+        need_root("update --channel")
+        cfg.set("update", "channel", args.channel)
+        cfg.save()
+        log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"update.channel": args.channel, "via": "shell"})
+        ok(f"Update-Kanal: {'Test (auch Vorabversionen)' if args.channel == 'test' else 'Stabil'}")
+        if not getattr(args, "check", False):
+            return
     if not cfg.get("update", "repo"):
         raise SystemExit("Kein Repository eingetragen. Einmalig: sudo linprint config set update.repo LinPrint/LinPrint")
     want = (getattr(args, "version", None) or "").lstrip("vV")
@@ -12866,6 +12994,7 @@ def build_parser():
     p.add_argument("--force", action="store_true", help="auch dieselbe Version neu installieren")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
     p.add_argument("--history", action="store_true", help="Update-Verlauf (von → nach) und Sicherungen anzeigen")
+    p.add_argument("--channel", choices=["stable", "test"], help="Update-Kanal setzen: stable oder test (Vorabversionen)")
     p = add("downgrade", "Ältere Version von GitHub installieren")
     p.add_argument("version", nargs="?", help="z.B. 1.7.0 (ohne: Auswahl anzeigen)")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
@@ -12942,9 +13071,10 @@ def build_parser():
     p.add_argument("--label"); p.add_argument("--document")
     p = add("zebra", "Zebra-Drucker verwalten")
     p.add_argument("action", choices=["status", "info", "calibrate", "config-label", "feed", "pause", "resume",
-                                      "cancel", "reset", "settings", "send"])
+                                      "cancel", "reset", "settings", "send", "counter-clean", "counter-head"])
     p.add_argument("name", help="Name des Druckers")
     p.add_argument("command", nargs="*", help="bei 'send': ZPL/SGD-Befehl")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage (counter-*)")
     p.add_argument("--file", help="bei 'send': Datei senden")
     p.add_argument("--darkness", type=int, help="Druckdichte 0–30")
     p.add_argument("--speed", type=int, help="Geschwindigkeit in Zoll/s (ZD41x: 2–6)")
