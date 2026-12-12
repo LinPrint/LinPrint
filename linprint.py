@@ -13,14 +13,16 @@ LinPrint – Druckdienst für Zebra-Etikettendrucker und CUPS unter Linux
 
 Nur Python-Standardbibliothek.  Hilfe:  linprint --help
 
-Credits: adrithekid
+Credits: Adrian Meier
 """
 
 import argparse
 import base64
+import codecs
 import collections
 import concurrent.futures
 import configparser
+import csv
 import datetime
 import getpass
 import glob
@@ -38,6 +40,7 @@ import random
 import re
 import secrets
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -59,10 +62,10 @@ from email.policy import HTTP as HTTP_POLICY
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 APP = "linprint"
 NAME = "LinPrint"
-AUTHOR = "adrithekid"
+AUTHOR = "Adrian Meier"
 SCRIPT_PATH = os.path.abspath(__file__)
 DEFAULT_ROOT = "/opt/linprint"
 SERVICE_USER = "linprint"
@@ -84,7 +87,7 @@ BANNER = r"""
 
 
 def color(code, text):
-    return f"\033[{code}m{text}\033[0m" if sys.stdout.isatty() else text
+    return f"\033[{code}m{text}\033[0m" if (sys.stdout.isatty() or os.environ.get("LINPRINT_COLOR") == "1") else text
 
 
 def print_banner(subtitle=""):
@@ -234,8 +237,12 @@ DEFAULTS = {
     "alerts": {"webhook_url": "", "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": "587",
                "smtp_user": "", "smtp_password": "", "smtp_starttls": "true", "after_minutes": "10", "on_start": "true"},
     "general": {"rootdir": "", "UI_LANGUAGE": "de", "cli_banner": "true", "default_view": "auto",
-                "site_name": "", "logo_type": "", "status_page": "true", "status_actions": "true"},
-    "queue": {"enabled": "true", "max_age_minutes": "30", "retry_seconds": "10", "hold_on_problem": "false"},
+                "site_name": "", "logo_type": "", "status_page": "true", "status_actions": "false",
+                "ui_theme": "gray", "config_version": "2"},
+    "status": {"support_name": "", "support_phone": "", "support_email": "", "support_hours": "",
+               "remote_label": "Fernwartung starten", "remote_url": "", "notice_text": "", "notice_until": "",
+               "show_author": "true"},
+    "queue": {"enabled": "false", "max_age_minutes": "5", "retry_seconds": "10", "hold_on_problem": "false"},
     "update": {"repo": "LinPrint/LinPrint", "check": "true"},
     "stats": {"head_warn_km": "0"},
     "diagnose": {"targets": ""},
@@ -263,11 +270,31 @@ DEFAULTS = {
         "cors_origins": "*",
         "api_key": "",
         "api_allow": "",
+        "web_console": "true",
     },
+    "features": {"discovery_background": "true", "pc_capture": "true"},
 }
+
+# Werte, die sich mit 2.0.2 als Standard geändert haben: alte Installationen behalten ihr bisheriges Verhalten
+LEGACY_DEFAULTS = {("general", "ui_theme"): "auto", ("general", "status_actions"): "true"}
+# … ausser diese, die bewusst auch bei bestehenden Installationen umgestellt werden (Info in der Glocke)
+CHANGED_ON_UPDATE = {("queue", "enabled"): ("false", "Nachdrucken bei Druckerausfall ist jetzt standardmässig aus – Aufträge schlagen sofort fehl, statt später unbemerkt gedruckt zu werden.")}
 
 # Schlüssel -> (Beschreibung, Typ, Neustart nötig)
 CONFIG_DOCS = {
+    "general.ui_theme": ("Standard-Farbe der Weboberfläche: gray, dark, light, auto", "choice:gray,dark,light,auto", False),
+    "status.support_name": ("Statusseite: Name des IT-Supports", "str", False),
+    "status.support_phone": ("Statusseite: Telefonnummer des Supports", "str", False),
+    "status.support_email": ("Statusseite: E-Mail des Supports", "str", False),
+    "status.support_hours": ("Statusseite: Erreichbarkeit, z.B. Mo–Fr 8–17 Uhr", "str", False),
+    "status.remote_label": ("Statusseite: Text des Fernwartungs-Knopfs", "str", False),
+    "status.remote_url": ("Statusseite: Link für die Fernwartung (nur https://)", "str", False),
+    "status.notice_text": ("Statusseite: Hinweistext (leer = keiner)", "str", False),
+    "status.notice_until": ("Statusseite: Hinweis anzeigen bis (JJJJ-MM-TT, leer = immer)", "str", False),
+    "status.show_author": ("Statusseite: Entwickler unten anzeigen (true/false)", "bool", False),
+    "security.web_console": ("Web-Konsole (nur LinPrint-Befehle) in der Weboberfläche erlauben (true/false)", "bool", False),
+    "features.discovery_background": ("Druckersuche im Hintergrund (nur eigenes Netz) (true/false)", "bool", False),
+    "features.pc_capture": ("PC-Erfassung: MAC und Rechnername für die PC-Liste (true/false)", "bool", False),
     "general.UI_LANGUAGE": ("Sprache der Weboberfläche: de, en, fr, it", "choice:de,en,fr,it", False),
     "logging.level": ("Detailgrad des Logs: DEBUG, INFO, WARNING, ERROR", "choice:DEBUG,INFO,WARNING,ERROR", False),
     "logging.retention_days": ("Wie viele Tage Logdateien aufbewahrt werden", "int", True),
@@ -355,9 +382,26 @@ class Config:
         cp = configparser.ConfigParser(interpolation=None)
         cp.optionxform = str
         cp.read_dict(DEFAULTS)
+        self.migrated = []
         if os.path.exists(self.ini_path):
             cp.read(self.ini_path, encoding="utf-8")
             self._mtime = os.path.getmtime(self.ini_path)
+            raw = configparser.ConfigParser(interpolation=None)
+            raw.optionxform = str
+            try:
+                raw.read(self.ini_path, encoding="utf-8")
+            except configparser.Error:
+                raw = None
+            if raw is not None and not raw.has_option("general", "config_version"):
+                # Installation von vor 2.0.2: geänderte Standardwerte nicht stillschweigend übernehmen
+                for (sec, key), val in LEGACY_DEFAULTS.items():
+                    if not raw.has_option(sec, key):
+                        cp.set(sec, key, val)
+                        self.migrated.append(f"{sec}.{key}={val} (bisheriges Verhalten)")
+                for (sec, key), (val, why) in CHANGED_ON_UPDATE.items():
+                    cp.set(sec, key, val)
+                    self.migrated.append(f"{sec}.{key}={val}: {why}")
+                cp.set("general", "config_version", "2")
         if not cp.get("general", "rootdir"):
             cp.set("general", "rootdir", self.root)
         with self.lock:
@@ -2473,7 +2517,7 @@ ILLU = {  # Bilder für Hinweise (einfache Ansicht, Statusseite)
 ILLU = {k: '<svg viewBox="0 0 96 72" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" '
            'stroke-linejoin="round" aria-hidden="true">' + v + "</svg>" for k, v in ILLU.items()}
 
-STATUS_STRINGS = ["Bereit", "Achtung", "Druckt nicht", "Alles bereit", "Kein Drucker eingerichtet",
+STATUS_STRINGS = ["Erneut prüfen", "Bereit", "Achtung", "Druckt nicht", "Alles bereit", "Kein Drucker eingerichtet",
                   "1 Drucker druckt nicht", "{0} Drucker drucken nicht", "Drucker brauchen Aufmerksamkeit",
                   "Aufträge warten", "Drucker bereit", "Wartend", "Heute gedruckt", "Heute", "Zuletzt",
                   "Testetikett", "Fortsetzen", "Gesendet", "Netzwerk", "USB", "Büro (CUPS)",
@@ -3985,6 +4029,7 @@ ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/queue": "QUEUE_ACTION", "/ui/api/backup": "BACKUP_CREATED",
     "/ui/api/restore": "BACKUP_RESTORED", "/ui/api/update": "UPDATE_INSTALLED",
     "/ui/api/branding": "SETTINGS_CHANGED", "/ui/api/praxis": "SETTINGS_CHANGED",
+    "/ui/api/features": "SETTINGS_CHANGED", "/ui/api/statuspage": "SETTINGS_CHANGED",
 }
 
 
@@ -4049,7 +4094,8 @@ class WebHandler(BaseHandler):
                 .replace("{{lang}}", lang).replace("{{t_title}}", t("LinPrint – Anmelden"))
                 .replace("{{t_sub}}", t("{0} · Druckerverwaltung").replace("{0}", html.escape(socket.gethostname())))
                 .replace("{{t_user}}", t("Benutzername")).replace("{{t_pw}}", t("Passwort")).replace("{{t_login}}", t("Anmelden"))
-                .replace("{{disabled}}", "" if configured else "disabled").replace("{{brand}}", brand_html(self.cfg)))
+                .replace("{{disabled}}", "" if configured else "disabled").replace("{{brand}}", brand_html(self.cfg))
+                .replace("{{theme}}", ui_theme(self.cfg)).replace("{{support}}", support_html(self.cfg, t)))
         extra = {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"}
         if set_lang:
             extra["Set-Cookie"] = (f"linprint_lang={lang}; Path=/; Max-Age=31536000; SameSite=Strict"
@@ -4097,16 +4143,28 @@ class WebHandler(BaseHandler):
         if path == "/logout":
             return self.redirect("/login", self.cookie("", 0))
         user = self.current_user()
+        if (not user and path == "/" and self.cfg.getbool("general", "status_page")
+                and "linprint_session=" not in self.headers.get("Cookie", "")):
+            return self.public_get("/status")  # Startseite ohne Login: Statusseite mit Knopf „Anmelden“
         if not user:
             if path.startswith("/ui/api/"):
                 return self.send_json({"ok": False, "error": "login required"}, 401)
             stale = "linprint_session=" in self.headers.get("Cookie", "")
             return self.redirect("/login", self.cookie("", 0) if stale else None)
         if path == "/":
-            return self.send_body(200, WEB_UI.replace("{{brand}}", brand_html(self.cfg)).encode("utf-8"), "text/html; charset=utf-8",
+            return self.send_body(200, WEB_UI.replace("{{brand}}", brand_html(self.cfg)).replace("{{theme}}", ui_theme(self.cfg)).encode("utf-8"), "text/html; charset=utf-8",
                                   {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"})
         if path == "/ui/api/state":
             return self.send_json(self.state(user))
+        if path == "/ui/api/info":
+            return self.send_json(device_info(self.cfg))
+        if path == "/ui/api/console/poll":
+            return self.send_json(CONSOLE.poll(self.session_token(), q.get("job", ""), int(q.get("pos") or 0)))
+        if path == "/ui/api/console/banner":
+            if not self.cfg.getbool("security", "web_console"):
+                return self.send_json({"ok": False, "error": "Web-Konsole ist ausgeschaltet"}, 403)
+            return self.send_json({"wide": header_lines(cols=100, force=True), "narrow": header_lines(cols=60, force=True),
+                                   "summary": status_lines_safe(self.cfg)})
         if path == "/ui/api/ping":
             return self.send_json({"ok": True, "idle_left": session_idle_left(self.cfg, self.session_token()),
                                    "idle_minutes": idle_limit(self.cfg) // 60})
@@ -4150,6 +4208,30 @@ class WebHandler(BaseHandler):
                 return self.send_json(zebra_details(get_raw(self.cfg, q.get("name", ""))))
             except (PrintError, ValueError, OSError) as e:
                 return self.send_json({"reachable": False, "error": str(e)})
+        if path == "/ui/api/audit/export":
+            cat = {"print": "PRINT", "admin": "ADMIN"}.get(q.get("category", "").lower())
+            buf = io.StringIO()
+            w = csv.writer(buf, delimiter=";")
+            w.writerow(["Zeit", "Benutzer", "Bereich", "Aktion", "Details", "Status"])
+            for e in read_audit(self.cfg, cat, 5000):
+                w.writerow([e.get("created_at"), e.get("username"), e.get("category"), e.get("action"),
+                            json.dumps(e.get("details"), ensure_ascii=False) if not isinstance(e.get("details"), str) else e.get("details"),
+                            e.get("status")])
+            log_audit(self.cfg, user, "ADMIN", "LOGS_EXPORTED", {"what": "audit", "category": cat or "alle"})
+            name = f"linprint-audit-{socket.gethostname()}-{datetime.date.today().isoformat()}.csv"
+            return self.send_body(200, ("\ufeff" + buf.getvalue()).encode("utf-8"), "text/csv; charset=utf-8",
+                                  {"Content-Disposition": f'attachment; filename="{name}"'})
+        if path == "/ui/api/logs/export":
+            data = b""
+            for f in sorted(glob.glob(self.cfg.log_file + "*"), reverse=True):  # ältere Rotationen zuerst
+                try:
+                    with open(f, "rb") as fh:
+                        data += fh.read()
+                except OSError:
+                    pass
+            log_audit(self.cfg, user, "ADMIN", "LOGS_EXPORTED", {"what": "systemlog"})
+            name = f"linprint-systemlog-{socket.gethostname()}-{datetime.date.today().isoformat()}.log"
+            return self.send_body(200, data, "text/plain; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
         if path == "/ui/api/logs":
             lines = []
             if os.path.exists(self.cfg.log_file):
@@ -4236,7 +4318,15 @@ class WebHandler(BaseHandler):
                                   "text/html; charset=utf-8", sec)
         if path == "/status/api":
             return self.send_json(self.status_data(lang))
+        login_btn = ""
+        if not self.status_only and self.login_enabled():
+            login_btn = (f'<a class="btn-login" href="/{"" if self.current_user(touch=False) else "login"}">'
+                         f'{html.escape(t("Zur Verwaltung") if self.current_user(touch=False) else t("Anmelden"))}</a>')
         page = (STATUS_HTML.replace("{{lang}}", lang).replace("{{brand}}", brand_html(self.cfg))
+                .replace("{{theme}}", ui_theme(self.cfg)).replace("{{login}}", login_btn)
+                .replace("{{support}}", support_html(self.cfg, t)).replace("{{notice}}", notice_html(self.cfg))
+                .replace("{{footer}}", html.escape(f"LinPrint {VERSION} · {socket.gethostname()}"
+                                                   + (f" · {AUTHOR}" if self.cfg.getbool("status", "show_author") else "")))
                 .replace("{{title}}", html.escape(self.cfg.get("general", "site_name", "").strip() or "LinPrint")
                          + " – " + html.escape(t("Statusseite"))))
         return self.send_body(200, page.encode("utf-8"), "text/html; charset=utf-8", {**sec, "X-Frame-Options": "DENY"})
@@ -4320,7 +4410,11 @@ class WebHandler(BaseHandler):
                 "lang": lang, "langs": UI_LANGS, "i18n": i18n, "jobs": jobs,
                 "idle_left": session_idle_left(self.cfg, self.session_token()) if self.login_enabled() else None,
                 "idle_minutes": idle_limit(self.cfg) // 60,
-                "single": single_printer_info(self.cfg, raw[0]) if len(raw) == 1 else None}
+                "single": single_printer_info(self.cfg, raw[0]) if len(raw) == 1 else None,
+                "features": features_state(self.cfg), "notices": NOTICES.current(self.cfg, printers),
+                "whats_new": WHATS_NEW.get(VERSION, []), "sizes": update_sizes(),
+                "web_console": self.cfg.getbool("security", "web_console"), "theme_default": ui_theme(self.cfg),
+                "status_cfg": {k: self.cfg.get("status", k) for k in DEFAULTS["status"]}}
 
     def _set_default(self, name, which):
         if which in ("document", "label"):
@@ -4506,6 +4600,33 @@ class WebHandler(BaseHandler):
             self.cfg.save()
         elif path == "/ui/api/praxis":
             return self.send_json({"ok": True, "praxis": save_praxis(self.cfg, data)})
+        elif path == "/ui/api/features":
+            result["applied"] = apply_features(self.cfg, data.get("changes") or {}, user)
+            result["features"] = features_state(self.cfg)
+        elif path == "/ui/api/statuspage":
+            save_status_cfg(self.cfg, data)
+        elif path == "/ui/api/notices/dismiss":
+            NOTICES.dismiss(str(data.get("id") or ""), bool(data.get("all")), [n["id"] for n in NOTICES.current(self.cfg)])
+        elif path == "/ui/api/console/open":
+            if not self.cfg.getbool("security", "web_console"):
+                return self.send_json({"ok": False, "error": "Web-Konsole ist ausgeschaltet"}, 403)
+            if self.login_enabled() and not check_password(str(data.get("password") or ""),
+                                                           self.cfg.get("security", "web_password_hash")):
+                log_audit(self.cfg, user, "ADMIN", "CONSOLE_OPEN", {"ip": self.client_ip}, "ERROR")
+                return self.send_json({"ok": False, "error": "Passwort falsch"}, 403)
+            CONSOLE.open(self.session_token(), user, self.client_ip)
+            log_audit(self.cfg, user, "ADMIN", "CONSOLE_OPEN", {"ip": self.client_ip})
+        elif path == "/ui/api/console/run":
+            if not self.cfg.getbool("security", "web_console"):
+                return self.send_json({"ok": False, "error": "Web-Konsole ist ausgeschaltet"}, 403)
+            result.update(CONSOLE.run(self.cfg, self.session_token(), user, self.client_ip, str(data.get("cmd") or "")))
+        elif path == "/ui/api/console/input":
+            CONSOLE.send_input(self.session_token(), str(data.get("job") or ""), str(data.get("text") or ""))
+        elif path == "/ui/api/console/cancel":
+            CONSOLE.cancel(self.session_token(), str(data.get("job") or ""))
+        elif path == "/ui/api/console/exit":
+            CONSOLE.close(self.session_token())
+            log_audit(self.cfg, user, "ADMIN", "CONSOLE_EXIT", {"ip": self.client_ip})
         elif path == "/ui/api/test":
             printer, kind = data.get("printer"), data.get("type", "pdf")
             if kind == "zpl":
@@ -4525,6 +4646,8 @@ CSS = r"""
  --soft:#e4e9ef;--okbg:#d3f5dc;--badbg:#ffe3e0;--warnbg:#fff0c7;--warnink:#5c4000;--accbg:#d7f3ef;--head:#1d2430;--shadow:rgba(0,0,0,.25);color-scheme:light}
 :root[data-theme=dark]{--bg:#0f1318;--card:#171c23;--ink:#e3e8ef;--mute:#8d97a8;--line:#2a313c;--acc:#2dd4bf;--onacc:#062a26;--ok:#3fb950;--bad:#f85149;--warn:#d29922;
  --soft:#222934;--okbg:#12301c;--badbg:#3a1618;--warnbg:#33290f;--warnink:#e3b341;--accbg:#0f302c;--head:#0a0d11;--shadow:rgba(0,0,0,.6);color-scheme:dark}
+:root[data-theme=gray]{--bg:#2b3036;--card:#353b43;--ink:#e8ebf0;--mute:#a7b0bc;--line:#4a525d;--field:#5c6571;--acc:#4fd1bf;--onacc:#0b2a26;--ok:#56c271;--bad:#ff7b72;--warn:#e3b341;
+ --soft:#3e454e;--okbg:#2e4a38;--badbg:#553336;--warnbg:#4d4329;--warnink:#f0c869;--accbg:#2f5450;--head:#23272d;--shadow:rgba(0,0,0,.45);color-scheme:dark}
 @media(prefers-color-scheme:dark){:root[data-theme=auto]{--bg:#0f1318;--card:#171c23;--ink:#e3e8ef;--mute:#8d97a8;--line:#2a313c;--acc:#2dd4bf;--onacc:#062a26;--ok:#3fb950;--bad:#f85149;--warn:#d29922;
  --soft:#222934;--okbg:#12301c;--badbg:#3a1618;--warnbg:#33290f;--warnink:#e3b341;--accbg:#0f302c;--head:#0a0d11;--shadow:rgba(0,0,0,.6);color-scheme:dark}}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
@@ -4541,7 +4664,7 @@ code{background:var(--soft);padding:1px 5px;border-radius:4px}
 .brand img{max-height:38px;max-width:200px;object-fit:contain;background:#fff;border-radius:6px;padding:3px 6px}
 .brand small{font-size:.68em;font-weight:500;opacity:.8;padding-left:10px;border-left:1px solid currentColor}
 """
-THEME_JS = r"""<script>(function(){var t="auto";try{t=localStorage.getItem("lp-theme")||"auto"}catch(e){}document.documentElement.dataset.theme=t})()</script>"""
+THEME_JS = r"""<script>(function(){var t="{{theme}}";try{t=localStorage.getItem("lp-theme")||t}catch(e){}document.documentElement.dataset.theme=t})()</script>"""
 
 AMPEL_CSS = r"""
 .sum{display:flex;align-items:center;gap:18px;padding:14px 18px;border-radius:12px;background:var(--card);border:1px solid var(--line);border-left:8px solid var(--ok)}
@@ -4611,10 +4734,16 @@ main{max-width:1400px;margin:16px auto;padding:0 14px;display:grid;gap:14px}
 footer{text-align:center;color:var(--mute);font-size:12px;padding:6px 0 20px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;padding:10px 16px;border-radius:8px;color:#fff;display:none;z-index:10;max-width:90vw}
 @media(max-width:600px){header{padding:10px 12px}.clock{font-size:18px}#upd{display:none}main{padding:0 8px;margin:10px auto}}
+.btn-login{background:var(--acc);color:var(--onacc);text-decoration:none;font-weight:600;border-radius:8px;padding:7px 14px;font-size:13px}
+.notice{background:var(--accbg);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:14px}.notice b{color:var(--acc)}
+.sup{display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:12px;padding:14px 18px}
+.sup-tx{flex:1;min-width:200px}.sup-tx b{font-size:15px}.sup-tx div{color:var(--mute);font-size:13px}.sup-tx a{color:var(--acc)}
+.sup-tel{font-size:20px;font-weight:700;color:var(--acc);text-decoration:none}
+.sup-btn{background:var(--acc);color:var(--onacc);text-decoration:none;font-weight:600;border-radius:8px;padding:9px 14px}
 </style></head><body>
-<header><h1>{{brand}}</h1><div class="right"><span id="upd"></span><span class="clock" id="clock"></span></div></header>
-<main><div class="off" id="off"></div><div id="sum"></div><div id="tiles" class="tiles"></div></main>
-<footer>LinPrint <span id="ver"></span></footer><div id="toast"></div>
+<header><h1>{{brand}}</h1><div class="right"><span id="upd"></span><button id="recheck" onclick="recheck()"></button><span class="clock" id="clock"></span>{{login}}</div></header>
+<main>{{notice}}<div class="off" id="off"></div><div id="sum"></div><div id="tiles" class="tiles"></div>{{support}}</main>
+<footer>{{footer}}</footer><div id="toast"></div>
 <script>const ILLU=""" + json.dumps(ILLU) + r""";
 const $=id=>document.getElementById(id);let D=null,LAST=0,V0="";
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -4623,13 +4752,14 @@ const hm=(d,s)=>d.toLocaleTimeString(document.documentElement.lang||"de",s?{hour
 """ + AMPEL_JS + r"""
 function toast(m,ok=true){const e=$("toast");e.textContent=m;e.style.background=ok?"#1a7f37":"#cf222e";e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",4000)}
 function tick(){$("clock").textContent=hm(new Date())}
+let RC=0;function recheck(){if(Date.now()-RC<3000)return;RC=Date.now();$("recheck").disabled=true;refresh().finally(()=>setTimeout(()=>$("recheck").disabled=false,3000))}
 function render(){const ps=sortPs(D.printers);$("sum").innerHTML=sumHTML(ps,D.queue,D.today,T);
  $("tiles").innerHTML=ps.map(p=>{let a="";if(D.actions&&p.raw){a=`<button class="pri" onclick='doAct(${J(p.name)},"test")'>${esc(T("Testetikett"))}</button>`;
   if(p.paused)a+=`<button onclick='doAct(${J(p.name)},"resume")'>${esc(T("Fortsetzen"))}</button>`}return tileHTML(p,T,a)}).join("");
- $("ver").textContent="v"+D.version}
+ }
 async function refresh(){try{const r=await fetch("/status/api",{cache:"no-store"});if(!r.ok)throw new Error(r.status);D=await r.json();LAST=Date.now();
   if(V0&&V0!==D.version)return location.reload();V0=D.version;$("off").style.display="none";render();
-  $("upd").textContent=T("Aktualisiert {0}").replace("{0}",hm(new Date(),1))}
+  $("upd").textContent=T("Aktualisiert {0}").replace("{0}",hm(new Date(),1));$("recheck").textContent=T("Erneut prüfen")}
  catch(e){if(D){$("off").textContent=T("LinPrint ist nicht erreichbar – Anzeige vom {0}").replace("{0}",hm(new Date(LAST)));$("off").style.display="block"}}}
 async function doAct(name,action){try{const r=await fetch("/status/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,action})});
  const j=await r.json().catch(()=>({}));if(!r.ok||j.ok===false)throw new Error(j.error||r.statusText);toast(T("Gesendet"));setTimeout(refresh,1500)}catch(e){toast(e.message,false)}}
@@ -4647,6 +4777,9 @@ button{width:100%;padding:10px}.err{background:var(--badbg);color:var(--bad);pad
 .foot{margin-top:18px;font-size:11px;color:var(--mute);text-align:center}
 .langs{margin-top:10px;font-size:12px;text-align:center;color:var(--mute)}.langs a{color:var(--mute);text-decoration:none;padding:2px 4px}
 .langs a.on{color:var(--acc);font-weight:700}
+.sup{display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:12px;padding:12px 16px}
+.sup-tx{flex:1}.sup-tx div{color:var(--mute);font-size:12px}.sup-tx a,.sup-tel{color:var(--acc)}.sup-tel{font-weight:700;text-decoration:none}
+.sup-btn{background:var(--acc);color:var(--onacc);text-decoration:none;font-weight:600;border-radius:8px;padding:7px 12px}
 </style></head><body><form class="box" method="post" action="/login">
 <h1>{{brand}}</h1><div class="sub">{{t_sub}}</div>
 {{error}}{{notice}}
@@ -4654,7 +4787,8 @@ button{width:100%;padding:10px}.err{background:var(--badbg);color:var(--bad);pad
 <label for="p">{{t_pw}}</label><input id="p" name="password" type="password" autocomplete="current-password" required {{disabled}}>
 <button class="pri" {{disabled}}>{{t_login}}</button>
 <div class="langs">{{langs}}</div>
-<div class="foot">LinPrint v{{version}} · by adrithekid</div></form></body></html>"""
+<div class="foot">LinPrint v{{version}} · by Adrian Meier</div></form>
+<div style="max-width:420px;margin:14px auto">{{support}}</div></body></html>"""
 
 WEB_UI = r"""<!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -4784,15 +4918,120 @@ header .mode{font-weight:600}
  #toast{left:10px;right:10px;bottom:10px;max-width:none}
  button,select,input{min-height:36px}
 }
+/* ---- 2.0.2 ---- */
+header .hb{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:36px;height:32px;padding:0 9px}
+header .hb .n{position:absolute;top:-6px;right:-7px;background:#f85149;color:#fff;font-size:10.5px;font-weight:700;border-radius:999px;padding:0 5px;line-height:16px;border:2px solid var(--head)}
+header .hb .d{position:absolute;bottom:-3px;right:-3px;width:9px;height:9px;border-radius:50%;background:#58a6ff;border:2px solid var(--head)}
+header .hb.on{border-color:#2dd4bf;color:#2dd4bf}
+#b-con{font:700 13px ui-monospace,Menlo,Consolas,monospace}
+body.simple #b-con{display:none!important}
+.seg{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#aab3c2}
+.seg .sw2{display:inline-flex;border:1px solid #3a4456;border-radius:8px;overflow:hidden}
+.seg .sw2 button{border:0;border-radius:0;background:transparent;color:#cfd6e0;padding:5px 11px}
+.seg .sw2 button.on{background:var(--acc);color:var(--onacc);font-weight:600;cursor:default}
+.seg .sw2 button:not(.on):hover{background:rgba(255,255,255,.08);color:#fff}
+/* Meldungen (Glocke) */
+#nt{position:fixed;top:72px;right:16px;width:min(430px,94vw);max-height:calc(100vh - 88px);overflow:auto;background:var(--card);color:var(--ink);
+ border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px var(--shadow);z-index:40;display:none;flex-direction:column}
+#nt.open{display:flex}
+#nt .ph{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);font-weight:700}
+#nt .ph span{font-weight:500;font-size:12px;color:var(--mute)}#nt .ph button{margin-left:auto;border:0;background:none;color:var(--acc);font-weight:600;padding:0}
+#nt .it{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--soft);text-align:left;align-items:flex-start}
+#nt .it .ic2{width:10px;height:10px;border-radius:50%;margin-top:5px;flex:none}
+#nt .it.bad .ic2{background:var(--bad)}#nt .it.warn .ic2{background:#d29922}#nt .it.info .ic2{background:#58a6ff}
+#nt .it .bd{flex:1;min-width:0}#nt .it b{display:block;font-size:13.5px}#nt .it .bd>span{display:block;font-size:12.5px;color:var(--mute)}
+#nt .it .ac{margin-top:6px}#nt .it .ac a{color:var(--acc);font-weight:600;font-size:12.5px;cursor:pointer;text-decoration:none}
+#nt .it .x{border:0;background:none;color:var(--mute);font-size:16px;line-height:1;padding:2px 4px}
+#nt .pf{padding:9px 16px;font-size:12px;color:var(--mute);background:var(--soft)}
+#nt .empty{padding:18px 16px}
+/* Navigation: Version unten links */
+#nav-ver{display:block;margin:10px 8px 2px;padding-top:8px;border-top:1px solid var(--line);font-size:12px;color:var(--mute);text-decoration:none}
+#nav-ver:hover{color:var(--acc)}
+/* Seitenmodus (Desktop): links gewählt = rechts angezeigt, Seite füllt das Fenster */
+@media(min-width:1200px){
+ body.pages main{max-width:none;margin:16px 16px 0 240px;min-height:calc(100vh - 92px);display:flex;flex-direction:column;gap:14px}
+ body.pages footer{margin-left:240px}
+ body.pages .cat-bar,body.pages .cat-h{display:none}
+ body.pages main .cat{display:none;margin:0}body.pages main .cat.pg-on{display:flex;flex-direction:column;flex:1}
+ body.pages .cat.pg-on>.cat-b{display:flex!important;flex-direction:column;gap:14px;padding-top:0;flex:1}
+ body.pages .cat-b>.pg-hide,body.pages .cat-b .pg-hide{display:none!important}
+ body.pages .cat.one .grid2{grid-template-columns:1fr}
+ body.pages .cat.one .cat-b>:not(.pg-hide){flex:1;display:flex;flex-direction:column}
+ body.pages .cat.one pre{max-height:calc(100vh - 230px);flex:1}
+ body.pages #side summary.on{background:var(--accbg);color:var(--acc)}
+ body.pages #side{top:72px!important;bottom:16px;max-height:none}
+}
+#side .nb{margin-left:auto;font-size:10px;font-weight:700;padding:1px 7px;border-radius:999px;text-transform:none;letter-spacing:0}#side .nb:empty{display:none}
+#side .nb.bad{background:var(--badbg);color:var(--bad)}#side .nb.warn{background:var(--warnbg);color:var(--warnink,var(--warn))}
+/* Schiebeschalter */
+.fx-g{margin:0 0 6px}.fx-g h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:14px 0 4px}
+.fx{display:flex;align-items:center;gap:14px;padding:11px 10px;border-top:1px solid var(--soft);border-radius:8px}
+.fx .tx{flex:1}.fx .tx b{display:block;font-weight:600}.fx .tx span{color:var(--mute);font-size:12.5px}
+.fx.pend{background:var(--warnbg)}.fx.pend .tr{outline:2px dashed var(--warn);outline-offset:2px}
+.tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--mute);margin-left:8px}
+.tag.pend{background:var(--warnbg);color:var(--warnink,var(--warn));border:1px solid var(--warn)}.tag.done{background:var(--okbg);color:var(--ok)}
+.sw{display:flex;align-items:center;gap:9px;min-width:92px;justify-content:flex-end;cursor:pointer;border:0;background:none;padding:0}
+.sw .lb{font-size:12.5px;font-weight:600;width:26px;text-align:right;color:var(--mute)}.sw.is-on .lb{color:#3fb26b}
+.sw .tr{width:46px;height:26px;border-radius:999px;background:#7d8796;position:relative;transition:.2s}
+.sw .tr::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:.2s}
+.sw.is-on .tr{background:#3fb26b}.sw.is-on .tr::after{left:23px}
+.sw:focus-visible .tr{outline:2px solid var(--acc);outline-offset:2px}
+#chg{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;width:min(900px,94vw);background:var(--card);border:1px solid var(--acc);border-radius:12px;
+ box-shadow:0 10px 28px var(--shadow);display:none;align-items:center;gap:12px;padding:12px 16px;z-index:30}
+#chg.open{display:flex}#chg b{color:var(--acc);white-space:nowrap}#chg .sp{flex:1}#chg button{white-space:nowrap}
+#chg .lst{color:var(--mute);font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(min-width:1200px){body.pages #chg{left:calc(50% + 120px);width:min(900px,calc(100vw - 290px))}}
+dialog.cf{width:min(560px,95vw)}dialog.cf.red{border:1px solid var(--bad)}dialog.cf.red h3{color:var(--bad)}
+.cf .bd{padding:14px 20px}.cf table td{padding:8px 0}.cf td.o{color:var(--mute);text-align:right;width:60px}.cf td.a{text-align:center;width:28px;color:var(--mute)}
+.cf td.n{font-weight:700;width:52px;color:#3fb26b}.cf td.n.off{color:var(--mute)}.cf .hint{margin-top:10px;font-size:12.5px;color:var(--mute)}
+.cf .ft{display:flex;justify-content:flex-end;gap:10px;padding:14px 20px;background:var(--soft)}
+.cf .rad{display:flex;flex-direction:column;gap:8px;margin:6px 0 12px}
+.cf .rad label{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:13.5px;color:var(--ink);flex-direction:row}
+.cf .rad label small{display:block;color:var(--mute)}
+.cf .cmd{display:flex;align-items:center;font-family:ui-monospace,Menlo,monospace;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 6px 6px 12px;color:var(--acc);font-size:13px}
+.cf .cmd span{flex:1}
+button.danger{background:var(--bad);color:#fff;border-color:var(--bad)}button.danger:hover{color:#fff;filter:brightness(1.08)}
+/* Info */
+#info .kv{grid-template-columns:150px 1fr}#info h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:16px 0 6px}
+#info code{word-break:break-all}
+/* Web-Konsole */
+#con{position:fixed;left:16px;right:16px;bottom:16px;height:min(500px,70vh);background:#14171b;border:1px solid var(--line);border-radius:12px;
+ box-shadow:0 14px 36px var(--shadow);display:none;flex-direction:column;overflow:hidden;z-index:45}
+@media(min-width:1200px){body:not(.simple) #con{left:244px}}
+#con.open{display:flex}#con.max{top:72px;height:auto}#con.min{height:44px}
+#con .hd{height:44px;flex:none;display:flex;align-items:center;gap:10px;padding:0 10px 0 14px;background:var(--card);border-bottom:1px solid var(--line);font-size:13px;color:var(--ink)}
+#con .hd .st{color:#56c271;font-size:12px}#con .hd .m{color:var(--mute);font-size:12px}#con .hd .sp{flex:1}
+#con .hd button{border:0;background:none;color:var(--mute);padding:4px 7px}#con .hd button:hover{color:var(--ink)}
+#con-out{margin:0;padding:12px 16px;flex:1;overflow:auto;font:13px/1.45 ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;color:#d6dde6;white-space:pre-wrap;word-break:break-word;background:#14171b;border-radius:0;max-height:none}
+#con-out .logo{line-height:1.0;white-space:pre;font-family:"DejaVu Sans Mono",Menlo,Consolas,monospace}
+#con .in{display:flex;align-items:center;gap:8px;padding:8px 16px 12px;font:13px ui-monospace,Menlo,Consolas,monospace;background:#14171b}
+#con .in .p{color:#4fd1bf;white-space:nowrap}#con .in input{flex:1;background:transparent;border:0;color:#e8ebf0;font:inherit;padding:2px 0;outline:none}
+#con-auth{padding:18px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:#d6dde6;font-size:13px}
+#con-auth input{background:#0f1318;color:#e8ebf0;border:1px solid #4a525d}
+.logbox{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.logbox table{margin:0}.logbox thead th{position:sticky;top:0;background:var(--card);z-index:1}
+.logbox tr.lrow{cursor:pointer}.logbox tr.lrow:hover td{background:var(--soft)}
+.logbox tr.lrow td:first-child::before{content:"▸";color:var(--mute);margin-right:6px;display:inline-block;transition:transform .15s}
+.logbox tr.lrow.open td:first-child::before{transform:rotate(90deg)}
+.logbox tr.ldet td{background:var(--soft);font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word}
+.logbox .lsum{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logmore{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:8px;font-size:12.5px;color:var(--mute)}
+#logs{max-height:520px}
+#side .chv{display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;cursor:pointer;flex:none;margin-left:-4px}
+#side .chv::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(-45deg);transition:transform .15s;display:inline-block}
+#side details[open]>summary .chv::before{transform:rotate(45deg)}
+#side summary::before{display:none!important}
 </style></head><body>
 <header><h1>{{brand}}</h1><span class="chip" id="svc-chip">…</span><span class="chip q" id="q-chip" style="display:none"></span>
  <button class="chip upd" id="upd-chip" style="display:none" onclick="openUpdate()"></button>
- <div class="right"><button class="mode" id="b-mode" onclick="toggleMode()" title="Einfache oder erweiterte Ansicht"></button>
+ <div class="right"><button class="hb" id="b-con" title="LinPrint-Konsole" onclick="conToggle()" style="display:none">&gt;_</button>
+  <button class="hb" id="b-bell" title="Meldungen" onclick="ntToggle()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="n" id="nt-n" hidden></span><span class="d" id="nt-d" hidden></span></button>
+  <span class="seg"><span data-t="view_lbl">Ansicht:</span><span class="sw2" id="b-mode"><button data-m="simple">Vereinfacht</button><button data-m="advanced">Erweitert</button></span></span>
   <details class="menu um" id="u-menu"><summary title="Konto, Sprache, Darstellung"><i data-ic="user"></i><span id="u-name">Menü</span><i data-ic="chev"></i></summary>
    <div class="pop">
     <button id="b-acc" onclick="closeMenus();openAccount()"><i data-ic="key"></i><span>Konto &amp; Passwort</span></button>
     <label class="mi"><i data-ic="globe"></i><span>Sprache</span><select id="b-lang" onchange="setLang(this.value)"></select></label>
-    <button id="b-theme" onclick="cycleTheme()" title="Darstellung: automatisch / hell / dunkel"></button>
+    <button id="b-theme" onclick="cycleTheme()" title="Darstellung: grau / dunkel / hell / automatisch"></button>
     <hr><button id="b-out" onclick="location='/logout'"><i data-ic="logout"></i><span>Abmelden</span></button>
    </div></details></div></header>
 <nav id="side" aria-label="Navigation"></nav>
@@ -4911,11 +5150,31 @@ header .mode{font-weight:600}
  <section class="card adv" id="doc-card"><h2><span data-t="diag">Diagnose</span><span class="sp"></span><button onclick="loadDoctor()" data-t="run">Prüfen</button></h2><div id="doc"><p class="empty">–</p></div></section>
  <section class="card adv" id="audit-card"><h2><span>Logs</span><span class="sp"></span>
   <span class="btns"><button class="af pri" data-c="">Alle</button><button class="af" data-c="print">Drucker</button><button class="af" data-c="admin">Admin</button></span>
-  <button onclick="loadAudit()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
-  <p class="hint">Druckaufträge und Admin-Änderungen (letzte 100) – nur Metadaten, nie Druckinhalte oder Passwörter.</p><div id="audit"></div></section>
- <section class="card adv" id="log-card"><h2>Systemlog <span class="sp"></span><button onclick="loadLogs()" data-t="reload">Neu laden</button></h2><pre id="logs"></pre></section>
+  <button onclick="loadAudit()" title="Aktualisieren"><i data-ic="refresh"></i></button>
+  <button onclick="location='/ui/api/audit/export'+(AUD?'?category='+AUD:'')" title="Als CSV-Datei exportieren (Excel)"><i data-ic="download"></i> Exportieren</button></h2>
+  <p class="hint">Druckaufträge und Admin-Änderungen – nur Metadaten, nie Druckinhalte oder Passwörter. Zeile anklicken für alle Details.</p>
+  <div id="audit" class="logbox"></div><div class="logmore" id="audit-more"></div></section>
+ <section class="card adv" id="log-card"><h2>Systemlog <span class="sp"></span><button onclick="loadLogs()" data-t="reload">Neu laden</button>
+  <button onclick="location='/ui/api/logs/export'" title="Ganzes Systemlog als Datei herunterladen"><i data-ic="download"></i> Exportieren</button></h2>
+  <pre id="logs"></pre><div class="logmore" id="logs-more"></div></section>
+ <section class="card adv" id="fx-card"><h2>Funktionen</h2><p class="hint">Was auf diesem Gerät aktiv ist. Änderungen werden gesammelt und gemeinsam bestätigt.</p><div id="fx"></div></section>
+ <section class="card adv" id="spg-card"><h2>Statusseite: Support &amp; Hinweis</h2><p class="hint">Erscheint auf der Statusseite (ohne Login) und unter dem Login. Für alle Pis gleich: per RMM mit <code>sudo linprint config set status.support_phone …</code> verteilen.</p>
+  <div class="form" style="padding:0;max-height:none"><div class="two"><label>Name des Supports<input id="sp-support_name" placeholder="IT-Support Muster AG"></label><label>Telefon<input id="sp-support_phone" placeholder="044 123 45 67"></label></div>
+  <div class="two"><label>E-Mail<input id="sp-support_email"></label><label>Erreichbarkeit<input id="sp-support_hours" placeholder="Mo–Fr 8–17 Uhr"></label></div>
+  <div class="two"><label>Text Fernwartungs-Knopf<input id="sp-remote_label"></label><label>Fernwartungs-Link (https://)<input id="sp-remote_url" placeholder="https://get.teamviewer.com/…"></label></div>
+  <div class="two"><label>Hinweistext<input id="sp-notice_text" placeholder="z.B. Wartung am 20.12. von 12–13 Uhr"></label><label>Hinweis anzeigen bis<input id="sp-notice_until" type="date"></label></div>
+  <label class="chk"><input type="checkbox" id="sp-show_author"> Entwickler unten auf der Statusseite anzeigen</label>
+  <div><button class="pri" onclick="spgSave()">Speichern …</button></div></div></section>
+ <section class="card adv" id="info-card"><h2>Info</h2><div id="info"><p class="empty">…</p></div></section>
 </main>
-<footer>LinPrint <span id="ver"></span> · by adrithekid</footer>
+<div id="nt"></div>
+<div id="chg"><b id="chg-n"></b><span class="lst" id="chg-l"></span><span class="sp"></span><button onclick="fxDiscard()">Verwerfen</button><button class="pri" onclick="fxConfirm()">Übernehmen …</button></div>
+<dialog id="cf-dlg" class="cf"></dialog>
+<div id="con"><div class="hd"><span style="font:700 13px ui-monospace,monospace;color:#4fd1bf">&gt;_</span><b>LinPrint-Konsole</b><span class="st">● verbunden</span><span class="m">schliesst nach 10 Min. ohne Eingabe</span><span class="sp"></span>
+ <button title="Minimieren" onclick="$('con').classList.toggle('min');$('con').classList.remove('max')">▁</button><button title="Maximieren" onclick="$('con').classList.toggle('max');$('con').classList.remove('min')">▢</button><button title="Ausblenden (mit exit beenden)" onclick="conToggle()">×</button></div>
+ <div id="con-auth"><span>Passwort zum Öffnen der Konsole:</span><input type="password" id="con-pw" autocomplete="current-password"><button class="pri" onclick="conOpen($('con-pw').value)">Öffnen</button></div>
+ <pre id="con-out"></pre><div class="in" id="con-in-row"><span class="p" id="con-p"></span><input id="con-in" autocomplete="off" spellcheck="false" aria-label="Befehl"></div></div>
+<footer>LinPrint <span id="ver"></span> · by Adrian Meier</footer>
 
 <dialog id="dlg"><form method="dialog" onsubmit="return false">
  <h3 id="dlg-title">Drucker hinzufügen</h3>
@@ -4983,7 +5242,7 @@ header .mode{font-weight:600}
 const ILLU=""" + json.dumps(ILLU) + r""";""" + AMPEL_JS + r"""
 let L={},S=null,D=null,pollT=null,RES=[],ST=null;const $=id=>document.getElementById(id);const dlg=$("dlg"),zdlg=$("zdlg"),adlg=$("adlg"),sdlg=$("sdlg");
 const pdlg=$("pdlg");let USB=null;
-const IC={user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+const IC={download:'<path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
  chev:'<path d="M6 9l6 6 6-6"/>',key:'<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>',
  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>',
  logout:'<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4"/><path d="M10 17l-5-5 5-5M5 12h11"/>',
@@ -5025,9 +5284,9 @@ async function tabStatus(){if(!S)return;const ps=[...(S.raw||[]),...(S.system||[
  const vb=(FAV.match(/viewBox="([^"]+)"/)||[,"0 0 64 64"])[1].split(/\s+/).map(Number),w=vb[2]||64,h=vb[3]||64,r=w*.21;
  const dot=`<circle cx="${vb[0]+w-r}" cy="${vb[1]+h-r}" r="${r}" fill="${lvl==="bad"?"#dc2626":"#f59e0b"}" stroke="#fff" stroke-width="${w*.05}"/>`;
  link.href="data:image/svg+xml,"+encodeURIComponent(FAV.replace(/<\/svg>\s*$/,dot+"</svg>"))}
-const THEMES={auto:["auto","Darstellung: Automatisch"],light:["sun","Darstellung: Hell"],dark:["moon","Darstellung: Dunkel"]};
-function showTheme(){const t=THEMES[document.documentElement.dataset.theme]||THEMES.auto;$("b-theme").innerHTML=ic(t[0])+`<span>${esc(T(t[1]))}</span>`}
-function cycleTheme(){const k=Object.keys(THEMES),c=document.documentElement.dataset.theme||"auto",n=k[(k.indexOf(c)+1)%k.length];
+const THEMES={gray:["gray","Darstellung: Grau"],dark:["moon","Darstellung: Dunkel"],light:["sun","Darstellung: Hell"],auto:["auto","Darstellung: Automatisch"]};
+function showTheme(){const t=THEMES[document.documentElement.dataset.theme]||THEMES.gray;$("b-theme").innerHTML=ic(t[0])+`<span>${esc(T(t[1]))}</span>`}
+function cycleTheme(){const k=Object.keys(THEMES),c=document.documentElement.dataset.theme||"gray",n=k[(k.indexOf(c)+1)%k.length];
  document.documentElement.dataset.theme=n;try{localStorage.setItem("lp-theme",n)}catch(e){}showTheme()}
 const fmtLen=cm=>cm==null?"–":cm>=100000?(cm/100000).toFixed(2)+" km":(cm/100).toFixed(1)+" m";
 const ago=s=>s>=60?Math.floor(s/60)+" Min":s+" s";
@@ -5094,7 +5353,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
   trTree(document.body);document.title=T("LinPrint – Druckerverwaltung")}
  applyLang();
  $("u-name").textContent=S.login?S.user:T("Menü");$("b-acc").style.display=$("b-out").style.display=S.login?"":"none";
- tabStatus();catInfo();$("ver").textContent="v"+S.version;
+ tabStatus();catInfo();$("ver").textContent="v"+S.version;if(typeof ui202==="function")ui202();
  const sv=S.service,on=sv.active==="active";$("svc-chip").textContent=on?"Dienst aktiv":(sv.active==="unbekannt"?"Dienst ohne Autostart":"Dienst: "+sv.active);$("svc-chip").title=sv.active==="unbekannt"?"LinPrint läuft, aber nicht als systemd-Dienst – Autostart einrichten: sudo linprint service install":"";$("svc-chip").className="chip "+(on?"ok":(sv.active==="unbekannt"?"":"bad"));
  const qn=S.queue.length;$("q-chip").style.display=$("q-card").style.display=qn?"":"none";$("q-chip").textContent=qn+" wartend";$("q-count").textContent=qn;
  $("q-hint").textContent=`Drucker nicht erreichbar – LinPrint sendet automatisch erneut. Aufträge älter als ${S.queue_max} Min. werden verworfen. Inhalte liegen nur im Arbeitsspeicher.`;
@@ -5151,8 +5410,9 @@ function autoMode(){const n=S?S.raw.length:0,dv=(S&&S.default_view)||"auto";retu
 function getMode(){let m="",at="";try{m=localStorage.getItem("lp-mode")||"";at=localStorage.getItem("lp-mode-n")||""}catch(e){}
  const many=S&&S.raw.length>1;if(m&&at!==""&&(at==="many")!==!!many)m="";return m||autoMode()}
 function showMode(){const simple=getMode()==="simple";document.body.classList.toggle("simple",simple);
- $("b-mode").innerHTML=ic("view")+`<span>${esc(T(simple?"Ansicht: Einfach":"Ansicht: Erweitert"))}</span>`;
- $("b-mode").title=(simple?"Einfach: ein Drucker, nur das Wichtigste":"Erweitert: mehrere Drucker, alle Einstellungen")+" – klicken zum Umschalten"}
+ $("b-mode").querySelectorAll("button").forEach(b=>{const on=(b.dataset.m==="simple")===simple;b.classList.toggle("on",on);
+  b.textContent=T(b.dataset.m==="simple"?"Vereinfacht":"Erweitert");b.title=T(on?"Aktive Ansicht":(b.dataset.m==="simple"?"Wechseln zur vereinfachten Ansicht":"Wechseln zur erweiterten Ansicht"))});
+ if(typeof pgShow==="function")setTimeout(()=>pgShow(location.hash.slice(1)||"g0"),0)}
 function toggleMode(){const n=getMode()==="simple"?"advanced":"simple";try{localStorage.setItem("lp-mode",n);localStorage.setItem("lp-mode-n",S&&S.raw.length>1?"many":"one")}catch(e){}showMode();if(n==="advanced"){loadStats().catch(()=>{});loadAudit().catch(()=>{});loadLogs()}}
 function hintFor(p){const t=(p.status_text||"")+" "+(p.status||"");
  if(p.status==="Available")return["","Alles in Ordnung."];
@@ -5270,18 +5530,28 @@ function goSearch(){try{localStorage.setItem("lp-mode","advanced")}catch(e){}sho
 const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,action:a});toast(a==="calibrate"?"Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor":"Fortgesetzt")});
 // ---- Audit-Log ----
 let AUD="";
-const AUD_TXT={PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
+const AUD_TXT={LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
  PRINTER_UPDATED:"Drucker geändert",STATION_SAVED:"Arbeitsplatz gespeichert",STATION_DELETED:"Arbeitsplatz entfernt",SETTINGS_CHANGED:"Einstellung geändert",
  QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert"};
 function audDetails(e){const d=e.details||{};if(e.category==="PRINT")
   return [d.printer,d.format&&d.format.toUpperCase(),d.copies&&d.copies+"×",d.station,d.warning,d.error].filter(Boolean).map(esc).join(" · ");
  return Object.entries(d).filter(([k])=>k!=="path").map(([k,v])=>`<span class="small">${esc(k)}:</span> ${esc(typeof v==="object"?JSON.stringify(v):v)}`).join(" · ")}
-async function loadAudit(){const r=await api("/ui/api/audit"+(AUD?"?category="+AUD:""));
- document.querySelectorAll(".af").forEach(b=>b.classList.toggle("pri",b.dataset.c===AUD));
- $("audit").innerHTML=r.entries.length?table(r.entries,e=>`<tr><td>${esc(e.created_at.replace("T"," "))}</td><td>${esc(e.username)}</td>
+let AUD_N=25,AUD_E=[];
+async function loadAudit(){const r=await api("/ui/api/audit"+(AUD?"?category="+AUD:""));AUD_E=r.entries||[];
+ document.querySelectorAll(".af").forEach(b=>b.classList.toggle("pri",b.dataset.c===AUD));audRender()}
+function audRender(){const all=AUD_E,show=all.slice(0,AUD_N);
+ $("audit").innerHTML=show.length?`<table><thead><tr><th>${esc(T("Zeit"))}</th><th>${esc(T("Benutzer"))}</th><th>${esc(T("Bereich"))}</th><th>${esc(T("Aktion"))}</th><th>${esc(T("Details"))}</th><th>${esc(T("Status"))}</th></tr></thead><tbody>`+
+  show.map((e,i)=>`<tr class="lrow" data-i="${i}"><td>${esc(e.created_at.replace("T"," "))}</td><td>${esc(e.username)}</td>
   <td><span class="badge ${e.category==="PRINT"?"lab":""}">${e.category==="PRINT"?"Drucker":"Admin"}</span></td><td>${esc(AUD_TXT[e.action]||e.action)}</td>
-  <td class="small">${audDetails(e)}</td><td class="st ${e.status==="SUCCESS"?"ok":"error"}">${e.status==="SUCCESS"?"OK":"Fehler"}</td></tr>`,
-  ["Zeit","Benutzer","Bereich","Aktion","Details","Status"]).replace("<th></th>",""):`<p class="empty">Noch keine Einträge.</p>`}
+  <td class="small lsum">${audDetails(e)}</td><td class="st ${e.status==="SUCCESS"?"ok":"error"}">${e.status==="SUCCESS"?"OK":"Fehler"}</td></tr>`).join("")+`</tbody></table>`
+  :`<p class="empty" style="padding:12px">Noch keine Einträge.</p>`;
+ $("audit-more").innerHTML=all.length?`<span>${esc(T("{0} von {1} Einträgen").replace("{0}",show.length).replace("{1}",all.length))}</span><span>`+
+  (all.length>AUD_N?`<button onclick="AUD_N+=25;audRender()">${esc(T("Weitere 25 anzeigen"))}</button> <button onclick="AUD_N=1e9;audRender()">${esc(T("Alle anzeigen"))}</button>`:"")+
+  (AUD_N>25?` <button onclick="AUD_N=25;audRender();$('audit').scrollTop=0">${esc(T("Nur die letzten 25"))}</button>`:"")+`</span>`:""}
+$("audit").addEventListener("click",e=>{const tr=e.target.closest("tr.lrow");if(!tr)return;const n=tr.nextElementSibling;
+ if(n&&n.classList.contains("ldet")){n.remove();tr.classList.remove("open");return}
+ const en=AUD_E[+tr.dataset.i];let d=en.details;try{if(typeof d==="string")d=JSON.parse(d)}catch(x){}
+ tr.insertAdjacentHTML("afterend",`<tr class="ldet"><td colspan="6">${esc(typeof d==="string"?d:JSON.stringify(d,null,2))}</td></tr>`);tr.classList.add("open")});
 document.addEventListener("click",e=>{const b=e.target.closest(".af");if(b){AUD=b.dataset.c;loadAudit().catch(x=>toast(x.message,false))}});
 // ---- Erneut drucken / Vorschau ----
 const reprint=(id,pr)=>act(async()=>{const r=await api("/ui/api/reprint",{id,printer:pr});toast("Erneut gesendet an "+r.job.printer)});
@@ -5380,8 +5650,9 @@ const NAV=[["Übersicht",[["top-grid","Standarddrucker & Dienst"],["q-card","War
  ["Drucker",[["raw-card","Etikettendrucker"],["search-card","Drucker suchen"],["pv-card","Etikett prüfen"],["sys-card","Büro-/Dokumentdrucker"]]],
  ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["stats-card","Statistik"]]],
  ["Praxis",[["px-card","Praxis-Stammdaten"]]],
- ["Einstellungen",[["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["brand-card","Personalisieren & Statusseite"],["bk-card","Sicherung"],["upd-card","Update"]]],
- ["Diagnose",[["tls-card","Zertifikat & Browser"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]]];
+ ["Einstellungen",[["fx-card","Funktionen"],["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["brand-card","Personalisieren & Statusseite"],["spg-card","Statusseite: Support & Hinweis"],["bk-card","Sicherung"],["upd-card","Update"]]],
+ ["Diagnose",[["tls-card","Zertifikat & Browser"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]],
+ ["Info",[["info-card","Info"]]]];
 function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
  $("side").innerHTML=NAV.map(([g,items],i)=>`<details data-g="${i}"${closed.includes(i)?"":" open"}><summary>${esc(g)}</summary>${items.map(([id,l])=>`<a href="#${id}" data-id="${id}">${esc(l)}</a>`).join("")}</details>`).join("");
  $("side").addEventListener("toggle",()=>{const c=[...$("side").querySelectorAll("details")].filter(d=>!d.open).map(d=>+d.dataset.g);try{localStorage.setItem("lp-nav",JSON.stringify(c))}catch(e){}},true);
@@ -5482,7 +5753,11 @@ async function doUpdate(ver){const down=ver&&$("v-info")&&$("v-info").querySelec
   if(restarting){const p=Math.min(99,92+Math.floor((Date.now()-t0)/1500));set(p,"Dienst startet neu – bitte warten …")}
   if(Date.now()-t0>180000){set(99,"Der Dienst antwortet nicht – bitte Seite neu laden","bad");return}
   setTimeout(poll,restarting?1500:400)})()}
-async function loadLogs(){const r=await fetch("/ui/api/logs");if(r.status===401)return;const e=$("logs");e.textContent=await r.text();e.scrollTop=e.scrollHeight}
+let LOG_N=25,LOG_L=[];
+async function loadLogs(){const r=await fetch("/ui/api/logs");if(r.status===401)return;LOG_L=(await r.text()).replace(/\n$/,"").split("\n");logRender()}
+function logRender(){const e=$("logs"),n=Math.min(LOG_N,LOG_L.length);e.textContent=LOG_L.slice(-n).join("\n");e.scrollTop=e.scrollHeight;
+ $("logs-more").innerHTML=`<span>${esc(T("Letzte {0} von {1} Zeilen").replace("{0}",n).replace("{1}",LOG_L.length))}</span><span>`+
+  (LOG_L.length>LOG_N?`<button onclick="LOG_N+=100;logRender()">${esc(T("Mehr anzeigen"))}</button>`:"")+(LOG_N>25?` <button onclick="LOG_N=25;logRender()">${esc(T("Nur die letzten 25"))}</button>`:"")+`</span>`}
 async function loadDoctor(){$("doc").innerHTML='<p class="empty">prüfe…</p>';const r=await api("/ui/api/doctor");
  $("doc").innerHTML=`<div class="tw"><table>${r.checks.map(c=>`<tr><td class="st ${c.level}" style="width:28px">${ic(c.level==="ok"?"check":c.level==="warn"?"warn":"x")}</td><td>${esc(c.check)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</table></div>`}
 async function act(fn,okmsg){try{const r=await fn();if(okmsg)toast(okmsg);await load();return r}catch(e){toast(e.message,false)}}
@@ -5562,8 +5837,204 @@ async function submitAdd(){const k=radio("kind"),b=$("f-ok");b.disabled=true;b.t
    usb_id:ADD.usb_id||"",model:ADD.model||"",language:$("f-lang").value,dpi:$("f-dpi").value,set_default:def});toast(`Hinzugefügt (${r.printer.dpi} dpi)`)}
   else{const r=await api("/ui/api/cups/add",{name:$("f-name").value,uri:$("f-uri").value,model:$("f-model").value,description:$("f-desc").value,location:$("f-loc").value,set_default:def});toast("Angelegt als "+r.name)}
   dlg.close();await load();if(D&&D.results.length)poll()}catch(e){toast(e.message,false)}finally{b.disabled=false;b.textContent="Hinzufügen"}}
+/* ================= 2.0.2: Navigation, Glocke, Funktionen, Info, Web-Konsole ================= */
+IC.bell='<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>';
+IC.gray='<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>';
+IC.copy='<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>';
+const SMALL=()=>!matchMedia("(min-width:1200px)").matches;
+/* ---- Ansicht: Vereinfacht | Erweitert ---- */
+$("b-mode").addEventListener("click",e=>{const b=e.target.closest("button");if(b&&!b.classList.contains("on"))toggleMode()});
+/* ---- Seitenmodus (Desktop): links gewählt = rechts angezeigt (Variante A) ---- */
+function pgOn(){return !SMALL()&&!document.body.classList.contains("simple")}
+function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn());if(!pgOn()){if(push&&sel&&$(sel)){catOpenFor($(sel));$(sel).scrollIntoView({behavior:"smooth"})}return}
+ let g=0,id=null;if(sel&&/^g\d+$/.test(sel)){g=+sel.slice(1)}else if(sel&&$(sel)){id=sel;const it=NAV.findIndex(([,items])=>items.some(x=>x[0]===sel));g=it<0?0:it}
+ if(!NAV[g])g=0;
+ document.querySelectorAll("main .cat").forEach(c=>{const on=+c.dataset.g===g;c.classList.toggle("pg-on",on);c.classList.toggle("one",on&&!!id);c.classList.remove("closed")});
+ NAV.forEach(([,items])=>items.forEach(([x])=>{const el=$(x);if(el&&x!=="q-card")el.classList.toggle("pg-hide",!!id&&x!==id&&NAV[g][1].some(y=>y[0]===x))}));
+ document.querySelectorAll("main .cat:not(.pg-on) .pg-hide").forEach(e=>e.classList.remove("pg-hide"));
+ $("side").querySelectorAll("a").forEach(a=>a.classList.toggle("on",a.dataset.id===id));
+ $("side").querySelectorAll("summary").forEach(s=>s.classList.toggle("on",!id&&+s.parentElement.dataset.g===g));
+ const d=$("side").querySelector(`details[data-g="${g}"]`);if(d)d.open=true;
+ const h="#"+(id||"g"+g);if(push&&location.hash!==h)history.pushState(null,"",h);
+ try{localStorage.setItem("lp-page",id||"g"+g)}catch(e){}
+ window.scrollTo(0,0);if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo()}
+$("side").addEventListener("click",e=>{const sm=e.target.closest("summary"),a=e.target.closest("a");
+ if(a&&a.id==="nav-ver"){e.preventDefault();e.stopImmediatePropagation();return pgShow("info-card",true)}
+ if(!pgOn())return;
+ if(sm&&!e.target.closest(".chv")){e.preventDefault();e.stopImmediatePropagation();pgShow("g"+sm.parentElement.dataset.g,true)}
+ else if(a){e.preventDefault();e.stopImmediatePropagation();pgShow(a.dataset.id,true)}},true);
+addEventListener("popstate",()=>pgShow(location.hash.slice(1)||"g0"));
+matchMedia("(min-width:1200px)").addEventListener("change",()=>pgShow(location.hash.slice(1)||"g0"));
+(function(){$("side").querySelectorAll("summary").forEach((s,i)=>{const t=s.textContent;s.innerHTML=`<span class="chv" title="${esc(T("Auf-/zuklappen"))}"></span><span class="sg">${esc(t)}</span><span class="nb" id="nb-${i}"></span>`});
+ $("side").querySelectorAll(".chv").forEach(c=>c.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();const d=c.closest("details");d.open=!d.open},true));
+ const v=document.createElement("a");v.id="nav-ver";v.href="#info-card";v.dataset.id="nav-ver";$("side").appendChild(v);
+ let start=location.hash.slice(1);if(!start){try{start=localStorage.getItem("lp-page")||"g0"}catch(e){start="g0"}}pgShow(start);
+ if(pgOn())setTimeout(()=>window.scrollTo(0,0),50)})();
+const _catInfo=catInfo;catInfo=function(){_catInfo();if(!S)return;NAV.forEach((_,i)=>{const src=$("cat-i-"+i),n=$("nb-"+i);if(!n)return;
+ const cl=src?(src.className.match(/\b(bad|warn)\b/)||[])[1]:"";n.textContent=cl?src.textContent:"";n.className="nb"+(cl?" "+cl:"")})};
+/* ---- Glocke ---- */
+function ntRender(){const L=(S&&S.notices)||[],prob=L.filter(n=>n.level!=="info").length,inf=L.length-prob;
+ $("nt-n").hidden=!prob;$("nt-n").textContent=prob;$("nt-d").hidden=!inf;
+ $("b-bell").title=T("Meldungen")+(L.length?` · ${prob} ${T(prob===1?"Problem":"Probleme")} · ${L.length} ${T("Meldungen gesamt")}`:"");
+ $("b-bell").classList.toggle("on",$("nt").classList.contains("open"));
+ $("nt").innerHTML=`<div class="ph">${esc(T("Meldungen"))} <span>${prob} ${esc(T(prob===1?"Problem":"Probleme"))} · ${inf} ${esc(T(inf===1?"Info":"Infos"))}</span>${L.length?`<button onclick="ntDismiss('',true)">${esc(T("Alle löschen"))}</button>`:""}</div>`+
+  (L.length?L.map(n=>`<div class="it ${n.level}"><div class="ic2"></div><div class="bd"><b>${esc(T(n.title))}</b>${n.text?`<span>${esc(T(n.text))}</span>`:""}${n.link?`<div class="ac"><a onclick='ntGo(${J(n.link)})'>${esc(T("Öffnen"))} →</a></div>`:""}</div><button class="x" title="${esc(T("Löschen"))}" onclick='ntDismiss(${J(n.id)})'>×</button></div>`).join(""):`<p class="empty">${esc(T("Keine Meldungen – alles in Ordnung."))}</p>`)+
+  (prob?`<div class="pf">${esc(T("Gelöschte Probleme erscheinen wieder, wenn sie erneut auftreten."))}</div>`:"")}
+function ntToggle(o){const e=$("nt");e.classList.toggle("open",o===undefined?!e.classList.contains("open"):o);ntRender()}
+function ntGo(id){ntToggle(false);pgShow(id,true)}
+async function ntDismiss(id,all){try{await api("/ui/api/notices/dismiss",{id,all:!!all});await load()}catch(e){toast(e.message,false)}}
+document.addEventListener("click",e=>{if($("nt").classList.contains("open")&&!e.target.closest("#nt,#b-bell"))ntToggle(false)});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("nt").classList.contains("open"))ntToggle(false)});
+/* ---- Bestätigungsfenster ---- */
+function cfOpen(html,red){const d=$("cf-dlg");d.className="cf"+(red?" red":"");d.innerHTML=html;d.showModal();setTimeout(()=>{const c=d.querySelector(".focus");if(c)c.focus()},30);return d}
+function copyTxt(t,btn){const done=()=>{if(btn){const o=btn.innerHTML;btn.innerHTML=esc(T("Kopiert"))+" ✓";btn.classList.add("pri");setTimeout(()=>{btn.innerHTML=o;btn.classList.remove("pri")},1600)}};
+ if(navigator.clipboard&&isSecureContext)navigator.clipboard.writeText(t).then(done).catch(()=>{});else{const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy")}catch(e){}a.remove();done()}}
+/* ---- Funktionen (gesammelte Änderungen, eine Bestätigung) ---- */
+let PEND={},DONE={};
+function fxRender(){if(!S||!S.features)return;let g=null,h="";
+ S.features.forEach(f=>{const on=f.key in PEND?PEND[f.key]:f.on,pend=f.key in PEND;
+  if(f.group!==g){h+=(g?"</div>":"")+`<div class="fx-g"><h3>${esc(T(f.group))}</h3>`;g=f.group}
+  const tag=pend?`<span class="tag pend">${esc(T("ausstehend"))}</span>`:DONE[f.key]?`<span class="tag done">${esc(T("Übernommen"))} ✓</span>`:"";
+  h+=`<div class="fx${pend?" pend":""}"><div class="tx"><b>${esc(T(f.label))}${tag}</b><span>${esc(T(f.desc))}</span></div>
+  <button class="sw${on?" is-on":""}" role="switch" aria-checked="${on}" onclick='fxToggle(${J(f.key)})'><span class="lb">${esc(T(on?"Ein":"Aus"))}</span><span class="tr"></span></button></div>`});
+ $("fx").innerHTML=h+(g?"</div>":"");const n=Object.keys(PEND).length;$("chg").classList.toggle("open",n>0);
+ $("chg-n").textContent=n===1?T("1 Änderung"):T("{0} Änderungen").replace("{0}",n);
+ $("chg-l").textContent=Object.keys(PEND).map(k=>T(S.features.find(f=>f.key===k).label)).join(" · ")}
+function fxToggle(k){const f=S.features.find(x=>x.key===k);if(!f)return;const cur=k in PEND?PEND[k]:f.on;
+ if(k==="web_ui"&&cur)return headlessDlg();
+ if(!cur===f.on)delete PEND[k];else PEND[k]=!cur;fxRender()}
+function fxDiscard(){PEND={};fxRender()}
+function fxConfirm(){const rows=Object.keys(PEND).map(k=>{const f=S.features.find(x=>x.key===k);
+  return `<tr><td>${esc(T(f.label))}</td><td class="o">${esc(T(f.on?"Ein":"Aus"))}</td><td class="a">→</td><td class="n${PEND[k]?"":" off"}">${esc(T(PEND[k]?"Ein":"Aus"))}</td></tr>`}).join("");
+ const notes=[];if(PEND.retry)notes.push(T("Nachdrucken: Aufträge warten höchstens 5 Minuten, ältere werden verworfen."));
+ if(PEND.status_actions)notes.push(T("Testetikett und „Fortsetzen“ sind dann ohne Anmeldung möglich."));
+ if(PEND.web_ui)notes.push(T("Die Weboberfläche wird eingeschaltet, der Dienst startet kurz neu."));
+ cfOpen(`<h3>${esc(T("Änderungen bestätigen"))}</h3><div class="bd"><table>${rows}</table>${notes.length?`<div class="hint">${notes.map(esc).join("<br>")}</div>`:""}</div>
+ <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="pri" onclick="fxApply()">${esc(T("Bestätigen"))}</button></div>`)}
+async function fxApply(changes){const ch=changes||PEND;$("cf-dlg").close();
+ try{const r=await api("/ui/api/features",{changes:ch});DONE={};(r.applied||[]).forEach(a=>DONE[a.key]=1);PEND={};S.features=r.features;fxRender();
+  toast(r.applied&&r.applied.length?T("{0} Änderung(en) übernommen").replace("{0}",r.applied.length):T("Keine Änderung"));
+  setTimeout(()=>{DONE={};fxRender()},4000);load().catch(()=>{})}catch(e){toast(e.message,false)}}
+addEventListener("beforeunload",e=>{if(Object.keys(PEND).length){e.preventDefault();e.returnValue=""}});
+/* ---- Headless-Warnung ---- */
+function headlessDlg(){const n=S.net||{},http=String(n.http_enabled)==="true",https=String(n.https_enabled)!=="false";
+ const wp=[http?n.web_port_http:null,https?n.web_port_https:null].filter(Boolean).join("/"),ap=[http?n.api_port_http:null,https?n.api_port_https:null].filter(Boolean).join("/");
+ const run=["Druck-API (Befundportal)"];(S.features||[]).forEach(f=>{if(f.on&&/^(rmm_|kuma)/.test(f.key))run.push(f.label)});
+ cfOpen(`<h3>⚠ ${esc(T("Weboberfläche ausschalten (Headless)"))}</h3><div class="bd">
+ <p style="margin-top:0">${esc(T("Danach ist LinPrint nur noch über die Shell bedienbar (SSH oder RMM)."))}</p>
+ <p class="small"><b>${esc(T("Läuft weiter"))}:</b> ${run.map(x=>"✓ "+esc(T(x))).join(" &nbsp; ")}</p>
+ <b>${esc(T("Statusseite"))}</b><div class="rad">
+ <label><input type="radio" name="hl" value="off" checked><span><b>${esc(T("Auch ausschalten (strikt headless) – empfohlen"))}</b><small>${esc(T("Ports {0} geschlossen · offen bleibt nur die Druck-API {1}").replace("{0}",wp).replace("{1}",ap))}</small></span></label>
+ <label><input type="radio" name="hl" value="status"><span><b>${esc(T("Weiter anzeigen (nur Status)"))}</b><small>${esc(T("{0} bleibt offen, aber nur für /status · Login und Verwaltung sind weg").replace("{0}",wp))}</small></span></label></div>
+ <b>${esc(T("So schalten Sie sie wieder ein"))}</b><div class="cmd" style="margin-top:6px"><span>sudo linprint web on</span><button onclick="copyTxt('sudo linprint web on',this)">${ic("copy")} ${esc(T("Kopieren"))}</button></div>
+ <p class="small">${esc(T("Notausgang ohne Shell: leere Datei linprint-web-an auf die Boot-Partition legen (SD-Karte oder SSD; am Windows-PC als Laufwerk „bootfs“ sichtbar) und neu starten. Die Datei wird danach automatisch gelöscht."))}</p>
+ <label style="display:flex;flex-direction:row;align-items:center;gap:10px;color:var(--ink)">${esc(T("Zum Bestätigen headless eintippen:"))}<input id="hl-in" autocomplete="off" style="flex:1;font-family:ui-monospace,monospace" oninput="$('hl-ok').disabled=this.value.trim().toLowerCase()!=='headless'"></label></div>
+ <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="danger" id="hl-ok" disabled onclick="headlessGo()">${esc(T("Ausschalten"))}</button></div>`,true)}
+async function headlessGo(){const keep=(document.querySelector('input[name=hl]:checked')||{}).value==="status";
+ try{await api("/ui/api/features",{changes:{web_ui:{on:false,keep_status:keep}}});$("cf-dlg").close();
+  document.body.innerHTML=`<div style="max-width:620px;margin:12vh auto;padding:24px;font:15px system-ui;color:var(--ink)"><h2>${esc(T("Weboberfläche ist aus"))}</h2>
+  <p>${esc(T("LinPrint druckt weiter. Wieder einschalten per SSH oder RMM:"))}</p><pre style="background:#14171b;color:#4fd1bf;padding:12px;border-radius:8px">sudo linprint web on</pre></div>`}catch(e){toast(e.message,false)}}
+/* ---- Statusseite: Support & Hinweis ---- */
+const SPG=["support_name","support_phone","support_email","support_hours","remote_label","remote_url","notice_text","notice_until"];
+function spgFill(){if(!S||!S.status_cfg||document.activeElement.closest("#spg-card"))return;SPG.forEach(k=>{const e=$("sp-"+k);if(e)e.value=S.status_cfg[k]||""});$("sp-show_author").checked=String(S.status_cfg.show_author)!=="false"}
+function spgSave(){const ch=[],d={};SPG.forEach(k=>{const v=$("sp-"+k).value.trim();if(v!==(S.status_cfg[k]||"")){ch.push([k,S.status_cfg[k]||"–",v||"–"]);d[k]=v}});
+ const sa=$("sp-show_author").checked;if(sa!==(String(S.status_cfg.show_author)!=="false")){ch.push(["show_author",sa?"Aus":"Ein",sa?"Ein":"Aus"]);d.show_author=sa}
+ if(!ch.length)return toast(T("Keine Änderung"));
+ const lab=k=>T({support_name:"Name des Supports",support_phone:"Telefon",support_email:"E-Mail",support_hours:"Erreichbarkeit",remote_label:"Text Fernwartungs-Knopf",remote_url:"Fernwartungs-Link",notice_text:"Hinweistext",notice_until:"Hinweis bis",show_author:"Entwickler unten anzeigen"}[k]);
+ cfOpen(`<h3>${esc(T("Änderungen bestätigen"))}</h3><div class="bd"><table>${ch.map(([k,a,b])=>`<tr><td>${esc(lab(k))}</td><td class="o" style="width:auto">${esc(a)}</td><td class="a">→</td><td class="n" style="width:auto">${esc(b)}</td></tr>`).join("")}</table></div>
+ <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="pri" id="sp-ok">${esc(T("Bestätigen"))}</button></div>`);
+ $("sp-ok").onclick=async()=>{$("cf-dlg").close();try{await api("/ui/api/statuspage",d);toast(T("Gespeichert"));await load();spgFill()}catch(e){toast(e.message,false)}}}
+/* ---- Info ---- */
+let INFO=null;
+async function loadInfo(){try{INFO=await api("/ui/api/info");const d=INFO,u=d.uptime||0,kv=(a)=>`<div class="kv">${a.map(([k,v])=>`<span>${esc(T(k))}</span><span>${v}</span>`).join("")}</div>`;
+ $("info").innerHTML=`<h3>LinPrint</h3>`+kv([["Version",esc(d.version)],["Update-Kanal",esc(T(d.channel==="test"?"Test":"Stabil"))],
+   ["Update",d.update.available?`<a onclick="pgShow('upd-card',true)" style="color:var(--acc);cursor:pointer">${esc(d.update.latest)} ${esc(T("verfügbar"))}</a>`:esc(T("aktuell"))]])+
+  `<h3>${esc(T("Gerät"))}</h3>`+kv([["Modell",esc(d.model)],["System",esc(d.os)+` <span class="small">Kernel ${esc(d.kernel)} · Python ${esc(d.python)}</span>`],
+   ["Speicher",esc(d.storage)+(d.disk&&d.disk.total_gb?` · ${d.disk.free_gb} ${esc(T("von"))} ${d.disk.total_gb} GB ${esc(T("frei"))}`:"")],["Arbeitsspeicher",`${d.mem_mb} MB (${d.mem_free_mb} MB ${esc(T("frei"))})`],
+   ["Hostname",esc(d.hostname)],["IP",esc((d.ips||[]).join(", ")||"–")],["MAC",esc(d.mac||"–")],["Laufzeit",`${Math.floor(u/86400)} ${esc(T("Tage"))} ${Math.floor(u%86400/3600)} ${esc(T("Std."))}`]])+
+  `<h3>${esc(T("Sicherheit"))}</h3>`+kv([["Zertifikat gültig bis",esc(d.cert.expires||"–")],["Fingerabdruck",`<code>${esc(d.cert.fingerprint||"–")}</code>`],["Gehärteter Modus",esc(T(d.hardened?"ja":"nein"))]])+
+  `<h3>${esc(T("Über"))}</h3>`+kv([["Entwickelt von",esc(d.author)],["GitHub",`<a href="https://github.com/${esc(d.repo)}" target="_blank" rel="noopener" style="color:var(--acc)">github.com/${esc(d.repo)}</a>`]].concat(
+   d.support.support_name||d.support.support_phone?[["Support",esc([d.support.support_name,d.support.support_phone,d.support.support_email].filter(Boolean).join(" · "))]]:[]))+
+  `<p style="margin-top:16px"><button onclick="copyTxt(infoText(),this)">${ic("copy")} ${esc(T("Infos kopieren"))}</button></p>`}catch(e){$("info").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+function infoText(){const d=INFO;if(!d)return"";const u=d.uptime||0;return [`LinPrint ${d.version} (${d.channel})${d.update.available?" · Update "+d.update.latest+" verfügbar":" · aktuell"}`,
+ `Gerät: ${d.model}`,`System: ${d.os} · Kernel ${d.kernel} · Python ${d.python}`,`Speicher: ${d.storage} · RAM ${d.mem_mb} MB`,
+ `Netzwerk: ${d.hostname} · ${(d.ips||[]).join(", ")} · MAC ${d.mac||"–"}`,`Laufzeit: ${Math.floor(u/86400)} Tage ${Math.floor(u%86400/3600)} Std.`,
+ `Zertifikat: gültig bis ${d.cert.expires||"–"} · SHA-256 ${d.cert.fingerprint||"–"}`,`Gehärtet: ${d.hardened?"ja":"nein"} · Weboberfläche: ${d.web_mode}`,`Entwickelt von ${d.author}`].join("\n")}
+/* ---- Web-Konsole ---- */
+const CON={open:false,ok:false,job:null,pos:0,raw:"",el:null,hist:[],hi:-1,timer:null};
+const A16=["#1b1f24","#ff7b72","#56c271","#e3b341","#58a6ff","#d2a8ff","#4fd1bf","#d6dde6"],A16B=["#6e7681","#ffa198","#7ee787","#f2cc60","#79c0ff","#e2c5ff","#76e3ea","#ffffff"];
+function x256(n){if(n<8)return A16[n];if(n<16)return A16B[n-8];if(n>=232){const v=8+(n-232)*10;return`rgb(${v},${v},${v})`}n-=16;const c=[0,95,135,175,215,255];return`rgb(${c[Math.floor(n/36)]},${c[Math.floor(n/6)%6]},${c[n%6]})`}
+function ansi(s){s=s.replace(/\r\n/g,"\n").split("\n").map(l=>l.includes("\r")?l.slice(l.lastIndexOf("\r")+1):l).join("\n");
+ let out="",st={},last=0,m;const re=/\x1b\[([\d;?]*)([A-Za-z])/g;
+ const flush=t=>{if(!t)return;const css=(st.c?`color:${st.c};`:"")+(st.b?"font-weight:700;":"")+(st.d?"opacity:.65;":"");out+=css?`<span style="${css}">${esc(t)}</span>`:esc(t)};
+ while((m=re.exec(s))){flush(s.slice(last,m.index));last=re.lastIndex;if(m[2]!=="m")continue;const p=(m[1]||"0").split(";").map(Number);
+  for(let i=0;i<p.length;i++){const v=p[i];if(v===0)st={};else if(v===1)st.b=1;else if(v===2)st.d=1;else if(v===22){st.b=0;st.d=0}else if(v===39)st.c=0;
+   else if(v>=30&&v<=37)st.c=A16[v-30];else if(v>=90&&v<=97)st.c=A16B[v-90];else if(v===38&&p[i+1]===5){st.c=x256(p[i+2]);i+=2}}}
+ flush(s.slice(last));return out}
+const CMDS=["status","info","doctor","printer","printers","ping","last","queue","station","stats","top","most","analyse","zebra","net","ifconfig","port","show","cert",
+ "config","feature","web","update","rollback","downgrade","backup","alerts","discover","probe","default","test","capture","praxis","version","help","clear","exit"];
+const SUBS={printer:["info","ping","test","web"],zebra:["status","info","calibrate","feed","config","pause","resume","cancel"],config:["get","set","list"],
+ feature:["on","off"],web:["on","off","status"],cert:["status","renew"],update:["--check","--list","--version","--yes"],backup:["list","restore"]};
+function conOut(h){const o=$("con-out");o.insertAdjacentHTML("beforeend",h);o.scrollTop=o.scrollHeight}
+function conPrompt(){return`<span style="color:#4fd1bf">linprint (${esc((S&&S.user&&S.user!=="-")?S.user:"admin")}) ❯</span> `}
+function conToggle(){if(!S||!S.web_console)return toast(T("Web-Konsole ist ausgeschaltet"),false);CON.open=!CON.open;$("con").classList.toggle("open",CON.open);$("b-con").classList.toggle("on",CON.open);
+ if(CON.open){if(!CON.ok)conAuth();else $("con-in").focus()}}
+function conAuth(){$("con-auth").style.display="flex";$("con-in-row").style.display="none";$("con-out").style.display="none";
+ if(!S.login){conOpen("");return}$("con-pw").value="";setTimeout(()=>$("con-pw").focus(),30)}
+async function conOpen(pw){try{await api("/ui/api/console/open",{password:pw});CON.ok=true;$("con-auth").style.display="none";$("con-out").style.display="";$("con-in-row").style.display="flex";
+ $("con-out").innerHTML="";const b=await api("/ui/api/console/banner"),wide=$("con").clientWidth>820;
+ conOut(`<div class="logo">${ansi((wide?b.wide:b.narrow).join("\n"))}</div>\n${ansi(b.summary.join("\n"))}\n\n`);
+ let first=true;try{first=!localStorage.getItem("lp-con-hint");localStorage.setItem("lp-con-hint","1")}catch(e){}
+ conOut(`<span style="color:#8d97a8">${esc(T(first?"↑/↓ Verlauf · Tab ergänzt · clear leert · help zeigt alle Befehle · exit beendet":"„help“ zeigt alle Befehle · „exit“ beendet die Konsole"))}</span>\n\n`);
+ $("con-in").focus()}catch(e){toast(e.message,false);$("con-pw").select()}}
+async function conExit(){if(CON.job)await conCancel();try{await api("/ui/api/console/exit",{})}catch(e){}CON.ok=false;CON.open=false;CON.hist=[];
+ $("con").classList.remove("open","max","min");$("b-con").classList.remove("on");$("con-out").innerHTML="";toast(T("LinPrint-Konsole beendet"))}
+async function conRun(line){const t=line.trim();conOut(conPrompt()+esc(line)+"\n");if(!t)return;CON.hist.push(t);CON.hi=CON.hist.length;
+ if(t==="exit"||t==="quit")return conExit();if(t==="clear"){$("con-out").innerHTML="";return}
+ if(t==="banner"){try{const b=await api("/ui/api/console/banner");conOut(`<div class="logo">${ansi(b.wide.join("\n"))}</div>\n`)}catch(e){}return}
+ try{const r=await api("/ui/api/console/run",{cmd:t});if(!r.job)return;CON.job=r.job;CON.pos=0;CON.raw="";
+  CON.el=document.createElement("span");$("con-out").appendChild(CON.el);conPoll()}catch(e){conOut(`<span style="color:#ff7b72">✗ ${esc(e.message)}</span>\n`);if(/abgelaufen|nicht geöffnet/.test(e.message)){CON.ok=false;conAuth()}}}
+async function conPoll(){if(!CON.job)return;try{const r=await api(`/ui/api/console/poll?job=${CON.job}&pos=${CON.pos}`);
+  if(r.out){CON.raw+=r.out;CON.pos=r.pos;CON.el.innerHTML=ansi(CON.raw);$("con-out").scrollTop=$("con-out").scrollHeight}
+  if(r.done){if(CON.raw&&!CON.raw.endsWith("\n"))conOut("\n");CON.job=null;$("con-p").innerHTML=conPrompt();return}
+  $("con-p").innerHTML="";CON.timer=setTimeout(conPoll,300)}catch(e){CON.job=null;conOut(`<span style="color:#ff7b72">✗ ${esc(e.message)}</span>\n`)}}
+async function conCancel(){if(!CON.job)return;clearTimeout(CON.timer);const j=CON.job;try{await api("/ui/api/console/cancel",{job:j})}catch(e){}conOut("^C\n");setTimeout(conPoll,600)}
+function conComplete(inp){const v=inp.value,parts=v.split(/\s+/);let opts;
+ if(parts.length<=1)opts=CMDS.filter(c=>c.startsWith(parts[0]));else opts=(SUBS[parts[0]]||[]).filter(c=>c.startsWith(parts[parts.length-1]));
+ if(opts.length===1){parts[parts.length-1]=opts[0];inp.value=parts.join(" ")+" "}else if(opts.length>1){conOut(conPrompt()+esc(v)+"\n  "+opts.map(esc).join("  ")+"\n")}}
+$("con-in").addEventListener("keydown",e=>{const i=e.target;
+ if(e.key==="Enter"){e.preventDefault();const v=i.value;i.value="";if(CON.job){conOut(esc(v)+"\n");api("/ui/api/console/input",{job:CON.job,text:v}).catch(()=>{});return}conRun(v);return}
+ if(e.key==="c"&&e.ctrlKey){e.preventDefault();if(CON.job)conCancel();else{conOut(conPrompt()+esc(i.value)+"^C\n");i.value=""}return}
+ if(e.key==="l"&&e.ctrlKey){e.preventDefault();$("con-out").innerHTML="";return}
+ if(e.key==="d"&&e.ctrlKey){e.preventDefault();conExit();return}
+ if(e.key==="Tab"){e.preventDefault();if(!CON.job)conComplete(i);return}
+ if(e.key==="ArrowUp"&&CON.hist.length){e.preventDefault();CON.hi=Math.max(0,CON.hi-1);i.value=CON.hist[CON.hi]||""}
+ if(e.key==="ArrowDown"&&CON.hist.length){e.preventDefault();CON.hi=Math.min(CON.hist.length,CON.hi+1);i.value=CON.hist[CON.hi]||""}});
+$("con-pw").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();conOpen($("con-pw").value)}});
+$("con-out").addEventListener("click",()=>{if(!getSelection().toString())$("con-in").focus()});
+
+/* ---- Nach einem Update: Fenster „Was ist neu“ mit „Seite neu laden“ ---- */
+let V_PAGE=null,WN_SHOWN=false;
+function whatsNew(){if(!S||WN_SHOWN)return;if(V_PAGE===null)V_PAGE=S.version;
+ let seen=null;try{seen=localStorage.getItem("lp-seen-ver")}catch(e){}
+ const stale=S.version!==V_PAGE,fresh=seen&&seen!==S.version;
+ if(!seen){try{localStorage.setItem("lp-seen-ver",S.version)}catch(e){}if(!stale)return}
+ if(!stale&&!fresh)return;WN_SHOWN=true;const from=stale?V_PAGE:seen;
+ const items=(S.whats_new||[]).map(x=>`<li>${esc(T(x))}</li>`).join("");
+ cfOpen(`<h3>${esc(T("LinPrint wurde aktualisiert"))}</h3><div class="bd"><p style="margin-top:0"><b>${esc(from)} → ${esc(S.version)}</b></p>
+ ${items?`<b>${esc(T("Das ist neu"))}</b><ul style="margin:6px 0 12px;padding-left:20px;line-height:1.6">${items}</ul>`:""}
+ <p class="small">${esc(T("Grösse"))}: ${esc(T("Programm"))} ${S.sizes&&S.sizes.program_kb||"–"} KB · ${esc(T("Einstellungen, Drucker und Daten bleiben erhalten."))}</p>
+ ${stale?`<p class="small" style="color:var(--warnink,var(--warn))">${esc(T("Diese Seite zeigt noch die alte Version. Bitte neu laden."))}</p>`:""}</div>
+ <div class="ft"><button onclick="wnClose()">${esc(T("Schliessen"))}</button><button class="pri focus" onclick="wnClose(true)">${esc(T("Seite neu laden"))}</button></div>`)}
+function wnClose(reload){try{localStorage.setItem("lp-seen-ver",S.version)}catch(e){}$("cf-dlg").close();if(reload)location.reload()}
+/* ---- bei jedem Laden ---- */
+function ui202(){whatsNew();ntRender();if(!document.activeElement.closest("#fx"))fxRender();spgFill();$("nav-ver").textContent="v"+S.version;
+ $("b-con").style.display=S.web_console?"":"none";if(!S.web_console&&CON.open){CON.open=false;$("con").classList.remove("open")}
+ $("con-p").innerHTML=CON.job?"":conPrompt();
+ if(document.body.classList.contains("pages")!==pgOn())pgShow(location.hash.slice(1)||"g0")}
+
 showTheme();load().then(()=>{loadLogs();loadAudit().catch(()=>{});loadStats().catch(()=>{});renderUpdate(false).catch(()=>{});poll().catch(()=>{})}).catch(e=>toast(e.message,false));
-setInterval(()=>{if(!dlg.open&&!zdlg.open&&!adlg.open&&!sdlg.open&&!pdlg.open&&!document.activeElement.closest("#queue,#jobs,form,.card input,.card select"))load().catch(()=>{})},8000);
+setInterval(()=>{if(!dlg.open&&!zdlg.open&&!adlg.open&&!sdlg.open&&!pdlg.open&&!$("cf-dlg").open&&!document.activeElement.closest("#queue,#jobs,form,.card input,.card select,#con"))load().catch(()=>{})},8000);
 </script></body></html>
 """
 
@@ -5571,6 +6042,425 @@ setInterval(()=>{if(!dlg.open&&!zdlg.open&&!adlg.open&&!sdlg.open&&!pdlg.open&&!
 # ==========================================================================
 # Server
 # ==========================================================================
+
+# ==========================================================================
+# 2.0.2: Funktionen-Schalter, Meldungen (Glocke), Info, Statusseite, Web-Konsole
+# ==========================================================================
+
+# Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
+WHATS_NEW = {
+    "2.0.2": [
+        "Navigation links: ein Klick zeigt genau diese Seite, Kategorien auf- und zuklappbar",
+        "Glocke oben rechts mit allen aktuellen Meldungen – löschbar",
+        "Statusseite ist die Startseite, mit Support-Kontakt und Knopf „Anmelden“",
+        "Neue Seite „Funktionen“: alle Schalter an einem Ort, Änderungen mit einer Bestätigung",
+        "Grau-Modus, Umschalter „Vereinfacht | Erweitert“, Reiter „Info“",
+        "Web-Konsole „>_“ mit allen LinPrint-Befehlen",
+        "Nachdrucken bei Druckerausfall ist jetzt standardmässig aus",
+    ],
+}
+
+
+def update_sizes():
+    try:
+        prog = os.path.getsize(SCRIPT_PATH)
+    except OSError:
+        prog = 0
+    return {"program_kb": round(prog / 1024)}
+
+
+def ui_theme(cfg):
+    t = (cfg.get("general", "ui_theme", "gray") or "gray").strip().lower()
+    return t if t in ("gray", "dark", "light", "auto") else "gray"
+
+
+# Schlüssel → (Abschnitt, Option, Gruppe, Bezeichnung, Beschreibung, Art)
+# Art: bool = "true"/"false", minutes = Minuten > 0 an / 0 aus, web = network.web_mode
+FEATURES = [
+    ("web_ui", "network", "web_mode", "Oberfläche", "Weboberfläche", "Aus = nur noch per Shell bedienbar (Headless)", "web"),
+    ("status_page", "general", "status_page", "Oberfläche", "Statusseite ohne Login", "Startseite mit Ampel und Support-Kontakt", "bool"),
+    ("status_actions", "general", "status_actions", "Oberfläche", "Aktionen auf der Statusseite", "Testetikett und „Fortsetzen“ ohne Anmeldung", "bool"),
+    ("web_console", "security", "web_console", "Oberfläche", "Web-Konsole", "„>_“ oben rechts – nur LinPrint-Befehle, Passwort beim Öffnen", "bool"),
+    ("reprint", "jobs", "reprint_minutes", "Drucken", "„Nochmals drucken“", "Letzte Aufträge 10 Min. im Arbeitsspeicher", "minutes"),
+    ("retry", "queue", "enabled", "Drucken", "Nachdrucken, wenn der Drucker wieder erreichbar ist",
+     "Aus = Auftrag schlägt sofort fehl (empfohlen). Ein = wartet höchstens 5 Min.", "bool"),
+    ("discovery_background", "features", "discovery_background", "Drucken", "Druckersuche im Hintergrund",
+     "Nur eigenes Netz, schonend, pausiert beim Drucken", "bool"),
+    ("pc_capture", "features", "pc_capture", "Daten & Updates", "PC-Erfassung", "MAC und Rechnername für PC-Liste und Statistik", "bool"),
+    ("update_check", "update", "check", "Daten & Updates", "Automatisch nach Updates suchen", "Einzige Verbindung zu GitHub", "bool"),
+]
+FEATURE_KEYS = {f[0]: f for f in FEATURES}
+
+
+def feature_on(cfg, key):
+    _, sec, opt, _, _, _, kind = FEATURE_KEYS[key]
+    if kind == "web":
+        return web_mode(cfg) == "on"
+    if kind == "minutes":
+        try:
+            return int(cfg.get(sec, opt, "0") or 0) > 0
+        except ValueError:
+            return False
+    return cfg.getbool(sec, opt)
+
+
+def features_state(cfg):
+    return [{"key": k, "group": g, "label": lab, "desc": d, "on": feature_on(cfg, k), "kind": kind}
+            for k, _, _, g, lab, d, kind in FEATURES]
+
+
+def apply_features(cfg, changes, user="-"):
+    """Gesammelte Schalter-Änderungen übernehmen. Weboberfläche aus → Neustart (Headless)."""
+    applied, restart = [], False
+    for key, val in changes.items():
+        if key not in FEATURE_KEYS:
+            raise ValueError(f"Unbekannte Funktion: {key}")
+        _, sec, opt, _, label, _, kind = FEATURE_KEYS[key]
+        on = bool(val.get("on") if isinstance(val, dict) else val)
+        if feature_on(cfg, key) == on:
+            continue
+        if kind == "web":
+            keep = isinstance(val, dict) and val.get("keep_status")
+            cfg.set("network", "web_mode", "on" if on else ("status" if keep else "off"))
+            restart = True
+        elif kind == "minutes":
+            cfg.set(sec, opt, "10" if on else "0")
+        else:
+            cfg.set(sec, opt, "true" if on else "false")
+        applied.append({"key": key, "label": label, "on": on})
+    if applied:
+        cfg.save()
+    if restart:
+        restart_self_later(2.5)
+    return applied
+
+
+def _clean_text(v, n=200):
+    return re.sub(r"[\x00-\x1f\x7f]", "", str(v or "")).strip()[:n]
+
+
+def save_status_cfg(cfg, data):
+    for k in DEFAULTS["status"]:
+        if k not in data:
+            continue
+        v = data[k]
+        if k == "show_author":
+            cfg.set("status", k, "true" if v else "false")
+            continue
+        v = _clean_text(v, 300 if k == "notice_text" else 120)
+        if k == "remote_url" and v and not v.lower().startswith("https://"):
+            raise ValueError("Der Fernwartungs-Link muss mit https:// beginnen")
+        if k == "notice_until" and v and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            raise ValueError("Datum bitte als JJJJ-MM-TT")
+        cfg.set("status", k, v)
+    cfg.save()
+
+
+def support_html(cfg, t=lambda x: x):
+    g = lambda k: cfg.get("status", k, "") or ""
+    name, phone, mail, hours, url = g("support_name"), g("support_phone"), g("support_email"), g("support_hours"), g("remote_url")
+    if not (name or phone or mail or url):
+        return ""
+    e = html.escape
+    tel = re.sub(r"[^\d+]", "", phone)
+    sub = " · ".join(x for x in [e(hours), f'<a href="mailto:{e(mail)}">{e(mail)}</a>' if mail else ""] if x)
+    btn = (f'<a class="sup-btn" href="{e(url)}" target="_blank" rel="noopener">{e(g("remote_label") or t("Fernwartung starten"))}</a>'
+           if url.lower().startswith("https://") else "")
+    return (f'<div class="sup"><div class="sup-tx"><b>{e(name or t("IT-Support"))}</b><div>{sub}</div></div>'
+            + (f'<a class="sup-tel" href="tel:{e(tel)}">{e(phone)}</a>' if phone else "") + btn + "</div>")
+
+
+def notice_html(cfg):
+    txt, until = cfg.get("status", "notice_text", ""), cfg.get("status", "notice_until", "")
+    if not txt or (until and datetime.date.today().isoformat() > until):
+        return ""
+    return f'<div class="notice"><b>Hinweis:</b> {html.escape(txt)}</div>'
+
+
+class Notices:
+    """Meldungen für die Glocke: aktuelle Probleme (verschwinden von selbst) und Infos (bis gelesen, max. 7 Tage)."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.infos = []          # {id, level, title, text, link, time}
+        self.dismissed = {}      # id → Zeitpunkt
+        self.n = 0
+
+    def add(self, title, text="", link="", level="info"):
+        with self.lock:
+            self.n += 1
+            self.infos.append({"id": f"i{int(time.time())}-{self.n}", "level": level, "title": title, "text": text,
+                               "link": link, "time": datetime.datetime.now().isoformat(timespec="seconds")})
+            self.infos = self.infos[-30:]
+
+    def dismiss(self, nid, everything=False, current=()):
+        with self.lock:
+            now = time.time()
+            if everything:
+                for n in list(current) or []:
+                    self.dismissed[n] = now
+                self.infos = []
+                self.dismissed["*"] = now
+            elif nid.startswith("i"):
+                self.infos = [i for i in self.infos if i["id"] != nid]
+            else:
+                self.dismissed[nid] = now
+
+    def current(self, cfg, printers=None):
+        out = []
+        printers = printers if printers is not None else printers_overview(cfg)
+        for p in printers:
+            if p.get("light") in ("bad", "warn"):
+                out.append({"id": "printer:" + p["name"], "level": "bad" if p["light"] == "bad" else "warn",
+                            "title": f"Drucker „{p['name']}“: {p.get('status_text') or p.get('status') or 'Störung'}",
+                            "text": p.get("hint", ""), "link": "raw-card" if p.get("type") in ("network", "usb") else "sys-card"})
+        q = QUEUE.snapshot()
+        if q:
+            out.append({"id": "queue", "level": "warn", "title": f"{len(q)} Auftrag/Aufträge warten",
+                        "text": "Drucker nicht erreichbar – Warteschlange prüfen", "link": "q-card"})
+        if UPDATE.get("available"):
+            out.append({"id": "update:" + str(UPDATE.get("latest")), "level": "warn",
+                        "title": f"Update verfügbar: {VERSION} → {UPDATE.get('latest')}", "text": "", "link": "upd-card"})
+        now = time.time()
+        with self.lock:
+            active = {n["id"] for n in out}
+            # behobene Probleme vergessen, damit sie beim nächsten Auftreten wieder erscheinen
+            for k in [k for k in self.dismissed if k != "*" and not k.startswith("i") and k not in active]:
+                del self.dismissed[k]
+            shown = [n for n in out if not (n["id"] in self.dismissed and now - self.dismissed[n["id"]] < 86400)]
+            cutoff = (datetime.datetime.now() - datetime.timedelta(days=7)).isoformat()
+            self.infos = [i for i in self.infos if i["time"] >= cutoff]
+            return shown + list(reversed(self.infos))
+
+
+NOTICES = Notices()
+
+
+def _read(path, default=""):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip("\x00\n ")
+    except OSError:
+        return default
+
+
+def default_iface():
+    for line in _read("/proc/net/route").splitlines()[1:]:
+        parts = line.split()
+        if len(parts) > 2 and parts[1] == "00000000":
+            return parts[0]
+    return ""
+
+
+def device_info(cfg):
+    """Angaben für den Reiter „Info“ und `linprint info` – ohne Geheimnisse."""
+    osr = dict(re.findall(r'^(\w+)="?([^"\n]*)"?', _read("/etc/os-release"), re.M))
+    mem = dict(re.findall(r"^(\w+):\s+(\d+)", _read("/proc/meminfo"), re.M))
+    try:
+        du = shutil.disk_usage(cfg.root)
+        disk = {"total_gb": round(du.total / 1e9, 1), "free_gb": round(du.free / 1e9, 1)}
+    except OSError:
+        disk = {}
+    try:
+        up = int(float(_read("/proc/uptime", "0").split()[0]))
+    except (ValueError, IndexError):
+        up = 0
+    iface = default_iface()
+    ci = cert_info(cfg.cert_file) or {}
+    fp = ""
+    try:
+        with open(cfg.cert_file, encoding="ascii") as f:
+            fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(f.read())).hexdigest().upper()
+            fp = ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))
+    except (OSError, ValueError):
+        pass
+    hardened = (not cfg.getbool("network", "http_enabled")) and bool(cfg.get("security", "api_allow"))
+    return {"version": VERSION, "channel": cfg.get("update", "channel", "stable") if cfg.cp.has_option("update", "channel") else "stable",
+            "update": {"available": bool(UPDATE.get("available")), "latest": UPDATE.get("latest")},
+            "model": _read("/proc/device-tree/model") or platform.machine(),
+            "os": osr.get("PRETTY_NAME", platform.platform()), "kernel": platform.release(),
+            "python": platform.python_version(), "storage": storage_text(cfg)[0],
+            "mem_mb": round(int(mem.get("MemTotal", 0)) / 1024), "mem_free_mb": round(int(mem.get("MemAvailable", 0)) / 1024),
+            "disk": disk, "hostname": socket.gethostname(), "ips": local_ips(), "iface": iface,
+            "mac": _read(f"/sys/class/net/{iface}/address") if iface else "", "uptime": up,
+            "cert": {"expires": ci["expires"].date().isoformat() if ci.get("expires") else "", "days_left": ci.get("days_left"),
+                     "fingerprint": fp},
+            "hardened": hardened, "web_mode": web_mode(cfg), "author": AUTHOR,
+            "repo": cfg.get("update", "repo"), "support": {k: cfg.get("status", k) for k in DEFAULTS["status"]}}
+
+
+def info_text(cfg):
+    d = device_info(cfg)
+    up = d["uptime"]
+    lines = [f"LinPrint {d['version']} (Kanal {d['channel']})" + (f" · Update {d['update']['latest']} verfügbar" if d["update"]["available"] else " · aktuell"),
+             f"Gerät:        {d['model']}",
+             f"System:       {d['os']} · Kernel {d['kernel']} · Python {d['python']}",
+             f"Speicher:     {d['storage']} · RAM {d['mem_mb']} MB ({d['mem_free_mb']} MB frei)"
+             + (f" · Disk {d['disk'].get('free_gb')} von {d['disk'].get('total_gb')} GB frei" if d["disk"] else ""),
+             f"Netzwerk:     {d['hostname']} · {', '.join(d['ips']) or '–'} · MAC {d['mac'] or '–'}",
+             f"Laufzeit:     {up // 86400} Tage {up % 86400 // 3600} Std.",
+             f"Zertifikat:   gültig bis {d['cert']['expires'] or '–'} · SHA-256 {d['cert']['fingerprint'] or '–'}",
+             f"Gehärtet:     {'ja' if d['hardened'] else 'nein'} · Weboberfläche: {WEB_MODE_TEXT.get(d['web_mode'], d['web_mode'])}",
+             f"Entwickelt von {d['author']} · https://github.com/{d['repo']}"]
+    sup = d["support"]
+    if sup.get("support_name") or sup.get("support_phone"):
+        lines.append(f"Support:      {sup.get('support_name')} {sup.get('support_phone')} {sup.get('support_email')}".rstrip())
+    return "\n".join(lines)
+
+
+def status_lines_safe(cfg):
+    """Kurzübersicht für die Web-Konsole (ANSI-Farben, ohne Netzwerkaufruf an sich selbst)."""
+    dot = lambda lvl: {"ok": "\033[32m●\033[0m", "warn": "\033[33m●\033[0m", "bad": "\033[31m●\033[0m"}.get(lvl, "●")
+    ps = printers_overview(cfg)
+    lines = [f"  {dot('ok')} Dienst        läuft · LinPrint {VERSION}"]
+    if not ps:
+        lines.append(f"  {dot('warn')} Drucker       noch keiner eingerichtet")
+    for i, p in enumerate(ps):
+        lines.append(f"  {dot(p['light'])} {'Drucker' if i == 0 else '':<13} {p['name']:<18} {p.get('status_text') or p.get('status') or ''}")
+    q = QUEUE.snapshot()
+    lines.append(f"  {dot('warn' if q else 'ok')} Warteschlange {len(q) if q else 'leer'}  ·  heute {STATS.today_total()} Etiketten")
+    lines.append(f"  {dot('warn' if UPDATE.get('available') else 'ok')} Update        "
+                 + (f"{UPDATE.get('latest')} verfügbar" if UPDATE.get("available") else f"aktuell ({VERSION})"))
+    return lines
+
+
+# Befehle, die die Web-Konsole ausführen darf (alles andere → SSH)
+CONSOLE_ALLOWED = {
+    "status", "queue", "station", "stats", "top", "analyse", "most", "last", "printer", "ping", "net", "ifconfig",
+    "ipconfig", "port", "show", "backup", "sdcard", "reprint", "alerts", "update", "downgrade", "rollback", "doctor",
+    "discover", "probe", "printers", "add-printer", "add-cups", "drivers", "remove-printer", "default", "zebra",
+    "config", "capture", "test", "cert", "firewall", "web", "praxis", "preview", "version", "help", "info", "feature",
+}
+
+
+class Console:
+    """Web-Konsole: pro Sitzung höchstens ein laufender Befehl, eigene Prozessgruppe, sauberer Abbruch."""
+    IDLE = 600          # Sekunden ohne Eingabe → Konsole zu
+    MAX_RUNTIME = 600   # Sekunden pro Befehl
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.sessions = {}   # token → {"user", "ip", "last", "job"}
+        self.jobs = {}       # job_id → {"proc", "buf", "done", "code", "token", "started"}
+
+    def _session(self, token):
+        s = self.sessions.get(token)
+        if not s or time.time() - s["last"] > self.IDLE:
+            if s:
+                self.close(token)
+            raise PermissionError("Konsole nicht geöffnet oder abgelaufen – bitte neu öffnen")
+        s["last"] = time.time()
+        return s
+
+    def open(self, token, user, ip):
+        with self.lock:
+            self.sessions[token] = {"user": user, "ip": ip, "last": time.time(), "job": None}
+
+    def close(self, token):
+        s = self.sessions.pop(token, None)
+        if s and s.get("job"):
+            self._kill(s["job"])
+
+    def run(self, cfg, token, user, ip, line):
+        with self.lock:
+            s = self._session(token)
+        try:
+            args = shlex.split(line)
+        except ValueError as e:
+            raise ValueError(f"Eingabe nicht lesbar: {e}")
+        if args[:2] == ["sudo", "linprint"]:
+            args = args[2:]
+        elif args[:1] == ["linprint"]:
+            args = args[1:]
+        if not args:
+            return {"job": None}
+        if args[0] not in CONSOLE_ALLOWED:
+            raise ValueError(f"Unbekannter Befehl „{args[0]}“ – nur LinPrint-Befehle. Für alles andere SSH verwenden.")
+        if s.get("job") and not self.jobs.get(s["job"], {}).get("done", True):
+            self._kill(s["job"])
+        env = {**os.environ, "LINPRINT_COLOR": "1", "LINPRINT_NO_BANNER": "1", "COLUMNS": "110", "PYTHONUNBUFFERED": "1",
+               "TERM": "xterm-256color", "LINPRINT_CONSOLE": "1"}
+        proc = subprocess.Popen([sys.executable, SCRIPT_PATH, "--root", cfg.root] + args, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        jid = uuid.uuid4().hex[:12]
+        job = {"proc": proc, "buf": "", "done": False, "code": None, "token": token, "started": time.time()}
+        self.jobs[jid] = job
+        s["job"] = jid
+        threading.Thread(target=self._reader, args=(jid,), daemon=True).start()
+        t = threading.Timer(self.MAX_RUNTIME, self._kill, args=(jid,))
+        t.daemon = True
+        t.start()
+        log_audit(cfg, user, "ADMIN", "CONSOLE_COMMAND", {"cmd": " ".join(args)[:200], "ip": ip})
+        return {"job": jid}
+
+    def _reader(self, jid):
+        job = self.jobs[jid]
+        dec = codecs.getincrementaldecoder("utf-8")("replace")
+        fd = job["proc"].stdout.fileno()
+        while True:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            job["buf"] += dec.decode(chunk)
+            if len(job["buf"]) > 400_000:
+                job["buf"] = job["buf"][-300_000:]
+        job["buf"] += dec.decode(b"", final=True)
+        job["code"] = job["proc"].wait()
+        job["done"] = True
+        # alte Jobs aufräumen
+        for k in [k for k, j in self.jobs.items() if j["done"] and time.time() - j["started"] > 3600]:
+            self.jobs.pop(k, None)
+
+    def _kill(self, jid):
+        job = self.jobs.get(jid)
+        if not job or job["done"]:
+            return
+        pgid = job["proc"].pid
+        for sig, wait in ((signal.SIGINT, 2), (signal.SIGTERM, 2), (signal.SIGKILL, 1)):
+            try:
+                os.killpg(pgid, sig)
+            except (ProcessLookupError, PermissionError):
+                return
+            try:
+                job["proc"].wait(wait)
+                return
+            except subprocess.TimeoutExpired:
+                continue
+
+    def _job(self, token, jid):
+        job = self.jobs.get(jid)
+        if not job or job["token"] != token:
+            raise PermissionError("Unbekannter Konsolen-Auftrag")
+        return job
+
+    def poll(self, token, jid, pos):
+        with self.lock:
+            self._session(token)
+        job = self._job(token, jid)
+        buf = job["buf"]
+        return {"ok": True, "out": buf[pos:], "pos": len(buf), "done": job["done"], "code": job["code"]}
+
+    def send_input(self, token, jid, text):
+        with self.lock:
+            self._session(token)
+        job = self._job(token, jid)
+        if job["done"]:
+            return
+        try:
+            job["proc"].stdin.write((text + "\n").encode("utf-8"))
+            job["proc"].stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass
+
+    def cancel(self, token, jid):
+        self._job(token, jid)
+        threading.Thread(target=self._kill, args=(jid,), daemon=True).start()
+
+
+CONSOLE = Console()
+
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
@@ -5646,6 +6536,17 @@ def serve(cfg, debug=False):
     except PermissionError as e:
         print(f"Warnung: {e} – bitte mit sudo oder als Benutzer '{SERVICE_USER}' starten.", file=sys.stderr)
     setup_logging(cfg, console=debug, level="DEBUG" if debug else None)
+    if getattr(cfg, "migrated", None):  # Einstellungen von vor 2.0.2 übernommen
+        try:
+            cfg.save()
+            for m in cfg.migrated:
+                log.info("Einstellungen übernommen: %s", m)
+            if any(m.startswith("queue.enabled") for m in cfg.migrated):
+                NOTICES.add("Nachdrucken bei Druckerausfall ist jetzt aus",
+                            "Aufträge schlagen sofort fehl, statt später unbemerkt gedruckt zu werden. Ändern unter Funktionen.",
+                            "fx-card")
+        except OSError as e:
+            log.warning("Einstellungen konnten nicht gespeichert werden: %s", e)
     bind = cfg.get("network", "bind", "::")
     plan = []
     http_on, https_on = cfg.getbool("network", "http_enabled"), cfg.getbool("network", "https_enabled")
@@ -5838,13 +6739,16 @@ def _logo_rows():
     return rows
 
 
-def header_lines(cols=None, right=None):
+def header_lines(cols=None, right=None, force=False):
     """Kopf als Liste von Zeilen (ANSI). Breite ≥ 100: Rahmen mit Barcode und Logo,
     ≥ 76: Rahmen mit Logo, ≥ 70: Logo ohne Rahmen, sonst kleiner Schriftzug."""
     cols = cols or shutil.get_terminal_size((100, 24)).columns
     right = right or f"v{VERSION} · by {AUTHOR}"
     logo, lw = _logo_rows(), 67
     if cols < 70:
+        if force:
+            return [f"\033[38;5;36m{ln}\033[0m" for ln in BANNER.strip("\n").splitlines()] + \
+                   [f"\033[2m  {HEADER_SUB}\033[0m", f"\033[2m  {right}\033[0m"]
         return [color("38;5;36", ln) for ln in BANNER.strip("\n").splitlines()] + \
                [color("2", f"  {HEADER_SUB}"), color("2", f"  {right}")]
     if cols < 76:
@@ -6442,6 +7346,49 @@ def cmd_preview(cfg, args):
 
 
 WEB_MODE_TEXT = {"on": "an", "status": "aus – nur Statusseite (ohne Login)", "off": "aus (Headless)"}
+
+
+def cmd_feature(cfg, args):
+    """Funktionen-Schalter in der Shell – dieselben wie in der Weboberfläche unter „Funktionen“."""
+    if not args.name:
+        group = None
+        for f in features_state(cfg):
+            if f["group"] != group:
+                group = f["group"]
+                print(color("1", f"\n  {group}"))
+            print(f"  {_dot('ok' if f['on'] else '')} {f['key']:<22} {'Ein' if f['on'] else 'Aus':<4} {f['label']}")
+        print(color("2", "\n  Ändern: sudo linprint feature NAME on|off"))
+        return
+    key = args.name.replace("-", "_")
+    if key not in FEATURE_KEYS:
+        raise SystemExit(f"Unbekannte Funktion „{args.name}“ – Liste: linprint feature")
+    if key == "web_ui":
+        raise SystemExit("Weboberfläche: sudo linprint web on | off | off --keep-status")
+    if not args.state:
+        print(f"{key}: {'Ein' if feature_on(cfg, key) else 'Aus'}")
+        return
+    need_root(f"feature {key} {args.state}")
+    on = args.state == "on"
+    if feature_on(cfg, key) == on:
+        print(f"{FEATURE_KEYS[key][4]} ist bereits {'ein' if on else 'aus'}.")
+        return
+    if not args.yes and not ask_confirm(f"{FEATURE_KEYS[key][4]}: {'Aus → Ein' if on else 'Ein → Aus'} – übernehmen?"):
+        print("Abgebrochen – nichts verändert.")
+        return
+    apply_features(cfg, {key: on}, getpass.getuser())
+    log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"feature": key, "on": on, "via": "shell"})
+    ok(f"{FEATURE_KEYS[key][4]}: {'Ein' if on else 'Aus'}")
+
+
+def ask_confirm(prompt):
+    """Rückfrage [j/N]. Ohne Terminal (und ohne Web-Konsole) nie stillschweigend ja."""
+    if not sys.stdin.isatty() and os.environ.get("LINPRINT_CONSOLE") != "1":
+        raise SystemExit("Ohne Terminal nur mit --yes")
+    try:
+        return input(f"{prompt} [j/N]: ").strip().lower() in ("j", "ja", "y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
 
 
 def cmd_web(cfg, args):
@@ -8951,7 +9898,7 @@ Dienst & Version
   sudo linprint service install|restart|stop    ·   linprint service status|logs
   sudo linprint update  ·  update --list  ·  downgrade  ·  rollback  ·  uninstall
 
-Dokumentation: README.md  ·  LinPrint by adrithekid
+Dokumentation: README.md  ·  LinPrint by Adrian Meier
 """
 
 CMD_HELP = {
@@ -9197,6 +10144,11 @@ def build_parser():
     p.add_argument("--keep-data", dest="purge", action="store_false", help="Einstellungen und Statistik behalten")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfragen (z.B. NinjaOne)")
     add("doctor", "Installation prüfen")
+    add("info", "Version, Gerät, Zertifikat und Support anzeigen")
+    fp = add("feature", "Funktionen ein-/ausschalten (wie Weboberfläche → Funktionen)")
+    fp.add_argument("name", nargs="?", help="Funktion, z.B. retry, web_console, status_page")
+    fp.add_argument("state", nargs="?", choices=["on", "off"], help="on oder off")
+    fp.add_argument("--yes", action="store_true", help="ohne Rückfrage (für RMM-Skripte)")
     p = add("passwd", "Admin-Konto setzen/ändern")
     p.add_argument("--user", help="Benutzername")
     p.add_argument("--password-stdin", action="store_true", help="Passwort von der Standardeingabe lesen")
@@ -9544,6 +10496,7 @@ def main(argv=None):
     handlers = {
         "run": lambda: serve(cfg), "debug": lambda: serve(cfg, debug=True),
         "setup": lambda: cmd_setup(cfg, args), "doctor": lambda: cmd_doctor(cfg, args),
+        "info": lambda: print(info_text(cfg)), "feature": lambda: cmd_feature(cfg, args),
         "passwd": lambda: cmd_passwd(cfg, args), "service": lambda: cmd_service(cfg, args),
         "discover": lambda: cmd_discover(cfg, args), "probe": lambda: cmd_probe(cfg, args),
         "printers": lambda: cmd_printers(cfg, args), "add-printer": lambda: cmd_add_printer(cfg, args),

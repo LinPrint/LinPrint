@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LinPrint – Debian-Paket bauen (Raspberry Pi OS, Debian, Ubuntu)            by adrithekid
+# LinPrint – Debian-Paket bauen (Raspberry Pi OS, Debian, Ubuntu)            by Adrian Meier
 #
 #   bash packaging/build-deb.sh [ZIELORDNER]      → linprint_VERSION_all.deb (+ .sha256)
 #
@@ -24,13 +24,13 @@ for f in postinst prerm postrm; do install -m 755 "$SRC/packaging/debian/$f" "$R
 
 cat > "$R/usr/share/doc/linprint/copyright" <<TXT
 LinPrint – Etiketten-Druckdienst für Zebra & CUPS
-Copyright (c) adrithekid
+Copyright (c) Adrian Meier
 Quelle: https://github.com/LinPrint/LinPrint
 TXT
 NOTES="$SRC/docs/RELEASE_NOTES_${VERSION}.md"
 { echo "linprint ($VERSION) stable; urgency=medium"; echo
   if [[ -f "$NOTES" ]]; then sed 's/^/  /' "$NOTES"; else echo "  * LinPrint $VERSION"; fi
-  echo; echo " -- adrithekid <linprint@users.noreply.github.com>  $(date -R)"
+  echo; echo " -- Adrian Meier <linprint@users.noreply.github.com>  $(date -R)"
 } | gzip -9n > "$R/usr/share/doc/linprint/changelog.gz"
 
 SIZE=$(du -sk --exclude=DEBIAN "$R" | cut -f1)

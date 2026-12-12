@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import shutil
 import os
 import socket
 import sys
@@ -131,6 +132,7 @@ class QueueTests(Base):
         q.active = True
         old = lp.QUEUE
         lp.QUEUE = q
+        self.cfg.set("queue", "enabled", "true")  # Nachdrucken ist ab 2.0.2 standardmässig aus
         try:
             j1 = lp.print_document(self.cfg, b"^XA^FDeins^XZ", printer="Z")
             j2 = lp.print_document(self.cfg, b"^XA^FDzwei^XZ", printer="Z")
@@ -221,7 +223,7 @@ class UpdateTests(Base):
         old = lp._http_get
         lp._http_get = fake_get
         try:
-            self.cfg.set("update", "repo", "adrithekid/linprint")
+            self.cfg.set("update", "repo", "LinPrint/LinPrint")
             self.assertTrue(lp.check_update(self.cfg)["available"])
             self.assertEqual(lp.apply_update(self.cfg), "99.0.0")
             self.assertIn('VERSION = "99.0.0"', read(target))
@@ -527,12 +529,16 @@ class StatusPageTests(Base):
         d = json.loads(data)
         self.assertEqual(st, 200); self.assertEqual(d["printers"][0]["light"], "bad")
         self.assertNotIn("127.0.0.1", data.decode())
-        self.assertEqual(self._req(port, "GET", "/")[0], 303)  # Rest bleibt geschützt
+        st, page = self._req(port, "GET", "/")  # 2.0.2: Startseite ohne Login = Statusseite
+        self.assertEqual(st, 200); self.assertIn(b"lamp3", page); self.assertIn(b'href="/login"', page)
+        self.assertEqual(self._req(port, "GET", "/ui/api/state")[0], 401)  # Rest bleibt geschützt
         self.cfg.set("general", "status_page", "false"); self.cfg.save()
+        self.assertEqual(self._req(port, "GET", "/")[0], 303)
         self.assertEqual(self._req(port, "GET", "/status/api")[0], 404)
 
     def test_status_action_guard(self):
         self.add("Empfang", 9)
+        self.cfg.set("general", "status_actions", "true"); self.cfg.save()  # ab 2.0.2 standardmässig aus
         port = self._srv()
         st1, _ = self._req(port, "POST", "/status/api/action", json.dumps({"name": "Nix", "action": "resume"}))
         st2, _ = self._req(port, "POST", "/status/api/action", json.dumps({"name": "Empfang", "action": "resume"}))
@@ -812,6 +818,97 @@ class V20Tests(Base):
         self.assertEqual((a.action, a.values, a.gln), ("arzt", ["add", "Dr.", "Muster"], "7601000000001"))
         self.assertEqual(ap.parse_args(["preview", "x.pdf", "--dpi", "300"]).dpi, 300)
         self.assertEqual(ap.parse_args(["pkg", "configure", "1.9.1"]).old, "1.9.1")
+
+
+class V202Tests(Base):
+    """2.0.2: Migration, Funktionen-Schalter, Meldungen, Konsole, Info."""
+
+    def test_migration_keeps_old_behaviour(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, "linprint.ini"), "w") as f:
+            f.write("[general]\nsite_name = Alt\n[queue]\nenabled = true\n")
+        c = lp.Config(d)
+        self.assertEqual(c.get("general", "ui_theme"), "auto")          # alte Installation: bisherige Farbe
+        self.assertEqual(c.get("general", "status_actions"), "true")    # bisheriges Verhalten
+        self.assertEqual(c.get("queue", "enabled"), "false")            # bewusst umgestellt
+        self.assertTrue(c.migrated)
+        c.save(); c2 = lp.Config(d)
+        self.assertEqual(c2.migrated, [])                                # nur einmal
+        n = lp.Config(tempfile.mkdtemp())                                # Neuinstallation
+        self.assertEqual((n.get("general", "ui_theme"), n.get("queue", "enabled")), ("gray", "false"))
+
+    def test_features_apply(self):
+        self.assertFalse(lp.feature_on(self.cfg, "retry"))
+        r = lp.apply_features(self.cfg, {"retry": True, "reprint": False})
+        self.assertEqual({a["key"] for a in r}, {"retry", "reprint"})
+        self.assertTrue(self.cfg.getbool("queue", "enabled")); self.assertEqual(self.cfg.get("jobs", "reprint_minutes"), "0")
+        self.assertEqual(lp.apply_features(self.cfg, {"retry": True}), [])
+        with self.assertRaises(ValueError):
+            lp.apply_features(self.cfg, {"gibtsnicht": True})
+
+    def test_status_cfg_validation(self):
+        with self.assertRaises(ValueError):
+            lp.save_status_cfg(self.cfg, {"remote_url": "http://unsicher"})
+        lp.save_status_cfg(self.cfg, {"support_phone": "044 123\x0045 67", "remote_url": "https://x.example"})
+        h = lp.support_html(self.cfg)
+        self.assertIn('href="tel:0441234567"', h); self.assertIn("https://x.example", h)
+
+    def test_notices_dismiss_and_return(self):
+        n = lp.Notices()
+        bad = [{"name": "Empfang", "light": "bad", "status_text": "Nicht erreichbar", "type": "network", "hint": ""}]
+        ids = lambda ps: [x["id"] for x in n.current(self.cfg, ps) if x["id"].startswith("printer:")]
+        self.assertEqual(ids(bad), ["printer:Empfang"])
+        n.dismiss("printer:Empfang")
+        self.assertEqual(ids(bad), [])
+        ids([])                                                          # behoben → Ausblendung vergessen
+        self.assertEqual(ids(bad), ["printer:Empfang"])                  # tritt wieder auf → wieder sichtbar
+        n.add("Info", "Text"); self.assertEqual(n.current(self.cfg, [])[-1]["level"], "info")
+
+    def test_console_rejects_other_commands_and_cancels(self):
+        c = lp.Console(); c.open("tok", "admin", "127.0.0.1")
+        with self.assertRaises(ValueError):
+            c.run(self.cfg, "tok", "admin", "127.0.0.1", "rm -rf /")
+        with self.assertRaises(PermissionError):
+            c.run(self.cfg, "fremd", "admin", "127.0.0.1", "status")
+        old = lp.CONSOLE_ALLOWED
+        lp.CONSOLE_ALLOWED = old | {"sleepy"}
+        try:
+            import subprocess as sp
+            orig = sp.Popen
+            lp.subprocess.Popen = lambda *a, **k: orig(["sleep", "30"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT, start_new_session=True)
+            try:
+                j = c.run(self.cfg, "tok", "admin", "127.0.0.1", "sleepy")["job"]
+            finally:
+                lp.subprocess.Popen = orig
+            t0 = time.time(); c._kill(j)
+            for _ in range(50):
+                if c.jobs[j]["done"]:
+                    break
+                time.sleep(0.1)
+            self.assertTrue(c.jobs[j]["done"]); self.assertLess(time.time() - t0, 6)
+        finally:
+            lp.CONSOLE_ALLOWED = old
+
+    def test_console_disabled_403(self):
+        self.cfg.set("security", "web_console", "false"); self.cfg.set("security", "web_login", "false")
+        self.cfg.set("network", "https_enabled", "false"); self.cfg.save()
+        import threading, http.client
+        h = type("W", (lp.WebHandler,), {"cfg": self.cfg})
+        srv = lp.make_server("127.0.0.1", 0, h)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        c.request("POST", "/ui/api/console/run", body="{}", headers={"Content-Type": "application/json",
+                  "Origin": f"http://127.0.0.1:{srv.server_address[1]}"})
+        self.assertEqual(c.getresponse().status, 403)
+
+    def test_info_and_feature_parser(self):
+        d = lp.device_info(self.cfg)
+        self.assertEqual(d["version"], lp.VERSION); self.assertEqual(d["author"], "Adrian Meier")
+        self.assertIn("LinPrint", lp.info_text(self.cfg))
+        ap, _ = lp.build_parser()
+        a = ap.parse_args(["feature", "retry", "on", "--yes"])
+        self.assertEqual((a.name, a.state, a.yes), ("retry", "on", True))
 
 
 if __name__ == "__main__":

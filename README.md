@@ -11,7 +11,7 @@
 
 Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HTTPS-API · Weboberfläche
 
-*by adrithekid*
+*by Adrian Meier*
 
 📘 **[Handbuch 1.9 (PDF)](docs/LinPrint_Handbuch_1.9.pdf)** · Release-Notizen [1.9.1](docs/RELEASE_NOTES_1.9.1.md) · [1.9.0](docs/RELEASE_NOTES_1.9.0.md)
 
@@ -1026,7 +1026,7 @@ Systemdateien: `/etc/systemd/system/linprint.service`, `/usr/bin/linprint` (Pake
 
 ## Credits & Lizenz
 
-**LinPrint** wurde entwickelt von **adrithekid**.
+**LinPrint** wurde entwickelt von **Adrian Meier**.
 
 Lizenz: *noch festzulegen* (z.B. MIT). Bitte eine `LICENSE`-Datei ergänzen.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LinPrint – Installer (Raspberry Pi OS, Debian, Ubuntu)                      by adrithekid
+# LinPrint – Installer (Raspberry Pi OS, Debian, Ubuntu)                      by Adrian Meier
 #
 #   sudo bash install.sh                 Auswahl: Standard oder Erweitert
 #   sudo bash install.sh --yes           Standard-Installation ohne Fragen
@@ -49,7 +49,7 @@ banner() {
   # Kopf wie in der LinPrint-Shell: Strichcode passt sich der Fensterbreite an (ab ca. 90 Zeichen)
   if [[ $TTY -eq 1 && "${LANG:-}${LC_ALL:-}" == *[Uu][Tt][Ff]* && $cols -ge 90 && $cols -lt 111 ]] \
      && command -v python3 >/dev/null 2>&1 && [[ -f "$SRC/linprint.py" ]] \
-     && LP_HEAD=$(python3 - "$SRC/linprint.py" "$cols" "v${LP_VERSION} · by adrithekid" 2>/dev/null <<'PY'
+     && LP_HEAD=$(python3 - "$SRC/linprint.py" "$cols" "v${LP_VERSION} · by Adrian Meier" 2>/dev/null <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("lp_head", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
@@ -69,7 +69,7 @@ PY
     printf '%b\n' '\e[38;5;30m│\e[0m  \e[38;5;30m██▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕▐█▏▕██▏▌█\e[0m    \e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;244m╗ \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;244m╚\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;255m█\e[38;5;244m║ \e[38;5;30m█\e[38;5;30m█\e[38;5;23m║      \e[38;5;30m█\e[38;5;30m█\e[38;5;23m║  \e[38;5;30m█\e[38;5;30m█\e[38;5;23m║ \e[38;5;30m█\e[38;5;30m█\e[38;5;23m║ \e[38;5;30m█\e[38;5;30m█\e[38;5;23m║ \e[38;5;23m╚\e[38;5;30m█\e[38;5;30m█\e[38;5;30m█\e[38;5;30m█\e[38;5;23m║    \e[38;5;30m█\e[38;5;30m█\e[38;5;23m║    \e[0m \e[38;5;30m│\e[0m'
     printf '%b\n' '\e[38;5;30m│\e[0m  \e[38;5;29m██▏▌▕█▏▏██▕▐▏█▌▕▏██▏▐▕█▏▌▕▐█▏▕██▏▌█\e[0m    \e[38;5;244m╚\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m╝ \e[38;5;244m╚\e[38;5;244m═\e[38;5;244m╝ \e[38;5;244m╚\e[38;5;244m═\e[38;5;244m╝  \e[38;5;244m╚\e[38;5;244m═\e[38;5;244m═\e[38;5;244m═\e[38;5;244m╝ \e[38;5;23m╚\e[38;5;23m═\e[38;5;23m╝      \e[38;5;23m╚\e[38;5;23m═\e[38;5;23m╝  \e[38;5;23m╚\e[38;5;23m═\e[38;5;23m╝ \e[38;5;23m╚\e[38;5;23m═\e[38;5;23m╝ \e[38;5;23m╚\e[38;5;23m═\e[38;5;23m╝  \e[38;5;23m╚\e[38;5;23m═\e[38;5;23m═\e[38;5;23m═\e[38;5;23m╝    \e[38;5;23m╚\e[38;5;23m═\e[38;5;23m╝    \e[0m \e[38;5;30m│\e[0m'
     printf '%b\n' '\e[38;5;30m│\e[0m                                                                                                             \e[38;5;30m│\e[0m'
-    local sub="Etiketten-Druckdienst für Zebra & CUPS" right="v${LP_VERSION} · by adrithekid" dig="         4 711202 617019 2         "
+    local sub="Etiketten-Druckdienst für Zebra & CUPS" right="v${LP_VERSION} · by Adrian Meier" dig="         4 711202 617019 2         "
     local gap=$(( 109 - 2 - ${#dig} - 4 - ${#sub} - ${#right} - 2 ))
     printf '%b│%b  %b%s%b    %b%s%b%*s%b%s%b  %b│%b\n' $'\e[38;5;30m' "$CL" $'\e[38;5;30m' "$dig" "$CL" "$BD" "$sub" "$CL" "$gap" "" $'\e[38;5;244m' "$right" "$CL" $'\e[38;5;30m' "$CL"
     printf '%b╰%s╯%b\n\n' $'\e[38;5;30m' "$(printf '─%.0s' $(seq 1 109))" "$CL"
@@ -82,7 +82,7 @@ PY
     printf '%b\n' '  \e[38;5;255m███████\e[38;5;244m╗ \e[38;5;255m██\e[38;5;244m║ \e[38;5;255m██\e[38;5;244m║ ╚\e[38;5;255m████\e[38;5;244m║ \e[38;5;30m██\e[38;5;23m║      \e[38;5;30m██\e[38;5;23m║  \e[38;5;30m██\e[38;5;23m║ \e[38;5;30m██\e[38;5;23m║ \e[38;5;30m██\e[38;5;23m║ ╚\e[38;5;30m████\e[38;5;23m║    \e[38;5;30m██\e[38;5;23m║\e[0m'
     printf '%b\n' '  \e[38;5;244m╚══════╝ \e[38;5;244m╚═╝ \e[38;5;244m╚═╝  ╚═══╝ \e[38;5;23m╚═╝      \e[38;5;23m╚═╝  ╚═╝ \e[38;5;23m╚═╝ \e[38;5;23m╚═╝  ╚═══╝    \e[38;5;23m╚═╝\e[0m'
     printf '  %b━━━%b━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%b\n' "$OR" $'\e[38;5;240m' "$CL"
-    printf '  %bEtiketten-Druckdienst für Zebra & CUPS%b              %bInstaller v%s · by adrithekid%b\n\n' "$BD" "$CL" "$DM" "$LP_VERSION" "$CL"
+    printf '  %bEtiketten-Druckdienst für Zebra & CUPS%b              %bInstaller v%s · by Adrian Meier%b\n\n' "$BD" "$CL" "$DM" "$LP_VERSION" "$CL"
   else
     cat <<'EOF'
 
@@ -91,7 +91,7 @@ PY
  | |__| | ' \|  _/ '_| | ' \  _|
  |____|_|_||_|_| |_| |_|_||_\__|
 EOF
-    echo "  Etiketten-Druckdienst für Zebra & CUPS · Installer v${LP_VERSION} · by adrithekid"; echo
+    echo "  Etiketten-Druckdienst für Zebra & CUPS · Installer v${LP_VERSION} · by Adrian Meier"; echo
   fi
 }
 

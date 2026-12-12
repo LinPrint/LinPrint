@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# LinPrint – Update (Konfiguration, Drucker, Konto und Zertifikat bleiben erhalten)   by adrithekid
+# LinPrint – Update (Konfiguration, Drucker, Konto und Zertifikat bleiben erhalten)   by Adrian Meier
 set -euo pipefail
 TARGET="${1:-/opt/linprint}"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -t 1 ]]; then O=$'\e[38;5;37m'; D=$'\e[2m'; N=$'\e[0m'; else O= D= N=; fi
-echo "${O}LinPrint Update${N} ${D}· by adrithekid${N}"
+echo "${O}LinPrint Update${N} ${D}· by Adrian Meier${N}"
 [[ $EUID -eq 0 ]] || { echo "Bitte mit sudo starten: sudo $0" >&2; exit 1; }
 [[ -f "$TARGET/linprint.py" ]] || { echo "Keine Installation in $TARGET gefunden – zuerst sudo bash install.sh" >&2; exit 1; }
 

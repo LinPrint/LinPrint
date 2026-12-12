@@ -1,7 +1,7 @@
 Package: linprint
 Version: @VERSION@
 Architecture: all
-Maintainer: adrithekid <linprint@users.noreply.github.com>
+Maintainer: Adrian Meier <linprint@users.noreply.github.com>
 Installed-Size: @SIZE@
 Depends: python3 (>= 3.8), openssl, poppler-utils, librsvg2-bin, ca-certificates
 Recommends: avahi-daemon, avahi-utils, curl

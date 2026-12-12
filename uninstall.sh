@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LinPrint – Deinstallation   by adrithekid
+# LinPrint – Deinstallation   by Adrian Meier
 set -euo pipefail
 TARGET=/opt/linprint
 [[ "${1:-}" == /* ]] && { TARGET="$1"; shift; }
@@ -11,7 +11,7 @@ if [[ -f "$TARGET/linprint.py" ]] && grep -q '^def cmd_uninstall' "$TARGET/linpr
   exec env LINPRINT_ROOT="$TARGET" python3 "$TARGET/linprint.py" -q uninstall "$@"
 fi
 
-echo "LinPrint Deinstallation · by adrithekid"
+echo "LinPrint Deinstallation · by Adrian Meier"
 echo "Wichtig: Stellen Sie sicher, dass kein Druckjob aktiv ist."
 read -rp "linprint wirklich deinstallieren? (j/N) " a
 [[ "$a" =~ ^[jJyY] ]] || exit 0
