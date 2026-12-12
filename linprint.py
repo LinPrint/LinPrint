@@ -273,6 +273,7 @@ DEFAULTS = {
         "web_console": "true",
     },
     "features": {"discovery_background": "true", "pc_capture": "true"},
+    "cups": {"enabled": "false"},
 }
 
 # Werte, die sich mit 2.0.2 als Standard geändert haben: alte Installationen behalten ihr bisheriges Verhalten
@@ -295,6 +296,7 @@ CONFIG_DOCS = {
     "status.show_author": ("Statusseite: Entwickler unten anzeigen (true/false)", "bool", False),
     "security.web_console": ("Web-Konsole (nur LinPrint-Befehle) in der Weboberfläche erlauben (true/false)", "bool", False),
     "features.discovery_background": ("Druckersuche im Hintergrund (nur eigenes Netz) (true/false)", "bool", False),
+    "cups.enabled": ("Büro-/Dokumentdrucker über CUPS (true/false) – einschalten mit: sudo linprint cups on", "bool", False),
     "features.pc_capture": ("PC-Erfassung: MAC und Rechnername für die PC-Liste (true/false)", "bool", False),
     "general.UI_LANGUAGE": ("Sprache der Weboberfläche: de, en, fr, it", "choice:de,en,fr,it", False),
     "logging.level": ("Detailgrad des Logs: DEBUG, INFO, WARNING, ERROR", "choice:DEBUG,INFO,WARNING,ERROR", False),
@@ -402,6 +404,11 @@ class Config:
                 for (sec, key), (val, why) in CHANGED_ON_UPDATE.items():
                     cp.set(sec, key, val)
                     self.migrated.append(f"{sec}.{key}={val}: {why}")
+                if not raw.has_option("cups", "enabled"):   # wer CUPS schon nutzt, behält es
+                    use = shutil.which("lpstat") is not None
+                    cp.set("cups", "enabled", "true" if use else "false")
+                    if use:
+                        self.migrated.append("cups.enabled=true (CUPS war schon installiert)")
                 cp.set("general", "config_version", "2")
         if not cp.get("general", "rootdir"):
             cp.set("general", "rootdir", self.root)
@@ -1061,7 +1068,97 @@ def raw_printers(cfg, check=True, zebra=False):
 def all_printers(cfg, check=True, zebra=False):
     printers = raw_printers(cfg, check, zebra)
     names = {p["name"] for p in printers}
+    if not cups_on(cfg):
+        return printers
     return printers + [p for p in cups_printers() if p["name"] not in names]
+
+
+def _printer_index(cfg):
+    """[(name, ip, typ)] aller eingerichteten Drucker (eigene + CUPS)."""
+    out = [(p["name"], p.get("ip") or "", "raw") for p in cfg.manual_printers()]
+    for name, uri in cups_device_uris().items():
+        host = urlparse(uri).hostname or ""
+        out.append((name, host, "system"))
+    return out
+
+
+def find_printer(cfg, token, strict=True):
+    """Drucker per Name, IP, Hostname oder eindeutigem Namensanfang finden (für die Shell – Namen sind oft lang).
+    strict=False: unbekannt → token unverändert zurück."""
+    if not token:
+        return token
+    idx = _printer_index(cfg)
+    t = token.strip()
+    tl = t.lower()
+    for name, _, _ in idx:
+        if name == t:
+            return name
+    hits = [n for n, _, _ in idx if n.lower() == tl]
+    if len(hits) == 1:
+        return hits[0]
+    hits = [n for n, ip, _ in idx if ip and ip.lower() == tl]          # IP oder Hostname wie in der URI
+    if len(set(hits)) == 1:
+        return hits[0]
+    pre = [n for n, _, _ in idx if n.lower().startswith(tl)] or [n for n, _, _ in idx if tl in n.lower()]
+    if len(set(pre)) == 1:
+        return pre[0]
+    if not hits and not pre and not re.fullmatch(r"[\d.]+", t):      # Hostname auflösen (erst zuletzt – DNS kann dauern)
+        try:
+            ip = socket.gethostbyname(t)
+            hits = [n for n, x, _ in idx if x == ip]
+            if len(set(hits)) == 1:
+                return hits[0]
+        except OSError:
+            pass
+    cands = sorted(set(hits or pre))
+    if cands and strict:
+        raise SystemExit(f"„{token}“ ist nicht eindeutig: {', '.join(cands)}")
+    if strict:
+        raise SystemExit(f"Kein Drucker „{token}“ gefunden (Name, IP, Hostname oder Namensanfang). Liste: linprint printers")
+    return token
+
+
+PRINTER_ARGS = {"remove-printer": ["name"], "zebra": ["name"], "printer": ["name"], "reprint": ["printer"],
+                "stats": ["printer"], "last": ["printer"], "queue": ["printer"], "default": ["label", "document"],
+                "test": ["printer"]}
+
+
+def resolve_printer_args(cfg, args):
+    for attr in PRINTER_ARGS.get(args.cmd, []):
+        v = getattr(args, attr, None)
+        if v:
+            setattr(args, attr, find_printer(cfg, v, strict=args.cmd not in ("last", "stats")))
+    if args.cmd == "test" and (getattr(args, "what", "") or "print") == "print" and getattr(args, "target", None):
+        args.target = find_printer(cfg, args.target)
+
+
+OFFICE_RE = re.compile(r"\b(HP|Hewlett|OfficeJet|LaserJet|DeskJet|ENVY|Brother|HL-\w+|MFC-\w+|DCP-\w+)", re.I)
+
+
+def office_brand(text):
+    t = text or ""
+    if re.search(r"\bBrother\b|\b(HL|MFC|DCP)-[A-Z]?\d", t, re.I):
+        return "Brother"
+    if re.search(r"\bHP\b|Hewlett|OfficeJet|LaserJet|DeskJet|\bENVY\b", t, re.I):
+        return "HP"
+    return ""
+
+
+def office_short_name(text):
+    """Kurzer, eindeutiger CUPS-Name: 'HP OfficeJet Pro 8025e' → HP_OJ8025, 'Brother HL-L2350DW' → Brother_HL-L2350."""
+    t = text or ""
+    b = office_brand(t)
+    if b == "Brother":
+        m = re.search(r"\b((?:HL|MFC|DCP)-[A-Z]?\d{3,4})", t, re.I)
+        return f"Brother_{m.group(1).upper()}" if m else "Brother"
+    if b == "HP":
+        fam = next((k for w, k in (("officejet", "OJ"), ("laserjet", "LJ"), ("deskjet", "DJ"), ("envy", "ENVY"))
+                    if w in t.lower()), "")
+        m = re.search(r"\b([A-Z]?\d{3,5})[a-z]{0,3}\b", re.sub(r"(?i)officejet|laserjet|deskjet|pro|mfp|series", " ", t))
+        mod = m.group(1).upper() if m else ""
+        return "HP_" + "_".join(x for x in (fam, mod) if x) if (fam or mod) else "HP"
+    base = re.sub(r"[^A-Za-z0-9_-]+", "_", t)[:24].strip("_")
+    return base or "Buerodrucker"
 
 
 def get_raw(cfg, name):
@@ -1262,6 +1359,16 @@ def _pdf_pages(data):
     return max(1, len(re.findall(rb"/Type\s*/Page[^s]", data)))
 
 
+def count_unit(cfg, printer, kind):
+    """Etiketten oder Seiten? Eigene Etikettendrucker, ZPL/RAW und der Standard-Etikettendrucker zählen Etiketten,
+    alles andere (Büro-/Dokumentdrucker über CUPS) Seiten."""
+    if kind in ("zpl", "raw") or printer == cfg.get("printers", "label"):
+        return "labels"
+    if any(p["name"] == printer for p in cfg.manual_printers()):
+        return "labels"
+    return "pages"
+
+
 def _deliver(cfg, printer, data, kind, copies, title):
     """Auftrag an den Drucker senden. Gibt (Meldung, Anzahl Etiketten/Seiten) zurück."""
     manual = {p["name"]: p for p in cfg.manual_printers()}
@@ -1304,6 +1411,8 @@ def _deliver(cfg, printer, data, kind, copies, title):
         return msg, labels, warning
     if not cups_available():
         raise PrintError(f"Drucker '{printer}' ist nicht eingerichtet")
+    if not cfg.getbool("cups", "enabled"):
+        raise PrintError(f"'{printer}' ist ein Büro-/Dokumentdrucker, diese sind ausgeschaltet (Funktionen → Büro-/Dokumentdrucker)")
     payload = svg_to_pdf(data) if kind == "svg" else data
     cmd = ["lp", "-d", printer, "-n", str(copies), "-t", (title or f"linprint-{kind}")[:120]]
     if kind in ("zpl", "raw"):
@@ -1605,17 +1714,28 @@ class Stats:
         self.path = p if writable else None
         return self
 
-    def add(self, printer, labels, jobs=1, client=None):
-        """client: {"ip", "station", "agent", "origin", "user", "source"} – Endpunkt, der gedruckt hat."""
+    def unit(self, printer):
+        """'labels' (Etiketten) oder 'pages' (Seiten auf Büro-/Dokumentdruckern) – getrennt gezählt."""
+        return self.data.get("units", {}).get(printer, "labels")
+
+    def add(self, printer, labels, jobs=1, client=None, unit="labels"):
+        """client: {"ip", "station", "agent", "origin", "user", "source"} – Endpunkt, der gedruckt hat.
+        unit: 'labels' oder 'pages' – die Anzahl steht immer in 'labels', die Einheit pro Drucker in data['units']."""
         now = datetime.datetime.now()
         day = now.date().isoformat()
         with self.lock:
+            units = self.data.setdefault("units", {})
+            if unit == "pages":
+                units[printer] = "pages"
+            else:
+                units.pop(printer, None)
             e = self.data["days"].setdefault(day, {}).setdefault(printer, {"jobs": 0, "labels": 0})
             e["jobs"] += jobs
             e["labels"] += labels
             self.data.setdefault("since", day)
-            hours = self.data.setdefault("hours", {}).setdefault(day, [0] * 24)
-            hours[now.hour] += labels
+            if unit != "pages":  # Stosszeiten nur für Etiketten
+                hours = self.data.setdefault("hours", {}).setdefault(day, [0] * 24)
+                hours[now.hour] += labels
             if client is not None:
                 key = client.get("ip") or f"({client.get('source') or 'lokal'})"
                 c = self.data.setdefault("cdays", {}).setdefault(day, {}).setdefault(key, {}).setdefault(printer, [0, 0])
@@ -1677,7 +1797,7 @@ class Stats:
                            for i in range(n))
             series = [days.get((today - datetime.timedelta(days=i)).isoformat(), {}).get(name, {}).get("labels", 0)
                       for i in range(13, -1, -1)]
-            out.append({"name": name, "today": total(1), "week": total(7), "month": total(30),
+            out.append({"name": name, "today": total(1), "week": total(7), "month": total(30), "unit": self.unit(name),
                         "total": sum(v.get(name, {}).get("labels", 0) for v in days.values()), "series": series})
         return {"since": self.data.get("since"), "printers": out}
 
@@ -1697,7 +1817,12 @@ class Stats:
                     if printer and name != printer:
                         continue
                     e = out.setdefault(key, {"key": key, "today": 0, "week": 0, "month": 0, "total": 0, "jobs": 0,
-                                             "jobs_period": 0, "labels_period": 0, "printers": {}})
+                                             "jobs_period": 0, "labels_period": 0, "pages_period": 0, "printers": {}})
+                    if self.unit(name) == "pages":  # Seiten getrennt von Etiketten
+                        if days is None or d in win.get(days, window(days)):
+                            e["pages_period"] += labels
+                            e["jobs_period"] += jobs
+                        continue
                     e["total"] += labels
                     e["jobs"] += jobs
                     for n, k in ((1, "today"), (7, "week"), (30, "month")):
@@ -1735,15 +1860,16 @@ class Stats:
             for d, per in self.data.get("days", {}).items():
                 if d in keep:
                     try:
-                        weekdays[datetime.date.fromisoformat(d).weekday()] += sum(v.get("labels", 0) for v in per.values())
+                        weekdays[datetime.date.fromisoformat(d).weekday()] += sum(
+                            v.get("labels", 0) for k, v in per.items() if self.unit(k) != "pages")
                     except ValueError:
                         pass
         return {"hours": hours, "weekdays": weekdays, "days": days}
 
-    def today_total(self):
+    def today_total(self, unit="labels"):
         day = datetime.date.today().isoformat()
         with self.lock:
-            return sum(v.get("labels", 0) for v in self.data["days"].get(day, {}).values())
+            return sum(v.get("labels", 0) for k, v in self.data["days"].get(day, {}).items() if self.unit(k) == unit)
 
     def today_by_printer(self):
         day = datetime.date.today().isoformat()
@@ -1924,7 +2050,7 @@ class PrintQueue:
                 REPRINT.put(cfg, it["job"], it["data"], it["kind"], it["copies"], it["title"])
                 it["job"]["warning"] = warning
                 self._finish(it, "ok", (f"nachgedruckt nach {n} Fehlversuch(en) – " if n else "aus der Warteschlange gedruckt – ") + msg)
-                STATS.add(pr, labels)
+                STATS.add(pr, labels, unit=count_unit(cfg, pr, it["kind"]))
                 log.info("Druckjob %s aus der Warteschlange gedruckt (%s)", it["job"]["id"], pr)
         self.active = False
 
@@ -2022,7 +2148,7 @@ def _print_audit(cfg, job, user, status, error=""):
               {"job": job.get("id"), "printer": job.get("printer"), "format": job.get("type"),
                "copies": job.get("copies"), "labels": job.get("labels"), "station": job.get("station"),
                "client": job.get("client"), "user": job.get("user"), "state": job.get("status"),
-               "warning": job.get("warning"), "error": error}, status)
+               "warning": job.get("warning"), "error": error, "unit": job.get("unit")}, status)
 
 
 def endpoint_info(ip, station=None, source="api", user=None):
@@ -2068,6 +2194,7 @@ def _print_document(cfg, data, kind=None, printer=None, copies=1, title=None, so
     except ValueError:
         copies = 1
     printer, station, route = resolve_printer(cfg, printer, kind, role, client_ip)
+    LAST_PRINT[0] = time.time()
 
     # Druckinhalte werden nie gespeichert – nur Metadaten für die Jobliste
     job = {"id": uuid.uuid4().hex[:12], "time": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -2097,8 +2224,9 @@ def _print_document(cfg, data, kind=None, printer=None, copies=1, title=None, so
         log.error("Druckjob %s fehlgeschlagen: %s", job["id"], job["message"])
         raise PrintError(job["message"])
     job.update(status="ok", message=msg, warning=warning)
-    job["labels"] = labels
-    STATS.add(printer, labels, client=endpoint_info(client_ip, station, source, client_user))
+    unit = count_unit(cfg, printer, kind)
+    job["labels"], job["unit"] = labels, unit
+    STATS.add(printer, labels, client=endpoint_info(client_ip, station, source, client_user), unit=unit)
     REPRINT.put(cfg, job, data, kind, copies, title)
     log.info("Druckjob %s: %s -> %s (%d Bytes, %dx%s)", job["id"], kind, printer, len(data), copies,
              f", {route}" if route else "")
@@ -2372,16 +2500,16 @@ def printer_light(p):
     if st == "Printing":
         return "ok", "ok", "Druckt gerade."
     if "Papier leer" in t:
-        return "bad", "paper", "Neue Etikettenrolle einlegen und die Klappe schliessen. Wartende Etiketten druckt der Drucker danach selbst."
+        return "bad", "paper", "Neue Rolle einlegen, Klappe schliessen."
     if "Druckkopf offen" in t:
-        return "bad", "head", "Klappe des Druckers schliessen."
+        return "bad", "head", "Klappe schliessen."
     if "Farbband leer" in t:
         return "bad", "ribbon", "Neues Farbband einlegen."
     if "Pausiert" in t:
-        return "bad", "pause", "Der Drucker ist pausiert – „Fortsetzen“ drücken."
+        return "bad", "pause", "„Fortsetzen“ drücken."
     if st in ("Unreachable", "Disabled"):
-        return "bad", "offline", "Drucker eingeschaltet? Netzwerk- bzw. USB-Kabel prüfen. Aufträge warten so lange in der Warteschlange."
-    return "warn", "error", "Der Drucker meldet eine Störung – Klappe, Etikettenrolle und Farbband prüfen."
+        return "bad", "offline", "Eingeschaltet? Kabel prüfen."
+    return "warn", "error", "Klappe, Rolle und Farbband prüfen."
 
 
 def history_jobs(cfg, limit=30):
@@ -2404,7 +2532,8 @@ def history_jobs(cfg, limit=30):
         seen.add(jid)
         jobs.append({"id": jid, "time": e.get("created_at", ""), "printer": d.get("printer", ""),
                      "client": d.get("client", ""), "station": d.get("station", ""), "type": d.get("format", ""),
-                     "copies": d.get("copies", 1), "status": state, "from_log": True})
+                     "copies": d.get("copies", 1), "status": state, "from_log": True,
+                     "message": d.get("error", "") or e.get("error", ""), "unit": d.get("unit", "")})
         if len(jobs) >= limit:
             break
     return jobs
@@ -3275,6 +3404,46 @@ class Discovery:
 DISCOVERY = Discovery()
 
 
+def background_discovery(cfg):
+    """Schonende Suche im eigenen Netz: neue, nicht eingerichtete Drucker als Info in der Glocke.
+    Büro-Drucker (HP/Brother) nur, wenn Büro-/Dokumentdrucker (CUPS) eingeschaltet sind."""
+    if not cfg.getbool("features", "discovery_background") or DISCOVERY.state["running"]:
+        return []
+    nets = [n[1] for n in local_networks() if n[1].num_addresses <= 1024]   # nur eigenes Netz, max. /22
+    if not nets:
+        return []
+    try:
+        res = discover(cfg, ",".join(map(str, nets)), gentle=True)
+    except Exception as e:
+        log.debug("Hintergrundsuche: %s", e)
+        return []
+    path = os.path.join(cfg.root, "discovery-seen.json")
+    seen = set(_jread(path, []) or [])
+    new = []
+    for e in res:
+        if e.get("configured") or (not e.get("label") and not (e.get("office") and cups_on(cfg))):
+            continue
+        key = e.get("mac") or e.get("ip") or e.get("key")
+        if key in seen:
+            continue
+        seen.add(key)
+        new.append(e)
+        NOTICES.add(f"Neuer Drucker gefunden: {e.get('title')}",
+                    f"{e.get('ip') or e.get('device', '')} – noch nicht eingerichtet. Unter Drucker → Drucker suchen hinzufügen.",
+                    "#search-card")
+    if new:
+        try:
+            _jwrite(path, sorted(seen)[-500:])
+        except OSError:
+            pass
+        log.info("Hintergrundsuche: %d neue(r) Drucker", len(new))
+    with DISCOVERY.lock:   # Ergebnis auch in „Drucker suchen“ anzeigen, wenn dort gerade nichts läuft
+        if not DISCOVERY.state["running"]:
+            DISCOVERY.state.update(results=res, finished=datetime.datetime.now().isoformat(timespec="seconds"),
+                                   networks=[str(n) for n in nets], background=True)
+    return new
+
+
 def parse_subnets(text):
     nets = []
     for part in re.split(r"[\s,;]+", text or ""):
@@ -3355,6 +3524,11 @@ def _finish(entry, conf_ips, conf_uris):
     m = re.search(r"\b(Z[A-Z]{1,2}\d{3,4}[a-z]?)", entry["title"])
     base = m.group(1) if m else re.sub(r"[^A-Za-z0-9_-]+", "_", entry["title"])[:30].strip("_")
     entry["suggested_name"] = base or "Drucker"
+    brand = office_brand(text + " " + entry["title"])
+    if brand and not entry["label"]:
+        entry["office"] = brand
+        entry["suggested_name"] = office_short_name(text + " " + entry["title"])
+        entry["suggest"] = "everywhere" if ("ipp" in uris or "ipps" in uris) else "cups"
     entry["sources"] = sorted(set(entry.get("sources", [])))
     return entry
 
@@ -3374,7 +3548,18 @@ def probe_host(cfg, target):
     return entry
 
 
-def discover(cfg, subnets=None, scan=True, progress=lambda n=1: None, total=lambda t: None, networks=lambda n: None):
+LAST_PRINT = [0.0]   # Zeitpunkt des letzten Druckauftrags – Hintergrundsuche pausiert währenddessen
+
+
+def _wait_idle(gentle):
+    if gentle:
+        while time.time() - LAST_PRINT[0] < 5:
+            time.sleep(1)
+
+
+def discover(cfg, subnets=None, scan=True, progress=lambda n=1: None, total=lambda t: None, networks=lambda n: None,
+             gentle=False):
+    """gentle=True (Hintergrundsuche): max. 32 parallel, kurze Timeouts, pausiert beim Drucken."""
     results = {}
     own_ips = set(local_ips())
 
@@ -3408,14 +3593,15 @@ def discover(cfg, subnets=None, scan=True, progress=lambda n=1: None, total=lamb
 
     with concurrent.futures.ThreadPoolExecutor(8) as side:
         f_avahi = side.submit(avahi_discover)
-        f_lpinfo = side.submit(lpinfo_devices)
+        f_lpinfo = side.submit(lpinfo_devices if cups_on(cfg) else list)
         open_ports = collections.defaultdict(list)
         if tasks:
             def check(t):
-                okp = tcp_reachable(t[0], t[1], 0.6)
+                _wait_idle(gentle)
+                okp = tcp_reachable(t[0], t[1], 0.3 if gentle else 0.6)
                 progress()
                 return t, okp
-            with concurrent.futures.ThreadPoolExecutor(128) as ex:
+            with concurrent.futures.ThreadPoolExecutor(32 if gentle else 128) as ex:
                 for (h, p), okp in ex.map(check, tasks):
                     if okp:
                         open_ports[h].append(p)
@@ -3451,7 +3637,7 @@ def discover(cfg, subnets=None, scan=True, progress=lambda n=1: None, total=lamb
                     results[ip]["only631"] = False
         progress()
 
-    with concurrent.futures.ThreadPoolExecutor(32) as ex:
+    with concurrent.futures.ThreadPoolExecutor(8 if gentle else 32) as ex:
         list(ex.map(_enrich, [e for e in results.values() if e.get("ip")]))
 
     conf_ips, conf_uris = _configured_index(cfg)
@@ -3785,14 +3971,29 @@ def doctor(cfg):
             missing = [ip for ip in local_ips() if ip not in ci["san"]]
             if missing:
                 add("warn", "Zertifikat-Adressen", f"IP {', '.join(missing)} fehlt → sudo linprint cert --trust")
-    if cups_available():
+    if not cfg.getbool("cups", "enabled"):
+        add("ok", "CUPS", "aus – nur Etikettendrucker" + (" (installiert, ungenutzt)" if cups_available() else ""))
+    elif not cups_available():
+        add("bad", "CUPS", "eingeschaltet, aber nicht installiert → sudo linprint cups on")
+    else:
         try:
             running = "is running" in _run(["lpstat", "-r"]).stdout.decode()
         except Exception:
             running = False
-        add("ok" if running else "warn", "CUPS", "läuft" if running else "läuft nicht → sudo systemctl enable --now cups")
-    else:
-        add("ok", "CUPS", "nicht installiert (nur nötig für Büro-/Dokumentdrucker)")
+        add("ok" if running else "bad", "CUPS", "läuft" if running else "läuft nicht → sudo systemctl enable --now cups")
+        if running:
+            for p in cups_printers():
+                if p["status"] == "Disabled":
+                    add("warn", f"Büro-Drucker {p['name']}", "angehalten → sudo cupsenable " + p["name"])
+            grp = cups_admin_group()
+            if grp and service_ids():
+                try:
+                    import grp as _g
+                    members = _g.getgrnam(grp).gr_mem
+                    add("ok" if SERVICE_USER in members else "warn", "CUPS-Rechte",
+                        f"{SERVICE_USER} in Gruppe {grp}" if SERVICE_USER in members else f"fehlt → sudo usermod -aG {grp} {SERVICE_USER}")
+                except KeyError:
+                    pass
     for prog, pkg, what in (("pdftoppm", "poppler-utils", "PDF → ZPL"), ("rsvg-convert", "librsvg2-bin", "SVG"),
                             ("avahi-browse", "avahi-utils", "Bonjour-Suche"), ("openssl", "openssl", "Zertifikate")):
         add("ok" if shutil.which(prog) else "warn", what, prog if shutil.which(prog) else f"fehlt (Paket {pkg})")
@@ -4193,6 +4394,16 @@ class ApiHandler(BaseHandler):
 
     def _post(self):
         path, q = self.route()
+        if path.lower() == "/internal/restart" and self.client_ip in ("127.0.0.1", "::1"):
+            if not hmac.compare_digest(self.headers.get("X-LinPrint-Token", ""), INTERNAL_TOKEN):
+                return self.send_json({"ok": False, "error": "Neustart nur als root (sudo linprint restart) oder aus der Web-Konsole"}, 403)
+            try:
+                d = json.loads(self.read_body().decode("utf-8") or "{}")
+                tgt = "device" if d.get("target") == "device" else "service"
+                ok_ = do_restart(self.cfg, tgt, "console", "Web-Konsole/Shell")
+                return self.send_json({"ok": bool(ok_), "error": "" if ok_ else "Dienst läuft nicht unter systemd"})
+            except ValueError as e:
+                return self.send_json({"ok": False, "error": str(e)}, 400)
         if path.lower() == "/internal/queue" and self.client_ip in ("127.0.0.1", "::1"):
             try:
                 d = json.loads(self.read_body().decode("utf-8") or "{}")
@@ -4300,6 +4511,7 @@ ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/restore": "BACKUP_RESTORED", "/ui/api/update": "UPDATE_STARTED",
     "/ui/api/branding": "SETTINGS_CHANGED", "/ui/api/praxis": "SETTINGS_CHANGED",
     "/ui/api/features": "SETTINGS_CHANGED", "/ui/api/statuspage": "SETTINGS_CHANGED",
+    "/ui/api/cups/install": "SETTINGS_CHANGED",
 }
 
 
@@ -4469,6 +4681,8 @@ class WebHandler(BaseHandler):
                 {k: r[k] for k in ("tag", "date", "prerelease", "notes")} for r in rels]})
         if path == "/ui/api/update/progress":
             return self.send_json({**UPDATE_PROG, "current": VERSION})
+        if path == "/ui/api/cups/install":
+            return self.send_json({**cups_install_state(self.cfg), "enabled": self.cfg.getbool("cups", "enabled")})
         if path == "/ui/api/update":
             if q.get("check"):
                 check_update(self.cfg)
@@ -4652,6 +4866,7 @@ class WebHandler(BaseHandler):
         return {"version": VERSION, "author": AUTHOR, "hostname": socket.gethostname(), "rootdir": self.cfg.root,
                 "user": user, "login": self.login_enabled(), "pi": is_raspberry_pi(),
                 "cups": cups_available(), "lpadmin": bool(shutil.which("lpadmin")),
+                "cups_enabled": self.cfg.getbool("cups", "enabled"), "cups_packages": CUPS_PACKAGES,
                 "svg": bool(shutil.which("rsvg-convert") or shutil.which("inkscape")),
                 "zplconv": bool(shutil.which("pdftoppm")),
                 "system": [p for p in printers if p["type"] == "system"],
@@ -4667,7 +4882,7 @@ class WebHandler(BaseHandler):
                 "unknown_fallback": self.cfg.getbool("printers", "unknown_fallback"),
                 "update": {"available": UPDATE.get("available"), "latest": UPDATE.get("latest"),
                            "repo": self.cfg.get("update", "repo")},
-                "today": STATS.today_total(), "reprint": REPRINT.ids(),
+                "today": STATS.today_total(), "today_pages": STATS.today_total("pages"), "reprint": REPRINT.ids(),
                 "reprint_minutes": REPRINT.minutes(self.cfg),
                 "api_allow": self.cfg.get("security", "api_allow"), "api_key": bool(self.cfg.get("security", "api_key")),
                 "alerts": {**{k: self.cfg.get("alerts", k) for k in DEFAULTS["alerts"] if k != "smtp_password"},
@@ -4731,6 +4946,13 @@ class WebHandler(BaseHandler):
                             data.get("model") or "everywhere", data.get("description", ""), data.get("location", ""))
             self._set_default(name, data.get("set_default"))
             result["name"] = name
+        elif path == "/ui/api/cups/install":
+            result.update(cups_install_start(self.cfg))
+        elif path == "/ui/api/restart":
+            tgt = "device" if data.get("target") == "device" else "service"
+            if not do_restart(self.cfg, tgt, user, "Weboberfläche"):
+                raise PrintError("LinPrint läuft nicht als Dienst – Neustart nur auf dem Gerät möglich")
+            result["target"] = tgt
         elif path == "/ui/api/cups/delete":
             cups_remove(str(data.get("name", "")))
         elif path == "/ui/api/defaults":
@@ -5271,7 +5493,13 @@ button.danger{background:var(--bad);color:#fff;border-color:var(--bad)}button.da
 #info .kv{grid-template-columns:150px 1fr}#info h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:16px 0 6px}
 #info code{word-break:break-all}#info .about{margin:0 0 10px;max-width:640px;line-height:1.5}
 body.pages main .grid2:not(:has(> :not(.pg-hide))){display:none!important}
+dialog.cf .ft .del:disabled{opacity:.45;cursor:not-allowed}
 dialog.cf.red .ft .del{background:var(--bad);border-color:var(--bad);color:#fff}
+.del.ghost{background:transparent;border-color:transparent;color:var(--mute)}.del.ghost:hover{color:var(--bad);border-color:var(--bad)}
+.tile .del.ghost{margin-left:auto}.why{color:var(--mute);margin-top:2px;max-width:280px}
+main input:not([type]),main input[type=text],main input[type=email],main input[type=tel],main input[type=url],main textarea,dialog input:not([type]),dialog input[type=text]{padding-right:30px}
+#xclr{position:fixed;z-index:9999;width:22px;height:22px;border-radius:50%;border:0;padding:0;display:none;align-items:center;justify-content:center;
+ background:var(--line);color:var(--ink);font:600 14px/1 system-ui;cursor:pointer;opacity:.85}#xclr:hover{opacity:1;background:var(--mute);color:var(--bg)}
 #spg-card h3.sub{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:18px 0 8px;padding-top:12px;border-top:1px solid var(--line)}
 #spg-card h3.sub:first-of-type{border-top:0;padding-top:0;margin-top:6px}#spg-card .fx{margin:0 0 6px}
 #spg-card textarea{width:100%;resize:vertical;min-height:44px;font:inherit}
@@ -5623,6 +5851,28 @@ function rawRow(p){const n=J(p.name);const where=p.conn==="usb"?`USB ${esc(p.dev
  <td class="st ${esc(p.status)}">${esc(p.status_text)}</td><td class="act">${p.language==="zpl"?`<button class="pri" onclick='openZebra(${n})'>Verwalten</button>`:""}
  <button onclick='testPrint(${n},"zpl")'>Testetikett</button>
  ${more(defBtns(p.name)+`<hr><button class="del" onclick='delPrinter(${n},"raw")'>Entfernen</button>`)}</td></tr>`}
+/* Büro-/Dokumentdrucker: Schalter, Installation aus dem Browser, Liste */
+let CUPSP=null;
+function sysRender(){const e=$("sys");if(!e||!S)return;
+ if(CUPSP){e.innerHTML=cupsProgHTML(CUPSP);return}
+ if(S.cups&&S.cups_enabled){e.innerHTML=`<div class="btns" style="margin-bottom:10px"><button class="pri" onclick='openAdd({suggest:"cups"})'>${esc(T("Büro-/Dokumentdrucker hinzufügen…"))}</button>
+   <button onclick="pgShow('search-card',true)">${esc(T("Im Netz suchen"))}</button></div>`+(S.system.length?table(S.system,sysRow,["Drucker","Geräte-URI","Status"]):`<p class="empty">${esc(T("Noch kein Büro-/Dokumentdrucker. HP und Brother werden bei der Suche als Vorschlag angezeigt."))}</p>`);return}
+ if(S.cups){e.innerHTML=`<p class="hint">${esc(T("Büro-/Dokumentdrucker sind ausgeschaltet – LinPrint druckt nur auf Etikettendrucker. CUPS ist installiert."))}</p>
+   <div class="btns"><button class="pri" onclick="cupsSwitch(true)">${esc(T("Einschalten…"))}</button></div>`;return}
+ e.innerHTML=`<p class="hint">${esc(T("Für HP-, Brother- und andere A4-Drucker braucht LinPrint CUPS. Ohne CUPS bleibt LinPrint schlanker – für reine Etikettendrucker ist es nicht nötig."))}</p>
+  <div class="btns"><button class="pri" onclick="cupsInstall()">${esc(T("CUPS installieren…"))}</button></div>`}
+function cupsSwitch(on){cfAsk("Änderung bestätigen",`<table><tr><td>${esc(T("Büro-/Dokumentdrucker (CUPS)"))}</td><td class="o">${esc(T(on?"Aus":"Ein"))}</td><td class="a">→</td><td class="n${on?"":" off"}">${esc(T(on?"Ein":"Aus"))}</td></tr></table>`,"Bestätigen",!on,true)
+ .then(o=>o&&api("/ui/api/features",{changes:{cups:on}}).then(()=>{toast(T("Übernommen"));load()}).catch(x=>toast(x.message,false)))}
+function cupsInstall(){cfAsk("CUPS installieren",`<p>${esc(T("Folgende Pakete werden aus den offiziellen Paketquellen installiert:"))}</p><p><code>${(S.cups_packages||[]).map(esc).join(" ")}</code></p>
+ <div class="hint">${esc(T("Etwa 100–200 MB, je nach Internet 3–15 Minuten. Die Installation läuft im Hintergrund weiter – auch wenn Sie diese Seite schliessen. Drucken auf Etikettendrucker geht währenddessen weiter. Am Ende startet LinPrint kurz neu."))}</div>`,"Installieren",false,true)
+ .then(async o=>{if(!o)return;try{const r=await api("/ui/api/cups/install",{});if(r.installed){toast(T("CUPS ist bereits installiert"));return load()}CUPSP={pct:2,step:T("Wird vorbereitet"),running:true};sysRender();cupsPoll()}catch(x){toast(x.message,false)}})}
+function cupsProgHTML(u){return `<div class="updprog${u.error?" bad":u.pct>=100?" ok":""}"><div class="up-h"><b>${esc(u.error?T("Installation fehlgeschlagen"):T(u.step))}</b><span>${u.pct} %</span></div>
+ <div class="up-bar"><div style="width:${u.pct}%"></div></div><div class="up-s small">${u.error?`<pre style="white-space:pre-wrap">${esc(u.error)}</pre>${esc(T("Auf dem Gerät erneut versuchen:"))} <code>sudo linprint cups on</code>`:
+ esc(T("Läuft im Hintergrund weiter – Sie können diese Seite schliessen."))}</div></div>`}
+async function cupsPoll(){let u=null;try{u=await api("/ui/api/cups/install")}catch(x){}
+ if(u){CUPSP=u;sysRender();if(u.error){CUPSP=null;$("sys").innerHTML=cupsProgHTML(u);return}
+  if(u.installed&&!u.running){CUPSP={...u,pct:100,step:T("Fertig – LinPrint startet kurz neu")};sysRender();setTimeout(()=>{CUPSP=null;load()},6000);return}}
+ setTimeout(cupsPoll,1500)}
 function sysRow(p){const n=J(p.name);return `<tr><td><b>${esc(p.name)}</b>${tags(p.name)}</td><td class="small">${esc(p.uri)}</td><td class="st ${esc(p.status)}">${esc(p.status_text)}</td>
  <td class="act"><button onclick='testPrint(${n},"pdf")'>Testseite</button> ${more(defBtns(p.name)+`<hr><button class="del" onclick='delPrinter(${n},"system")'>Entfernen</button>`)}</td></tr>`}
 function table(list,row,head){return `<div class="tw"><table><tr>${head.map(h=>`<th>${h}</th>`).join("")}<th></th></tr>${list.map(row).join("")}</table></div>`}
@@ -5660,7 +5910,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
   <td>${c.station?`<span class="badge on">${esc(c.station)}</span>`:'<span class="badge warn">nicht zugeordnet</span>'}</td>
   <td class="act">${c.station?"":`<button onclick='openStation({match:${J(c.ip)}})'>Zuordnen…</button>`}</td></tr>`,["PC (IP)","Zuletzt","Arbeitsplatz"]):`<p class="empty">Seit dem Start hat noch kein PC gedruckt.</p>`;
  $("raw").innerHTML=S.raw.length?table(S.raw,rawRow,["Drucker","Verbindung","Status"]):`<p class="empty">Noch kein Drucker eingerichtet – unten „Suchen“ klicken.</p>`;
- $("sys").innerHTML=S.cups?(S.system.length?table(S.system,sysRow,["Drucker","Geräte-URI","Status"]):`<p class="empty">Keine CUPS-Drucker.</p>`):`<p class="empty">CUPS ist nicht installiert (nur für Büro-/Dokumentdrucker nötig: <code>sudo apt install cups</code>).</p>`;
+ sysRender();
  if(!$("s-net").value)$("s-net").placeholder="automatisch: "+(S.subnets.join(", ")||"–");
  const all=[...S.raw,...S.system].map(p=>p.name);
  for(const [id,k] of [["d-doc","document"],["d-label","label"]]){const s=$(id);
@@ -5670,10 +5920,12 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  $("svc").innerHTML=`<span>Gerät</span><span>${esc(S.hostname)}${S.pi?" (Raspberry Pi)":""}</span>
  <span>Autostart</span><span>${sv.enabled==="enabled"?"aktiv":"nicht eingerichtet"}</span>
  <span>API-Adresse</span><span>${apiAddr(n,host)}</span>
- <span>Heute gedruckt</span><span>${S.today} Etiketten/Seiten</span>
+ <span>Heute gedruckt</span><span>${S.today} ${T("Etiketten")}${S.today_pages?` · ${S.today_pages} ${T("Seiten")}`:""}</span>
  <span>Speicher</span><span>${esc(S.storage)}</span>
  <span>PDF→ZPL / SVG</span><span>${yn(S.zplconv)} / ${yn(S.svg)}</span>
- <span>Mitschnitt</span><span>${capText()}</span>`;
+ <span>Mitschnitt</span><span>${capText()}</span>
+ <span>Neustart</span><span class="btns"><button onclick="restartAsk('service')">${ic("refresh")} ${esc(T("LinPrint neu starten…"))}</button>
+  <button class="del" onclick="restartAsk('device')">${esc(T("Gerät neu starten…"))}</button></span>`;
  const RP=S.reprint||{};
  renderSimple();renderBrand();renderPraxis();
  const STX={ok:"gedruckt",queued:"wartet",error:"Fehler",expired:"verworfen",deleted:"gelöscht",pending:"läuft"};
@@ -5705,16 +5957,16 @@ function showMode(){const simple=getMode()==="simple";document.body.classList.to
 function toggleMode(){const n=getMode()==="simple"?"advanced":"simple";try{localStorage.setItem("lp-mode",n);localStorage.setItem("lp-mode-n",S&&S.raw.length>1?"many":"one")}catch(e){}showMode();if(n==="advanced"){loadStats().catch(()=>{});loadAudit().catch(()=>{});loadLogs()}}
 function hintFor(p){const t=(p.status_text||"")+" "+(p.status||"");
  if(p.status==="Available")return["","Alles in Ordnung."];
- if(/Papier leer/.test(t))return["warn","Neue Etikettenrolle einlegen und die Klappe schliessen. Wartende Etiketten druckt der Drucker danach selbst."];
+ if(/Papier leer/.test(t))return["warn","Neue Rolle einlegen, Klappe schliessen."];
  if(/Druckkopf offen/.test(t))return["warn","Klappe des Druckers schliessen."];
  if(/Farbband leer/.test(t))return["warn","Neues Farbband einlegen."];
  if(/Pausiert/.test(t))return["warn","Der Drucker ist pausiert – „Fortsetzen“ drücken."];
- if(p.status==="Unreachable"||p.status==="Disabled")return["bad","Drucker eingeschaltet? Netzwerk- bzw. USB-Kabel prüfen. Aufträge warten so lange in der Warteschlange."];
+ if(p.status==="Unreachable"||p.status==="Disabled")return["bad","Eingeschaltet? Kabel prüfen."];
  return["warn","Der Drucker meldet eine Störung – Klappe, Etikettenrolle und Farbband prüfen."]}
 const STEPS={"Papier leer":["Klappe des Druckers öffnen.","Neue Etikettenrolle einlegen – Etiketten zeigen nach oben, unter den Führungen durch.","Klappe fest schliessen, bis sie einrastet.","Wenn die Etiketten danach versetzt sind: „Kalibrieren“ drücken."],
  "Druckkopf offen":["Klappe des Druckers fest schliessen, bis sie einrastet.","Wartende Etiketten druckt der Drucker danach selbst."],
  "Pausiert":["Unten auf „Fortsetzen“ drücken – oder die Taste am Drucker einmal drücken."],
- "Unreachable":["Ist der Drucker eingeschaltet (Licht an)?","Netzwerk- bzw. USB-Kabel am Drucker und an der Wand prüfen.","Drucker aus- und wieder einschalten, eine Minute warten.","Etiketten gehen nicht verloren: sie warten in LinPrint und werden automatisch gedruckt."]};
+ "Unreachable":["Ist der Drucker eingeschaltet (Licht an)?","Netzwerk- bzw. USB-Kabel am Drucker und an der Wand prüfen.","Drucker aus- und wieder einschalten, eine Minute warten.","Danach den Auftrag im Befundportal nochmals drucken."]};
 function stepsFor(p){const t=(p.status_text||"")+" "+(p.status||"");for(const k in STEPS)if(t.includes(k))return STEPS[k];
  return p.status==="Disabled"?STEPS.Unreachable:p.status==="Available"?null:["Klappe, Etikettenrolle und Farbband prüfen.","Drucker aus- und wieder einschalten."]}
 function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==="zpl";const [cls0,h0]=hintFor(p);
@@ -5733,7 +5985,8 @@ function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==
  <div class="bigbtns"><button class="pri" onclick='testPrint(${n},"${zpl?"zpl":"pdf"}")'>Testetikett drucken</button>
   ${zpl?`<button onclick='simpleAct(${n},"calibrate")'>Kalibrieren</button>`:""}
   ${zpl&&/Pausiert/.test(p.status_text||"")?`<button onclick='simpleAct(${n},"resume")'>Fortsetzen</button>`:""}
-  ${S.jobs.find(j=>j.printer===p.name&&(S.reprint||{})[j.id]!=null)?`<button onclick='reprintLast(${n})'>Letztes Etikett nochmals</button>`:""}</div>
+  ${S.jobs.find(j=>j.printer===p.name&&(S.reprint||{})[j.id]!=null)?`<button onclick='reprintLast(${n})'>Letztes Etikett nochmals</button>`:""}
+  <button class="del ghost" onclick='delPrinter(${n},"raw")'>${esc(T("Drucker entfernen"))}</button></div>
  <div class="kpis"><div class="kpi"><div class="l">Heute gedruckt</div><div class="v">${o.today}</div><div class="s">Etiketten · 7 Tage: ${o.week}</div></div>
   <div class="kpi"><div class="l">Letzter Druck</div><div class="v">${L?t(L.time):"–"}</div><div class="s">${L?esc(day(L.time)+(who?" · "+who:"")):"noch keiner"}</div></div>
   <div class="kpi"><div class="l">Warteschlange</div><div class="v">${q?q+" warten":"leer"}</div><div class="s">${q?"werden automatisch gedruckt":"alles gedruckt"}</div></div></div>
@@ -5772,14 +6025,27 @@ function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Eti
  $("simple").innerHTML=`<div class="tiles" style="margin-top:12px">${all.map(p=>{const n=J(p.name),raw=p.type!=="system",zpl=p.language==="zpl";
   return tileHTML(p,id,`<button class="pri" onclick='testPrint(${n},"${raw?"zpl":"pdf"}")'>${raw?"Testetikett":"Testseite"}</button>
   ${zpl?`<button onclick='simpleAct(${n},"calibrate")'>Kalibrieren</button>`:""}
-  ${zpl&&/Pausiert/.test(p.status_text||"")?`<button onclick='simpleAct(${n},"resume")'>Fortsetzen</button>`:""}`)}).join("")}</div>`;
+  ${zpl&&/Pausiert/.test(p.status_text||"")?`<button onclick='simpleAct(${n},"resume")'>Fortsetzen</button>`:""}
+  <button class="del ghost" title="${esc(T("Drucker entfernen"))}" onclick='delPrinter(${n},${J(p.type==="system"?"system":"raw")})'>${esc(T("Entfernen"))}</button>`)}).join("")}</div>`;
  renderRecent()}
 const kindOf=p=>p.type==="usb"?"USB":p.type==="network"?"Netzwerk":"Büro (CUPS)";
 const JST={ok:[ic("check"),"Gedruckt","ok"],error:[ic("x"),"Fehler","error"],queued:[ic("clock"),"Wartet","warn"],pending:[ic("clock"),"Wird gesendet","warn"]};
+/* Fehlergrund in verständlichen Worten (Letzte Drucke) */
+function whyText(j){const m=String(j.message||""),w=String(j.warning||""),x=(m+" "+w).toLowerCase();
+ if(j.status==="ok"&&!w)return"";
+ if(/papier|paper/.test(x))return T("Papier/Etiketten leer");if(/kopf offen|head open|klappe/.test(x))return T("Klappe offen");
+ if(/farbband|ribbon/.test(x))return T("Farbband leer");if(/pausiert|paused/.test(x))return T("Drucker pausiert");
+ if(/nicht erreichbar|timed out|timeout|refused|unreachable|no route|unterbrochen/.test(x))return T("Drucker nicht erreichbar – eingeschaltet? Kabel?");
+ if(/ausgeschaltet \(funktionen/.test(x))return T("Büro-/Dokumentdrucker sind ausgeschaltet");
+ if(/lp-fehler|cups/.test(x))return T("Büro-Drucker (CUPS) meldet einen Fehler");
+ if(/nicht eingerichtet|unbekannt|unknown printer/.test(x))return T("Drucker ist nicht eingerichtet");
+ if(/format|leeres dokument/.test(x))return T("Datei konnte nicht gelesen werden");
+ if(j.status==="queued")return T("wartet, bis der Drucker wieder erreichbar ist");
+ return (w||m).slice(0,90)}
 function renderRecent(){const RP=S.reprint||{},jobs=(S.jobs||[]).filter(j=>JST[j.status]),mine=jobs.find(j=>j.status==="ok"&&RP[j.id]&&j.client===S.my_ip);
  $("recent").innerHTML=(mine?`<div class="mine"><button class="pri big-btn" onclick='reprint(${J(mine.id)})'>↻ Mein letztes Etikett nochmals drucken</button><span class="small">${esc(hhmm(mine.time))} · ${esc(mine.printer)}</span></div>`:"")
  +(jobs.length?table(jobs.slice(0,8),j=>{const [ic,tx,cl]=JST[j.status];return `<tr><td>${esc(hhmm(j.time))}</td><td>${esc(j.station||j.client||"–")}</td><td>${esc(j.printer)}</td>
-  <td class="st ${cl}">${ic} <span>${tx}</span></td><td class="act">${j.status==="ok"&&RP[j.id]?`<button onclick='reprint(${J(j.id)})'>Nochmals drucken</button>`:""}</td></tr>`},["Zeit","Arbeitsplatz","Drucker","Status"])
+  <td class="st ${cl}">${ic} <span>${tx}</span>${whyText(j)?`<div class="small why" title="${esc(j.message||"")}">${esc(whyText(j))}</div>`:""}</td><td class="act">${j.status==="ok"&&RP[j.id]?`<button onclick='reprint(${J(j.id)})'>Nochmals drucken</button>`:""}</td></tr>`},["Zeit","Arbeitsplatz","Drucker","Status"])
  :`<p class="empty">Noch keine Druckaufträge.</p>`)
  +`<p class="hint" style="margin-top:8px">${S.reprint_minutes?`Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte. „Nochmals drucken“ ist ${S.reprint_minutes} Minuten lang möglich.`:"Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte."}</p>`}
 // ---- Praxis-Stammdaten ----
@@ -5826,7 +6092,7 @@ const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,ac
 let AUD="";
 const AUD_TXT={LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
  PRINTER_UPDATED:"Drucker geändert",STATION_SAVED:"Arbeitsplatz gespeichert",STATION_DELETED:"Arbeitsplatz entfernt",SETTINGS_CHANGED:"Einstellung geändert",
- QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert"};
+ QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert",UPDATE_STARTED:"Update gestartet",UPDATE_ROLLEDBACK:"Update zurückgerollt",SERVICE_RESTART:"LinPrint neu gestartet",DEVICE_REBOOT:"Gerät neu gestartet"};
 function audDetails(e){const d=e.details||{};if(e.category==="PRINT")
   return [d.printer,d.format&&d.format.toUpperCase(),d.copies&&d.copies+"×",d.station,d.warning,d.error].filter(Boolean).map(esc).join(" · ");
  return Object.entries(d).filter(([k])=>k!=="path").map(([k,v])=>`<span class="small">${esc(k)}:</span> ${esc(typeof v==="object"?JSON.stringify(v):v)}`).join(" · ")}
@@ -5863,6 +6129,14 @@ const secSave=b=>act(async()=>{const r=await api("/ui/api/security",b);if(r.rest
 const saveAllow=()=>secSave({api_allow:$("sec-allow").value});
 function httpsOnly(cb){const n=S.net;const msg=cb.checked?`HTTP-Ports ${n.api_port_http} und ${n.web_port_http} werden geschlossen.\n\nWICHTIG: Wenn das Befundportal heute http://…:${n.api_port_http} verwendet, muss die Adresse vorher auf https://…:${n.api_port_https} umgestellt werden – sonst wird nicht mehr gedruckt.\n\nDer Dienst startet kurz neu. Fortfahren?`:"HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.";
  cfAsk(cb.checked?"Nur HTTPS":"HTTP wieder öffnen",msg,"Übernehmen",cb.checked).then(o=>{if(!o){cb.checked=!cb.checked;return}secSave({https_only:cb.checked})})}
+/* Neustart von LinPrint bzw. des Geräts – rotes Fenster mit allem, was dabei verloren geht */
+async function restartAsk(t){let rk={};try{rk=(await api("/ui/api/update")).risk||{}}catch(e){}
+ const dev=t==="device",li=[dev?T("Das Gerät ist etwa 1 Minute nicht erreichbar – Drucken geht in dieser Zeit nicht."):T("Der Druckdienst ist einige Sekunden nicht erreichbar.")];
+ if(rk.queue)li.push("⚠ "+T("{0} wartende Aufträge gehen beim Neustart verloren.").replace("{0}",rk.queue));
+ li.push(T("„Nochmals drucken“ ist danach leer")+(rk.reprint?` (${rk.reprint})`:"")+".");
+ if(!await cfAskType(dev?"Gerät neu starten":"LinPrint neu starten",`<div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div>`,dev?"reboot":"restart",dev?"Gerät neu starten":"Neu starten"))return;
+ try{await api("/ui/api/restart",{target:t});if(dev){toast(T("Gerät startet neu – Seite lädt automatisch neu"));setTimeout(function w(){fetch("/ui/api/state").then(x=>x.ok?location.reload():setTimeout(w,4000)).catch(()=>setTimeout(w,4000))},30000)}else waitRestart()}
+ catch(e){toast(e.message,false)}}
 function waitRestart(){toast("Dienst startet neu…");setTimeout(function w(){fetch("/ui/api/state").then(x=>x.ok?location.reload():setTimeout(w,2000)).catch(()=>setTimeout(w,2000))},4000)}
 // ---- Benachrichtigungen ----
 document.addEventListener("input",e=>{if(e.target.id&&e.target.id.startsWith("al-"))e.target.dataset.dirty=1});
@@ -5911,7 +6185,7 @@ function renderStats(){if(!ST)return;if(SV==="client")return renderClients();
    ${w?`<div class="meter" title="${km.toFixed(1)} von ${w} km"><div class="${pc>=100?"b":pc>=85?"w":""}" style="width:${pc}%"></div></div>`:""}
    <div class="acts" style="margin-top:4px"><button onclick='odo(${J(p.name)},"clean")'>Reinigung erfasst</button><button onclick='odo(${J(p.name)},"head")'>Neuer Druckkopf</button></div>`}
   const ends=ST.clients.filter(c=>c.printers[p.name]).length;
-  return `<tr><td data-label="Drucker"><b>${esc(p.name)}</b>${ends?`<div class="small"><a href="#" onclick='return byPrinter(${J(p.name)})'>${ends} Arbeitsplätze/PCs →</a></div>`:""}</td><td class="num" data-label="Heute">${p.today}</td><td class="num" data-label="7 Tage">${p.week}</td><td class="num" data-label="30 Tage">${p.month}</td><td class="num" data-label="Gesamt">${p.total}</td><td>${sp}</td><td>${head}</td></tr>`},
+  return `<tr><td data-label="Drucker"><b>${esc(p.name)}</b> <span class="tag">${esc(T(p.unit==="pages"?"Seiten":"Etiketten"))}</span>${ends?`<div class="small"><a href="#" onclick='return byPrinter(${J(p.name)})'>${ends} Arbeitsplätze/PCs →</a></div>`:""}</td><td class="num" data-label="Heute">${p.today}</td><td class="num" data-label="7 Tage">${p.week}</td><td class="num" data-label="30 Tage">${p.month}</td><td class="num" data-label="Gesamt">${p.total}</td><td>${sp}</td><td>${head}</td></tr>`},
   ["Drucker","Heute","7 Tage","30 Tage","Gesamt","Verlauf","Zähler (Zebra)"]);
  const h=(ST.activity||{}).hours||[],mx=Math.max(...h,1);
  $("st-act").innerHTML=h.some(v=>v)?`<h4 style="margin-top:14px">Stosszeiten (Etiketten pro Stunde, 30 Tage)</h4>
@@ -6069,8 +6343,16 @@ async function loadDoctor(){$("doc").innerHTML='<p class="empty">prüfe…</p>';
  $("doc").innerHTML=`<div class="tw"><table>${r.checks.map(c=>`<tr><td class="st ${c.level}" style="width:28px">${ic(c.level==="ok"?"check":c.level==="warn"?"warn":"x")}</td><td>${esc(c.check)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</table></div>`}
 async function act(fn,okmsg){try{const r=await fn();if(okmsg)toast(okmsg);await load();return r}catch(e){toast(e.message,false)}}
 const saveDefaults=()=>act(()=>api("/ui/api/defaults",{document:$("d-doc").value,label:$("d-label").value}),"Gespeichert");
-const delPrinter=(n,type)=>cfAsk("Drucker entfernen",n+(type==="system"?"\n"+T("Die CUPS-Warteschlange wird gelöscht."):""),"Entfernen",true)
- .then(o=>o&&act(()=>api(type==="system"?"/ui/api/cups/delete":"/ui/api/printers/delete",{name:n}),"Entfernt"));
+/* Drucker entfernen – überall mit rotem Warnfenster (auch in der vereinfachten Ansicht) */
+function delPrinter(n,type){const li=[],q=(S.queue||[]).filter(x=>x.printer===n).length,st=(S.stations||[]).filter(s=>s.label===n||s.document===n).map(s=>s.name);
+ if(S.defaults.label===n)li.push(T("Ist der Standard-Etikettendrucker – Aufträge ohne Druckerangabe schlagen danach fehl, bis ein neuer Standard gewählt ist."));
+ if(S.defaults.document===n)li.push(T("Ist der Standard-Dokumentdrucker."));
+ if(st.length)li.push(T("Wird von Arbeitsplätzen genutzt: {0} – diese drucken danach auf den Standarddrucker.").replace("{0}",st.join(", ")));
+ if(q)li.push(T("{0} wartende Aufträge gehen verloren.").replace("{0}",q));
+ if(type==="system")li.push(T("Die CUPS-Warteschlange wird gelöscht."));
+ li.push(T("Der Drucker selbst wird nicht verändert – er kann jederzeit wieder hinzugefügt werden."));
+ cfAsk("Drucker entfernen",`<p><b>${esc(n)}</b></p><div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div>`,"Entfernen",true,true)
+ .then(o=>o&&act(()=>api(type==="system"?"/ui/api/cups/delete":"/ui/api/printers/delete",{name:n}),"Entfernt"))}
 const testPrint=(n,k)=>act(async()=>{const r=await api("/ui/api/test",{printer:n,type:k,label:k!=="zpl"&&n===S.defaults.label});toast("Gesendet: "+r.job.message)});
 // ---- Mitschnitt ----
 function capText(){const u=S.capture_until*1000;return u>Date.now()?`<b style="color:#d9480f">aktiv</b> bis ${new Date(u).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"})} <button onclick="setCapture(0)">Stoppen</button>`
@@ -6111,7 +6393,7 @@ async function poll(){clearTimeout(pollT);D=await api("/ui/api/discover");const 
  renderResults(D.results,D.running?`Suche läuft in ${esc(D.networks.join(", "))} und an USB …`:(D.finished?`${D.results.length} Gerät(e) gefunden.`:""));
  renderSimpleSearch();if(D.error)toast(D.error,false);if(D.running)pollT=setTimeout(poll,800);else if(D.finished)load()}
 function renderResults(list,head){RES=list;if(!head&&!list.length){$("s-res").innerHTML="";return}
- $("s-res").innerHTML=`<p class="small">${head}</p>`+(list.length?table(list,(d)=>{const i=RES.indexOf(d);return `<tr><td><b>${esc(d.title)}</b>${d.label?'<span class="badge lab">Zebra/Etikett</span>':""}<div class="small">${esc(d.name&&d.name!==d.title?d.name:"")} ${esc(d.host||"")}</div></td>
+ $("s-res").innerHTML=`<p class="small">${head}</p>`+(list.length?table(list,(d)=>{const i=RES.indexOf(d);return `<tr><td><b>${esc(d.title)}</b>${d.label?'<span class="badge lab">Zebra/Etikett</span>':""}${d.office?`<span class="badge">${esc(d.office)} · ${esc(T("Büro"))}</span>`:""}<div class="small">${esc(d.name&&d.name!==d.title?d.name:"")} ${esc(d.host||"")}</div></td>
  <td>${esc(d.ip||d.device||(d.conn==="usb"?"USB (CUPS)":""))}<div class="small">${d.ports.length?"Ports "+d.ports.join(", "):""}</div></td>
  <td class="small">${esc(d.sources.join(", "))}</td>
  <td class="act">${d.configured?`<span class="badge on">eingerichtet: ${esc(d.configured)}</span>`:`<button class="pri" onclick="openAdd(RES[${i}])">Hinzufügen…</button>`}</td></tr>`},["Gerät","Adresse","Gefunden über"]):"")}
@@ -6127,10 +6409,12 @@ function setModels(list,sel){$("f-model").innerHTML=[{model:"everywhere",desc:"D
 async function drivers(){const q=$("f-dq").value.trim();if(!q)return;try{const r=await api("/ui/api/drivers?q="+encodeURIComponent(q));
  setModels(r.drivers,r.drivers[0]&&r.drivers[0].model);toast(r.drivers.length+" Treiber gefunden",!!r.drivers.length)}catch(e){toast(e.message,false)}}
 let ADD={};
-function openAdd(d){ADD=d||{};const raw=d.suggest==="raw"||!S.lpadmin||!(d.ip||d.uri);
+function openAdd(d){ADD=d||{};const cupsOk=S.lpadmin&&S.cups_enabled;
+ if(d.office&&!cupsOk&&d.suggest!=="raw")return cfAsk("Büro-/Dokumentdrucker",T("{0} ist ein Büro-/Dokumentdrucker. Dafür braucht LinPrint CUPS – unter Drucker → Büro-/Dokumentdrucker einschalten bzw. installieren.").replace("{0}",d.title),"Dorthin wechseln").then(o=>o&&pgShow("sys-card",true));
+ const raw=d.suggest==="raw"||!cupsOk||(!(d.ip||d.uri)&&d.suggest!=="cups");
  document.querySelector(`input[name=kind][value=${raw?"raw":"cups"}]`).checked=true;
  document.querySelector(`input[name=conn][value=${d.device?"usb":"network"}]`).checked=true;
- document.querySelector("input[name=kind][value=cups]").disabled=!S.lpadmin;
+ document.querySelector("input[name=kind][value=cups]").disabled=!cupsOk;
  $("f-name").value=d.suggested_name||"";$("f-ip").value=d.ip||"";$("f-port").value=d.raw_port||9100;USB=null;$("f-test").textContent="";
  $("f-dev").innerHTML=d.device?`<option>${esc(d.device)}</option>`:"";
  $("f-lang").value=(d.label||d.device||!d.ip)?"zpl":"passthrough";$("f-dpi").value="auto";
@@ -6198,6 +6482,24 @@ let CF_RES=null;
 function cfAsk(title,body,ok,red,html){return new Promise(res=>{if(CF_RES)CF_RES(false);CF_RES=res;
  const b=html?body:esc(T(body)).replace(/\n/g,"<br>");
  const d=cfOpen(`<h3>${esc(T(title))}</h3><div class="bd">${b}</div><div class="ft"><button class="focus" onclick="cfDone(false)">${esc(T("Abbrechen"))}</button><button class="${red?"del":"pri"}" onclick="cfDone(true)">${esc(T(ok||"Bestätigen"))}</button></div>`,red);
+ d.onclose=()=>{if(CF_RES){const r=CF_RES;CF_RES=null;r(false)}}})}
+/* „×“ in Eingabefeldern: leert das Feld mit einem Klick (Text, E-Mail, Telefon, Suche, Mehrzeilig) */
+(function(){const ok=e=>e&&!e.readOnly&&!e.disabled&&(e.tagName==="TEXTAREA"||(e.tagName==="INPUT"&&/^(text|search|email|tel|url|)$/.test(e.getAttribute("type")||"")))&&!e.closest("#con");
+ let cur=null,b=null;const mk=()=>{b=document.createElement("button");b.id="xclr";b.type="button";b.textContent="×";b.title=T("Feld leeren");b.tabIndex=-1;
+  b.addEventListener("mousedown",ev=>ev.preventDefault());b.addEventListener("click",()=>{if(!cur)return;cur.value="";cur.dispatchEvent(new Event("input",{bubbles:true}));cur.dispatchEvent(new Event("change",{bubbles:true}));cur.focus();place()})};
+ function place(){if(!b)mk();const host=cur&&(cur.closest("dialog[open]")||document.body);if(!cur||!cur.value){b.style.display="none";return}
+  if(b.parentNode!==host)host.appendChild(b);const r=cur.getBoundingClientRect();if(!r.width){b.style.display="none";return}
+  b.style.display="flex";b.style.left=(r.right-28)+"px";b.style.top=(cur.tagName==="TEXTAREA"?r.top+6:r.top+(r.height-22)/2)+"px"}
+ document.addEventListener("focusin",e=>{if(ok(e.target)){cur=e.target;place()}});
+ document.addEventListener("input",e=>{if(e.target===cur)place()});
+ document.addEventListener("focusout",e=>{if(e.target===cur)setTimeout(()=>{if(document.activeElement!==cur){cur=null;if(b)b.style.display="none"}},120)});
+ document.addEventListener("scroll",()=>{if(cur)place()},true);window.addEventListener("resize",()=>{if(cur)place()})})();
+/* Bestätigung durch Eintippen eines Worts (z.B. „restart“) – Knopf erst danach aktiv */
+function cfAskType(title,body,word,ok){return new Promise(res=>{if(CF_RES)CF_RES(false);CF_RES=res;
+ const d=cfOpen(`<h3>${esc(T(title))}</h3><div class="bd">${body}<label style="margin-top:14px;display:block">${esc(T("Zum Bestätigen „{0}“ eintippen").replace("{0}",word))}
+  <input id="cf-word" style="display:block;width:100%;margin:6px 0 0" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${esc(word)}"></label></div>
+  <div class="ft"><button onclick="cfDone(false)">${esc(T("Abbrechen"))}</button><button class="del" id="cf-go" disabled onclick="cfDone(true)">${esc(T(ok))}</button></div>`,true);
+ const i=$("cf-word"),g=$("cf-go");i.oninput=()=>{g.disabled=i.value.trim().toLowerCase()!==word};i.onkeydown=e=>{if(e.key==="Enter"&&!g.disabled)cfDone(true)};setTimeout(()=>i.focus(),40);
  d.onclose=()=>{if(CF_RES){const r=CF_RES;CF_RES=null;r(false)}}})}
 function cfDone(v){const r=CF_RES;CF_RES=null;$("cf-dlg").close();if(r)r(v)}
 function cfOpen(html,red){const d=$("cf-dlg");d.className="cf"+(red?" red":"");d.innerHTML=html;d.showModal();setTimeout(()=>{const c=d.querySelector(".focus");if(c)c.focus()},30);return d}
@@ -6416,6 +6718,8 @@ FEATURES = [
     ("reprint", "jobs", "reprint_minutes", "Drucken", "„Nochmals drucken“", "Letzte Aufträge 10 Min. im Arbeitsspeicher", "minutes"),
     ("retry", "queue", "enabled", "Drucken", "Nachdrucken, wenn der Drucker wieder erreichbar ist",
      "Aus = Auftrag schlägt sofort fehl (empfohlen). Ein = wartet höchstens 5 Min.", "bool"),
+    ("cups", "cups", "enabled", "Drucken", "Büro-/Dokumentdrucker (CUPS)",
+     "HP, Brother und andere A4-Drucker. Aus = schlanker, nur Etikettendrucker", "cups"),
     ("discovery_background", "features", "discovery_background", "Drucken", "Druckersuche im Hintergrund",
      "Nur eigenes Netz, schonend, pausiert beim Drucken", "bool"),
     ("pc_capture", "features", "pc_capture", "Daten & Updates", "PC-Erfassung", "MAC und Rechnername für PC-Liste und Statistik", "bool"),
@@ -6426,6 +6730,8 @@ FEATURE_KEYS = {f[0]: f for f in FEATURES}
 
 def feature_on(cfg, key):
     _, sec, opt, _, _, _, kind = FEATURE_KEYS[key]
+    if kind == "cups":
+        return cups_on(cfg)
     if kind == "web":
         return web_mode(cfg) == "on"
     if kind == "minutes":
@@ -6457,6 +6763,8 @@ def apply_features(cfg, changes, user="-"):
             restart = True
         elif kind == "minutes":
             cfg.set(sec, opt, "10" if on else "0")
+        elif kind == "cups" and on and not cups_available():
+            raise ValueError("CUPS ist nicht installiert – unter Drucker → Büro-/Dokumentdrucker „CUPS installieren“ wählen")
         else:
             cfg.set(sec, opt, "true" if on else "false")
         applied.append({"key": key, "label": label, "on": on})
@@ -6681,6 +6989,7 @@ CONSOLE_ALLOWED = {
     "ipconfig", "port", "show", "backup", "sdcard", "reprint", "alerts", "update", "downgrade", "rollback", "doctor",
     "discover", "probe", "printers", "add-printer", "add-cups", "drivers", "remove-printer", "default", "zebra",
     "config", "capture", "test", "cert", "firewall", "web", "praxis", "preview", "version", "help", "info", "feature",
+    "cups", "restart", "reboot",
 }
 
 
@@ -6730,7 +7039,7 @@ class Console:
         if s.get("job") and not self.jobs.get(s["job"], {}).get("done", True):
             self._kill(s["job"])
         env = {**os.environ, "LINPRINT_COLOR": "1", "LINPRINT_NO_BANNER": "1", "COLUMNS": "110", "PYTHONUNBUFFERED": "1",
-               "TERM": "xterm-256color", "LINPRINT_CONSOLE": "1"}
+               "TERM": "xterm-256color", "LINPRINT_CONSOLE": "1", "LINPRINT_INTERNAL_TOKEN": INTERNAL_TOKEN}
         proc = subprocess.Popen([sys.executable, SCRIPT_PATH, "--root", cfg.root] + args, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         jid = uuid.uuid4().hex[:12]
@@ -6996,6 +7305,9 @@ def serve(cfg, debug=False):
                 if now - last["update"] >= 12 * 3600 and cfg.getbool("update", "check") and cfg.get("update", "repo"):
                     check_update(cfg)
                     last["update"] = now
+                if now - last.setdefault("disc", now - 6 * 3600 + 180) >= 6 * 3600:   # 3 Min. nach Start, dann alle 6 h
+                    last["disc"] = now
+                    threading.Thread(target=background_discovery, args=(cfg,), name="discovery-bg", daemon=True).start()
             except Exception as e:
                 log.debug("Hintergrundaufgabe fehlgeschlagen: %s", e)
     threading.Thread(target=background, name="background", daemon=True).start()
@@ -7168,6 +7480,9 @@ def fetch_summary(cfg):
     return None
 
 
+INTERNAL_TOKEN = secrets.token_hex(16)   # nur für Befehle aus der Web-Konsole (z.B. Neustart)
+
+
 def internal_call(cfg, path, data=None):
     """Lokaler Aufruf an den laufenden Dienst (Warteschlange, Arbeitsplätze)."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
@@ -7181,7 +7496,8 @@ def internal_call(cfg, path, data=None):
     for base in bases:
         try:
             req = urllib.request.Request(base + path, data=json.dumps(data).encode() if data is not None else None,
-                                         headers={"Content-Type": "application/json"})
+                                         headers={"Content-Type": "application/json",
+                                                  "X-LinPrint-Token": os.environ.get("LINPRINT_INTERNAL_TOKEN", "")})
             with opener.open(req, timeout=10) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
@@ -7870,6 +8186,10 @@ def service_install(cfg, quiet=False):
         os.chmod(WRAPPER_PATH, 0o755)
     with open(UNIT_PATH, "w") as f:
         f.write(unit_text(cfg))
+    try:
+        install_cups_helper(cfg)
+    except OSError as e:
+        warn(f"CUPS-Installation aus dem Browser nicht eingerichtet: {e}")
     subprocess.run(["systemctl", "daemon-reload"], check=True)
     _run(["systemctl", "enable", "linprint"])
     _run(["systemctl", "restart", "linprint"])
@@ -8210,9 +8530,281 @@ def cmd_remove_printer(cfg, args):
             cfg.save()
 
 
+# --------------------------------------------------------------------------
+# CUPS-Schalter (2.0.2): Büro-/Dokumentdrucker nur, wenn gebraucht. Installation aus dem Browser über eine
+# feste systemd-Einheit (root) – LinPrint darf nur genau diese Einheit starten (polkit), nur feste Pakete.
+# --------------------------------------------------------------------------
+
+CUPS_PACKAGES = ["cups", "cups-client", "hplip", "printer-driver-brlaser"]
+CUPS_UNIT = "linprint-cups-install.service"
+CUPS_POLKIT = "/etc/polkit-1/rules.d/50-linprint.rules"
+
+
+def cups_on(cfg):
+    """Büro-/Dokumentdrucker aktiv: Schalter an UND CUPS installiert."""
+    return cfg.getbool("cups", "enabled") and cups_available()
+
+
+def cups_log_path(cfg):
+    return os.path.join(cfg.root, "cups-install.log")
+
+
+def cups_unit_text(cfg):
+    pk = " ".join(CUPS_PACKAGES)
+    return f"""[Unit]
+Description=LinPrint: CUPS für Büro-/Dokumentdrucker installieren (feste Paketliste)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=DEBIAN_FRONTEND=noninteractive
+StandardOutput=truncate:{cups_log_path(cfg)}
+StandardError=inherit
+ExecStart=/usr/bin/apt-get -o DPkg::Lock::Timeout=300 update
+ExecStart=/usr/bin/apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends {pk}
+ExecStart=/bin/systemctl enable --now cups
+ExecStart=-/usr/sbin/usermod -aG lpadmin {SERVICE_USER}
+ExecStartPost=/bin/systemctl --no-block try-restart linprint.service
+TimeoutStartSec=1800
+"""
+
+
+def cups_polkit_text():
+    return f"""// LinPrint: der Dienst darf nur die feste CUPS-Installation starten – sonst nichts.
+polkit.addRule(function(action, subject) {{
+    if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "{SERVICE_USER}" &&
+        action.lookup("unit") == "{CUPS_UNIT}" && action.lookup("verb") == "start") {{
+        return polkit.Result.YES;
+    }}
+    // „Gerät neu starten“ aus der Weboberfläche (nur Neustart, kein Herunterfahren)
+    if ((action.id == "org.freedesktop.login1.reboot" || action.id == "org.freedesktop.login1.reboot-multiple-sessions")
+        && subject.user == "{SERVICE_USER}") {{
+        return polkit.Result.YES;
+    }}
+}});
+"""
+
+
+def install_cups_helper(cfg):
+    """Einheit + polkit-Regel ablegen (nur als root, z.B. bei install/pkg configure)."""
+    if not is_root() or not systemd_running():
+        return False
+    with open(f"/etc/systemd/system/{CUPS_UNIT}", "w") as f:
+        f.write(cups_unit_text(cfg))
+    if os.path.isdir("/etc/polkit-1/rules.d"):   # CUPS-Installation + Gerät neu starten
+        with open(CUPS_POLKIT, "w") as f:
+            f.write(cups_polkit_text())
+    subprocess.run(["systemctl", "daemon-reload"], capture_output=True)
+    return True
+
+
+CUPS_STEPS = [("Paketlisten werden geladen", r"^(Hit|Get|Ign|Holen|OK):"), ("Pakete werden heruntergeladen", r"^(Get|Holen):\d+"),
+              ("Pakete werden entpackt", r"^(Unpacking|Entpacken)"), ("Pakete werden eingerichtet", r"^(Setting up|Einrichten)"),
+              ("CUPS wird gestartet", r"Created symlink|Synchronizing state")]
+
+
+def cups_install_state(cfg):
+    """Fortschritt der Installation aus Log + Zustand der Einheit (läuft auch weiter, wenn der Browser zu ist)."""
+    active, result = "inactive", ""
+    try:
+        out = subprocess.run(["systemctl", "show", "-p", "ActiveState,Result", CUPS_UNIT], capture_output=True,
+                             text=True, timeout=5).stdout
+        kv = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+        active, result = kv.get("ActiveState", "inactive"), kv.get("Result", "")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    lines = _read(cups_log_path(cfg)).splitlines()
+    pct, step = 2, "Wird vorbereitet"
+    total_pk = max(len(CUPS_PACKAGES), sum(1 for l in lines if re.match(r"^(Get|Holen):\d+", l)) or 1)
+    unpack = sum(1 for l in lines if re.match(r"^(Unpacking|Entpacken)", l))
+    setup = sum(1 for l in lines if re.match(r"^(Setting up|Einrichten)", l))
+    if lines:
+        pct, step = 8, CUPS_STEPS[0][0]
+    if any(re.match(r"^(Get|Holen):\d+", l) for l in lines):
+        pct, step = 15, CUPS_STEPS[1][0]
+    if unpack:
+        pct, step = 30 + int(30 * min(1, unpack / total_pk)), CUPS_STEPS[2][0]
+    if setup:
+        pct, step = 60 + int(35 * min(1, setup / total_pk)), CUPS_STEPS[3][0]
+    installed = cups_available()
+    running = active == "activating"
+    failed = active == "failed" or result not in ("", "success")
+    if installed and not running and not failed:
+        pct, step = 100, "Fertig – CUPS ist installiert"
+    err = ""
+    if failed:
+        err = "\n".join(l for l in lines[-6:] if l.strip()) or "Installation fehlgeschlagen"
+    return {"running": running, "pct": pct, "step": step, "installed": installed, "error": err,
+            "helper": os.path.exists(f"/etc/systemd/system/{CUPS_UNIT}"), "packages": CUPS_PACKAGES}
+
+
+def cups_install_start(cfg):
+    """Startet die feste Installations-Einheit (der Dienst selbst hat keine root-Rechte)."""
+    if cups_available():
+        return {"started": False, "installed": True}
+    if not os.path.exists(f"/etc/systemd/system/{CUPS_UNIT}"):
+        raise PrintError("Installation aus dem Browser ist noch nicht eingerichtet. Einmalig auf dem Gerät: sudo linprint cups on")
+    r = subprocess.run(["systemctl", "start", "--no-block", CUPS_UNIT], capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        raise PrintError("CUPS-Installation konnte nicht gestartet werden: " + (r.stderr.strip() or r.stdout.strip())[:200]
+                         + " – auf dem Gerät: sudo linprint cups on")
+    cfg.set("cups", "enabled", "true")
+    cfg.save()
+    log.warning("CUPS-Installation gestartet (Pakete: %s)", ", ".join(CUPS_PACKAGES))
+    return {"started": True}
+
+
+def restart_risk_lines(risk):
+    li = []
+    if risk.get("queue"):
+        li.append(f"{risk['queue']} wartende Aufträge in der Warteschlange gehen verloren.")
+    if risk.get("reprint"):
+        li.append(f"„Nochmals drucken“ ist danach leer ({risk['reprint']} Aufträge).")
+    return li
+
+
+def do_restart(cfg, target, user="-", via="web"):
+    """target 'service' (LinPrint, ~5 s) oder 'device' (Pi, ~1 Min.). Gibt True zurück, wenn ausgelöst."""
+    risk = queue_risk(cfg)
+    if target == "device":
+        log_audit(cfg, user, "ADMIN", "DEVICE_REBOOT", {"via": via, **risk})
+        log.warning("Gerät wird neu gestartet (%s, %s)", user, via)
+
+        def go():
+            STATS.flush()
+            r = subprocess.run(["systemctl", "reboot"], capture_output=True, text=True, timeout=30)
+            if r.returncode != 0:
+                log.error("Neustart des Geräts nicht erlaubt: %s", (r.stderr or r.stdout).strip()[:200])
+                NOTICES.add("Gerät konnte nicht neu gestartet werden",
+                            "Keine Berechtigung – einmalig auf dem Gerät: sudo linprint service install", "", "warn")
+        t = threading.Timer(2.0, go)
+        t.daemon = True
+        t.start()
+        return True
+    log_audit(cfg, user, "ADMIN", "SERVICE_RESTART", {"via": via, **risk})
+    log.warning("LinPrint wird neu gestartet (%s, %s)", user, via)
+    return restart_self_later(2.0)
+
+
+def cmd_restart(cfg, args):
+    dev = getattr(args, "device", False)
+    what = "Gerät (Raspberry Pi) neu starten" if dev else "LinPrint neu starten"
+    s = fetch_summary(cfg) or {}
+    q = s.get("queue") if isinstance(s.get("queue"), int) else 0
+    print(f"\n  {color('1', what)}")
+    print("     · " + ("Das Gerät ist etwa 1 Minute nicht erreichbar – Drucken geht in dieser Zeit nicht."
+                       if dev else "Der Druckdienst ist einige Sekunden nicht erreichbar."))
+    if q:
+        print(color("33", f"     · {q} wartende Aufträge in der Warteschlange gehen verloren."))
+    print(color("2", "     · „Nochmals drucken“ ist danach leer."))
+    word = "reboot" if dev else "restart"
+    if not getattr(args, "yes", False):
+        if not sys.stdin.isatty() and os.environ.get("LINPRINT_CONSOLE") != "1":
+            raise SystemExit("Ohne Terminal nur mit --yes")
+        try:
+            typed = input(f"  Zum Bestätigen „{word}“ eintippen: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            typed = ""
+        if typed != word:
+            raise SystemExit("Abgebrochen – nichts verändert.")
+    if not is_root():   # z.B. Web-Konsole (Dienst-Benutzer): über den laufenden Dienst auslösen
+        r = internal_call(cfg, "/internal/restart", {"target": "device" if dev else "service"})
+        if not r or not r.get("ok"):
+            raise SystemExit((r or {}).get("error") or "Neustart nicht möglich – sudo linprint restart" + (" --device" if dev else ""))
+        ok("Neustart ausgelöst" + (" – das Gerät startet neu." if dev else " – LinPrint ist in wenigen Sekunden wieder da."))
+        return
+    log_audit(cfg, getpass.getuser(), "ADMIN", "DEVICE_REBOOT" if dev else "SERVICE_RESTART", {"via": "shell"})
+    if dev:
+        ok("Gerät startet neu …")
+        subprocess.run(["systemctl", "reboot"])
+        return
+    if service_state()[1] != "active" and service_state()[0] != "enabled":
+        raise SystemExit("Der Dienst ist nicht eingerichtet – sudo linprint service install")
+    systemctl("restart", "linprint")
+    for _ in range(20):
+        time.sleep(0.5)
+        if fetch_summary(cfg):
+            break
+    ok("LinPrint neu gestartet" if fetch_summary(cfg) else "Neustart ausgelöst – Dienst antwortet noch nicht (linprint service logs)")
+
+
+def cmd_cups(cfg, args):
+    a = args.action
+    if a == "status":
+        st = "installiert" if cups_available() else "nicht installiert"
+        print(f"Büro-/Dokumentdrucker (CUPS): {color('32', 'Ein') if cfg.getbool('cups', 'enabled') else color('2', 'Aus')} · {st}")
+        if cups_available():
+            for p in cups_printers():
+                print(f"  {p['name']:<24} {p['status_text']:<12} {color('2', p['uri'])}")
+        return
+    need_root(f"cups {a}")
+    if a == "on":
+        if not cups_available():
+            print(f"  CUPS wird installiert: {', '.join(CUPS_PACKAGES)}")
+            env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+            for cmd in (["apt-get", "-o", "DPkg::Lock::Timeout=300", "update"],
+                        ["apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y", "--no-install-recommends"] + CUPS_PACKAGES):
+                if subprocess.run(cmd, env=env).returncode != 0:
+                    raise SystemExit("Installation fehlgeschlagen – Internet/Paketquellen prüfen.")
+            subprocess.run(["systemctl", "enable", "--now", "cups"])
+        grp = cups_admin_group()
+        if grp and service_ids():
+            subprocess.run(["usermod", "-aG", grp, SERVICE_USER])
+        install_cups_helper(cfg)
+        cfg.set("cups", "enabled", "true")
+        cfg.save()
+        log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"cups": "on", "via": "shell"})
+        ok("Büro-/Dokumentdrucker (CUPS): Ein")
+    else:
+        if args.purge:
+            print(color("1;31", "\n  ⚠  CUPS wird deinstalliert – alle Büro-/Dokumentdrucker (Warteschlangen) werden gelöscht."))
+            if not args.yes and not ask_confirm("  Wirklich deinstallieren?"):
+                raise SystemExit("Abgebrochen – nichts verändert.")
+        cfg.set("cups", "enabled", "false")
+        for k in ("document",):
+            if cfg.get("printers", k) and cfg.get("printers", k) not in {p["name"] for p in cfg.manual_printers()}:
+                cfg.set("printers", k, "")
+        cfg.save()
+        if args.purge:
+            env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+            subprocess.run(["apt-get", "purge", "-y"] + CUPS_PACKAGES, env=env)
+            subprocess.run(["apt-get", "autoremove", "-y"], env=env)
+        log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"cups": "off", "purge": bool(args.purge), "via": "shell"})
+        ok("Büro-/Dokumentdrucker (CUPS): Aus" + (" – CUPS deinstalliert" if args.purge else " (CUPS bleibt installiert)"))
+    if service_state()[1] == "active":
+        systemctl("restart", "linprint")
+
+
 def cmd_add_cups(cfg, args):
-    name = cups_add(args.name, args.uri, args.model, args.description or "", args.location or "")
-    print(f"CUPS-Drucker '{name}' angelegt ({args.uri}, Treiber: {args.model}).")
+    if not cups_available():
+        raise SystemExit("CUPS ist nicht installiert – zuerst: sudo linprint cups on")
+    name, uri, model = args.name, args.uri, args.model
+    if not uri:   # linprint add-cups 192.168.1.40 → prüfen, URI und kurzen Namen vorschlagen
+        try:
+            e = probe_host(cfg, name)
+        except OSError as ex:
+            raise SystemExit(f"{name}: nicht auflösbar ({ex})")
+        if not e.get("reachable"):
+            raise SystemExit(f"{name}: keine Druckerports erreichbar (631/9100/515) – Drucker eingeschaltet, IP richtig?")
+        if e.get("configured"):
+            raise SystemExit(f"{name} ist schon eingerichtet als „{e['configured']}“.")
+        u = e.get("uris", {})
+        uri = u.get("ipps") or u.get("ipp") or u.get("socket") or u.get("lpd")
+        if model == "everywhere" and not (u.get("ipp") or u.get("ipps")):
+            model = "raw" if e.get("label") else "everywhere"
+        sug = args.newname or e.get("suggested_name") or "Buerodrucker"
+        print(f"  Gefunden: {color('1', e.get('title') or name)}  ({uri})")
+        if not args.newname and not args.yes and sys.stdin.isatty():
+            sug = ask("Name", sug) or sug
+        name = sug
+    name = cups_add(cups_name(name), uri, model, args.description or "", args.location or "")
+    print(f"  {color('32', '✓')} Büro-/Dokumentdrucker „{name}“ angelegt ({uri}, Treiber: {model}).")
+    if getattr(args, "default", False):
+        cfg.set("printers", "document", name)
+        cfg.save()
+        print(f"  {color('32', '✓')} Standard für Dokumente: {name}")
+    log_audit(cfg, getpass.getuser(), "ADMIN", "PRINTER_CREATED", {"name": name, "uri": uri, "via": "shell"})
 
 
 def cmd_drivers(cfg, args):
@@ -8852,7 +9444,8 @@ def cmd_uninstall(cfg, args):
     ports = configured_ports(cfg)
     steps = [
         ("Dienst wird gestoppt", lambda: systemctl("disable", "--now", "linprint")),
-        ("systemd-Dienst wird entfernt", lambda: [os.remove(p) for p in (UNIT_PATH,) if os.path.exists(p)] and None),
+        ("systemd-Dienst wird entfernt", lambda: [os.remove(p) for p in (UNIT_PATH, f"/etc/systemd/system/{CUPS_UNIT}", CUPS_POLKIT)
+                                                  if os.path.exists(p)] and None),
         ("Befehl und Anmeldeanzeige werden entfernt",
          lambda: [os.remove(p) for p in (WRAPPER_PATH, MOTD_PATH) if os.path.exists(p)] and None),
         ("Protokoll-Einstellungen werden zurückgesetzt",
@@ -8983,7 +9576,7 @@ def pkg_configure(cfg, old_version=""):
 def pkg_remove(cfg, purge=False):
     """prerm remove: Dienst stoppen und alles ausserhalb von /opt/linprint entfernen."""
     systemctl("disable", "--now", "linprint")
-    for path in (UNIT_PATH, MOTD_PATH, WRAPPER_PATH):
+    for path in (UNIT_PATH, MOTD_PATH, WRAPPER_PATH, f"/etc/systemd/system/{CUPS_UNIT}", CUPS_POLKIT):
         if os.path.exists(path):
             os.remove(path)
     if os.path.exists(JOURNALD_DROPIN):
@@ -9765,7 +10358,8 @@ def cmd_last(cfg, args):
         who = (station + (f" ({ip})" if ip else "")) if station else \
             ((f"{hosts[ip]} ({ip})" if hosts.get(ip) else ip) if ip else src)
         icon = color("31", "✗") if e["status"] == "ERROR" else (color("33", "⏳") if d.get("state") == "queued" else color("32", "✓"))
-        info = d.get("error") or d.get("warning") or (f"{d['labels']} Etikett(en)" if d.get("labels") else "")
+        info = d.get("error") or d.get("warning") or (
+            (f"{d['labels']} Seite(n)" if d.get("unit") == "pages" else f"{d['labels']} Etikett(en)") if d.get("labels") else "")
         if d.get("user"):
             info = f"[{d['user']}] " + info
         print(f"  {e['created_at'].replace('T', ' '):<20} {icon} {str(d.get('printer') or '–')[:19]:<20}{who[:25]:<26}"
@@ -10612,10 +11206,23 @@ def build_parser():
     p.add_argument("--language", default="zpl", choices=["zpl", "passthrough"], help="zpl (Standard) oder passthrough")
     p.add_argument("--dpi", default="auto", help="auto (Standard), 203, 300, 600")
     p.add_argument("--default", action="store_true", help="als Standard-Etikettendrucker setzen")
-    p = add("add-cups", "CUPS-Warteschlange anlegen")
-    p.add_argument("name"); p.add_argument("uri")
+    p = add("add-cups", "Büro-/Dokumentdrucker anlegen (CUPS) – einfach: linprint add-cups IP")
+    p.add_argument("name", help="Name – oder nur die IP/den Hostnamen des Druckers (Name wird vorgeschlagen)")
+    p.add_argument("uri", nargs="?", help="Geräte-URI (ohne: wird aus der IP ermittelt)")
+    p.add_argument("--name", dest="newname", help="Name statt des Vorschlags (bei add-cups IP)")
+    p.add_argument("--default", action="store_true", help="als Standard-Dokumentdrucker setzen")
+    p.add_argument("-y", "--yes", action="store_true", help="Vorschlag ohne Rückfrage übernehmen")
     p.add_argument("--model", default="everywhere", help="everywhere (driverless), raw oder Treiber")
     p.add_argument("--description"); p.add_argument("--location")
+    p = add("restart", "LinPrint neu starten (mit Warnung) – mit --device das ganze Gerät")
+    p.add_argument("--device", action="store_true", help="das Gerät (Raspberry Pi) neu starten")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage (für RMM-Skripte)")
+    p = add("reboot", "Gerät (Raspberry Pi) neu starten – wie restart --device")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage (für RMM-Skripte)")
+    p = add("cups", "Büro-/Dokumentdrucker (CUPS) ein/aus – aus = schlanker")
+    p.add_argument("action", nargs="?", default="status", choices=["status", "on", "off"])
+    p.add_argument("--purge", action="store_true", help="bei off: CUPS-Pakete deinstallieren")
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
     p = add("drivers", "CUPS-Treiber suchen")
     p.add_argument("query", nargs="*")
     p = add("remove-printer", "Drucker entfernen")
@@ -10930,6 +11537,7 @@ def main(argv=None):
         print(f"{NAME} {VERSION} by {AUTHOR}")
         return
     cfg = Config(args.root or find_root())
+    resolve_printer_args(cfg, args)
     if (args.cmd not in ("run", "debug", "setup", "status", "service", "capture", "pkg") and not args.quiet
             and sys.stdout.isatty() and not os.environ.get("LINPRINT_NO_BANNER") and cfg.getbool("general", "cli_banner")):
         try:
@@ -10944,6 +11552,8 @@ def main(argv=None):
         "discover": lambda: cmd_discover(cfg, args), "probe": lambda: cmd_probe(cfg, args),
         "printers": lambda: cmd_printers(cfg, args), "add-printer": lambda: cmd_add_printer(cfg, args),
         "add-cups": lambda: cmd_add_cups(cfg, args), "drivers": lambda: cmd_drivers(cfg, args),
+        "cups": lambda: cmd_cups(cfg, args), "restart": lambda: cmd_restart(cfg, args),
+        "reboot": lambda: (setattr(args, "device", True), cmd_restart(cfg, args)),
         "remove-printer": lambda: cmd_remove_printer(cfg, args), "default": lambda: cmd_default(cfg, args),
         "zebra": lambda: cmd_zebra(cfg, args), "config": lambda: cmd_config(cfg, args),
         "test": lambda: cmd_test(cfg, args), "cert": lambda: cmd_cert(cfg, args),

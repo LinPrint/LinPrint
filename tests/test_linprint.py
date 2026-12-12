@@ -996,5 +996,65 @@ class V202UpdateTests(Base):
         self.assertIn("Adrian Meier", lp.ABOUT_TEXT)
 
 
+
+class V202PrinterTests(Base):
+    """2.0.2: Etiketten/Seiten getrennt, Drucker per IP/Namensanfang, Büro-Namen, CUPS-Schalter."""
+
+    def test_units_separate(self):
+        st = lp.Stats()
+        st.add("Labor", 3)
+        st.add("HP_OJ_8025", 5, unit="pages")
+        self.assertEqual(st.today_total(), 3)
+        self.assertEqual(st.today_total("pages"), 5)
+        units = {p["name"]: p["unit"] for p in st.summary()["printers"]}
+        self.assertEqual(units, {"Labor": "labels", "HP_OJ_8025": "pages"})
+        self.assertEqual(sum(st.hours_summary()["hours"]), 3)          # Stosszeiten nur Etiketten
+
+    def test_count_unit(self):
+        self.cfg.save_manual_printers([{"name": "Labor", "type": "network", "ip": "10.0.0.6", "port": 9100,
+                                        "language": "zpl", "dpi": 203}])
+        self.assertEqual(lp.count_unit(self.cfg, "Labor", "pdf"), "labels")
+        self.assertEqual(lp.count_unit(self.cfg, "Buero", "pdf"), "pages")
+        self.assertEqual(lp.count_unit(self.cfg, "Buero", "zpl"), "labels")
+
+    def test_find_printer(self):
+        self.cfg.save_manual_printers([
+            {"name": "Empfang_ZD411_links", "type": "network", "ip": "10.0.0.5", "port": 9100, "language": "zpl", "dpi": 203},
+            {"name": "Labor_ZD421", "type": "network", "ip": "10.0.0.6", "port": 9100, "language": "zpl", "dpi": 203}])
+        self.assertEqual(lp.find_printer(self.cfg, "10.0.0.6"), "Labor_ZD421")
+        self.assertEqual(lp.find_printer(self.cfg, "emp"), "Empfang_ZD411_links")
+        with self.assertRaises(SystemExit):
+            lp.find_printer(self.cfg, "zd4")                               # nicht eindeutig
+        self.assertEqual(lp.find_printer(self.cfg, "gibtsnicht", strict=False), "gibtsnicht")
+
+    def test_office_names(self):
+        self.assertEqual(lp.office_short_name("HP OfficeJet Pro 8025e"), "HP_OJ_8025")
+        self.assertEqual(lp.office_short_name("Brother HL-L2350DW series"), "Brother_HL-L2350")
+        self.assertEqual(lp.office_brand("Zebra ZD411"), "")
+        e = lp._finish({"ip": "10.0.0.9", "ports": [631, 9100], "model": "HP LaserJet Pro M404dn"}, {}, {})
+        self.assertEqual((e["office"], e["suggested_name"], e["suggest"]), ("HP", "HP_LJ_M404", "everywhere"))
+
+    def test_cups_switch(self):
+        self.assertFalse(self.cfg.getbool("cups", "enabled"))              # Neuinstallation: aus
+        self.assertFalse(lp.feature_on(self.cfg, "cups"))
+        if not lp.cups_available():
+            with self.assertRaises(ValueError):
+                lp.apply_features(self.cfg, {"cups": True})
+        self.assertIn("polkit.addRule", lp.cups_polkit_text())
+        self.assertIn("linprint-cups-install.service", lp.cups_polkit_text())
+        unit = lp.cups_unit_text(self.cfg)
+        self.assertIn("printer-driver-brlaser", unit); self.assertNotIn("linprint.py", unit)   # keine beschreibbare Datei als root
+
+
+class V202RestartTests(Base):
+    def test_restart_parser_and_polkit(self):
+        ap, _ = lp.build_parser()
+        a = ap.parse_args(["restart", "--device", "--yes"])
+        self.assertTrue(a.device and a.yes)
+        self.assertTrue(ap.parse_args(["reboot", "-y"]).yes)
+        self.assertIn("org.freedesktop.login1.reboot", lp.cups_polkit_text())
+        self.assertNotIn("power-off", lp.cups_polkit_text())
+        self.assertIn("restart", lp.CONSOLE_ALLOWED)
+
 if __name__ == "__main__":
     unittest.main()
