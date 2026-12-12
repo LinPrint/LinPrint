@@ -240,7 +240,7 @@ DEFAULTS = {
                 "site_name": "", "logo_type": "", "status_page": "true", "status_actions": "false",
                 "ui_theme": "gray", "config_version": "2"},
     "status": {"support_name": "", "support_phone": "", "support_email": "", "support_hours": "",
-               "remote_label": "Fernwartung starten", "remote_url": "", "notice_text": "", "notice_until": "",
+               "remote_label": "Fernwartung starten", "remote_url": "", "notice_text": "", "notice_until": "", "notice_enabled": "false",
                "show_author": "true"},
     "queue": {"enabled": "false", "max_age_minutes": "5", "retry_seconds": "10", "hold_on_problem": "false"},
     "update": {"repo": "LinPrint/LinPrint", "check": "true"},
@@ -290,6 +290,7 @@ CONFIG_DOCS = {
     "status.remote_label": ("Statusseite: Text des Fernwartungs-Knopfs", "str", False),
     "status.remote_url": ("Statusseite: Link für die Fernwartung (nur https://)", "str", False),
     "status.notice_text": ("Statusseite: Hinweistext (leer = keiner)", "str", False),
+    "status.notice_enabled": ("Statusseite: Hinweis anzeigen (true/false)", "bool", False),
     "status.notice_until": ("Statusseite: Hinweis anzeigen bis (JJJJ-MM-TT, leer = immer)", "str", False),
     "status.show_author": ("Statusseite: Entwickler unten anzeigen (true/false)", "bool", False),
     "security.web_console": ("Web-Konsole (nur LinPrint-Befehle) in der Weboberfläche erlauben (true/false)", "bool", False),
@@ -2607,13 +2608,13 @@ UPDATE_PROG = {"running": False, "pct": 0, "step": "", "steps": [], "error": "",
 UPDATE_LOCK = threading.Lock()
 
 
-def apply_update(cfg, report=None):
+def apply_update(cfg, report=None, user=""):
     if not UPDATE.get("available"):
         check_update(cfg)
     if not UPDATE.get("available"):
         raise PrintError(UPDATE.get("error") or f"LinPrint {VERSION} ist aktuell")
     return install_release(cfg, {"tag": UPDATE["latest"], "url": UPDATE["url"], "sha_url": UPDATE.get("sha_url", "")},
-                           report=report)
+                           report=report, via="web", user=user)
 
 
 RELEASES_CACHE = {"t": 0, "list": []}
@@ -2646,17 +2647,286 @@ def start_update_job(cfg, user, rel=None):
 
     def run():
         try:
-            new = install_release(cfg, rel, report=rep) if rel else apply_update(cfg, report=rep)
+            new = install_release(cfg, rel, report=rep, via="web", user=user) if rel else apply_update(cfg, report=rep, user=user)
             restart = restart_self_later(2.5)
             rep(92 if restart else 100, "Dienst startet neu" if restart else "Installiert – bitte Dienst neu starten")
             UPDATE_PROG.update(version=new, target=new, restart=restart)
             log.warning("Version %s über die Weboberfläche installiert (%s)", new, user)
         except Exception as e:
             UPDATE_PROG.update(error=str(e), step="Update fehlgeschlagen")
+            record_update(cfg, VERSION, UPDATE_PROG.get("target") or "?", "web", "failed", str(e), user)
         finally:
             UPDATE_PROG["running"] = False
     threading.Thread(target=run, daemon=True, name="update").start()
     return True
+
+
+# --------------------------------------------------------------------------
+# Update-Sicherheit (2.0.2): Sicherung vorher, Protokoll "von → nach", Selbsttest, automatisches Zurückrollen
+# --------------------------------------------------------------------------
+
+UPDATE_BACKUPS_KEEP = 3
+UPDATE_PENDING = "update-pending.json"      # neue Version muss sich als gesund melden
+UPDATE_ROLLED = "update-rolledback.json"    # vom Wächter geschrieben, wenn zurückgerollt wurde
+UPDATE_HISTORY = "update-history.json"
+UPDATE_MAX_STARTS = 3                       # so viele Startversuche bekommt eine neue Version
+UPDATE_VIA = {"web": "über Weboberfläche", "shell": "über Shell", "deb": "über Debian-Paket",
+              "rollback": "Rollback", "auto-rollback": "automatisches Rollback"}
+
+GUARD_SRC = r'''#!/usr/bin/env python3
+"""LinPrint-Wächter (ExecStartPre): rollt ein Update zurück, das nach mehreren Startversuchen nicht läuft.
+Bewusst klein, nur Standardbibliothek, wird von Updates nicht verändert."""
+import json, os, shutil, sys, time
+root = os.environ.get("LINPRINT_ROOT") or os.path.dirname(os.path.abspath(__file__))
+mark = os.path.join(root, "update-pending.json")
+try:
+    with open(mark) as f:
+        p = json.load(f)
+except (OSError, ValueError):
+    sys.exit(0)
+p["guard_starts"] = int(p.get("guard_starts", 0)) + 1
+if p["guard_starts"] <= int(p.get("max_starts", 3)):
+    with open(mark + ".tmp", "w") as f:
+        json.dump(p, f)
+    os.replace(mark + ".tmp", mark)
+    sys.exit(0)
+target, bak = os.path.join(root, "linprint.py"), os.path.join(root, "linprint.py.bak")
+try:
+    compile(open(bak, encoding="utf-8").read(), bak, "exec")
+    shutil.copy2(target, target + ".failed")
+    shutil.copy2(bak, target + ".tmp")
+    os.replace(target + ".tmp", target)
+    res = {"from": p.get("from"), "to": p.get("to"), "via": p.get("via"), "t": time.strftime("%Y-%m-%dT%H:%M:%S"),
+           "reason": "Die neue Version ist nach %d Startversuchen nicht gelaufen" % (p["guard_starts"] - 1)}
+    with open(os.path.join(root, "update-rolledback.json"), "w") as f:
+        json.dump(res, f)
+    os.remove(mark)
+    print("LinPrint-Wächter: Update %s → %s zurückgerollt" % (p.get("from"), p.get("to")))
+except Exception as e:
+    print("LinPrint-Wächter: Zurückrollen nicht möglich: %s" % e)
+sys.exit(0)
+'''
+
+
+def _jread(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _jwrite(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, path)
+    own(path)
+
+
+def backups_dir(cfg):
+    return os.path.join(cfg.root, "backups")
+
+
+def list_update_backups(cfg):
+    d = backups_dir(cfg)
+    try:
+        names = sorted((n for n in os.listdir(d) if n.startswith("vor-update-") and n.endswith(".tar.gz")),
+                       key=lambda n: (os.path.getmtime(os.path.join(d, n)), n), reverse=True)
+    except OSError:
+        return []
+    return [{"name": n, "size": os.path.getsize(os.path.join(d, n)),
+             "date": datetime.datetime.fromtimestamp(os.path.getmtime(os.path.join(d, n))).isoformat(timespec="seconds")}
+            for n in names]
+
+
+def update_backup(cfg, frm, to):
+    """Sicherung vor jedem Update/Downgrade/Rollback: Einstellungen + Programmdatei, die letzten 3 bleiben.
+    Schlägt sie fehl, wird das Update abgebrochen (PrintError)."""
+    d = backups_dir(cfg)
+    try:
+        os.makedirs(d, mode=0o750, exist_ok=True)
+        own(d)
+        data, _ = make_backup(cfg)
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as src, tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for m in src.getmembers():
+                tar.addfile(m, src.extractfile(m) if m.isfile() else None)
+            prog = os.path.join(cfg.root, "linprint.py")
+            if not os.path.exists(prog):
+                prog = SCRIPT_PATH
+            tar.add(prog, arcname="programm/linprint.py", recursive=False)
+        safe = lambda v: re.sub(r"[^0-9A-Za-z.]", "", str(v or "?"))[:20] or "x"
+        name = f"vor-update-{safe(frm)}-nach-{safe(to)}-{datetime.datetime.now():%Y%m%d-%H%M%S}.tar.gz"
+        path = os.path.join(d, name)
+        with open(path + ".tmp", "wb") as f:
+            f.write(buf.getvalue())
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(path + ".tmp", path)
+        os.chmod(path, 0o600)
+        own(path)
+    except Exception as e:
+        raise PrintError(f"Sicherung vor dem Update fehlgeschlagen ({e}) – Update abgebrochen, nichts verändert")
+    for old in list_update_backups(cfg)[UPDATE_BACKUPS_KEEP:]:
+        try:
+            os.remove(os.path.join(d, old["name"]))
+        except OSError:
+            pass
+    log.info("Sicherung vor dem Update: %s", path)
+    return path
+
+
+def update_history(cfg):
+    h = _jread(os.path.join(cfg.root, UPDATE_HISTORY), [])
+    return h if isinstance(h, list) else []
+
+
+def record_update(cfg, frm, to, via, result="ok", note="", user=""):
+    """Protokoll „von → nach“: Update-Verlauf (letzte 30) + Audit-Log + Systemlog."""
+    entry = {"t": datetime.datetime.now().isoformat(timespec="seconds"), "from": frm, "to": to, "via": via,
+             "result": result, "note": note, "user": user}
+    try:
+        _jwrite(os.path.join(cfg.root, UPDATE_HISTORY), (update_history(cfg) + [entry])[-30:])
+    except OSError as e:
+        log.debug("Update-Verlauf nicht schreibbar: %s", e)
+    label = UPDATE_VIA.get(via, via)
+    status = "SUCCESS" if result == "ok" else "ERROR"
+    action = "UPDATE_ROLLEDBACK" if result == "rollback" else "UPDATE_INSTALLED"
+    log_audit(cfg, user or ("system" if via in ("deb", "auto-rollback") else "cli"), "ADMIN", action,
+              {"von": frm, "nach": to, "über": label, **({"hinweis": note} if note else {})}, status)
+    (log.warning if result != "ok" else log.info)("Update %s → %s %s%s", frm, to, label,
+                                                  "" if result == "ok" else f" – {result}: {note}")
+    return entry
+
+
+def mark_update_pending(cfg, frm, to, via, user=""):
+    """Nach dem Austausch der Programmdatei: neue Version muss sich innert UPDATE_MAX_STARTS Starts gesund melden."""
+    _jwrite(os.path.join(cfg.root, UPDATE_PENDING), {"from": frm, "to": to, "via": via, "user": user,
+                                                       "t": datetime.datetime.now().isoformat(timespec="seconds"),
+                                                       "max_starts": UPDATE_MAX_STARTS, "self_starts": 0})
+
+
+def install_guard(cfg):
+    """Wächter-Skript ablegen (wird vom Dienst als ExecStartPre aufgerufen)."""
+    path = os.path.join(cfg.root, "linprint-guard.py")
+    if _read(path) != GUARD_SRC:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.write(GUARD_SRC)
+        os.chmod(path + ".tmp", 0o755)
+        os.replace(path + ".tmp", path)
+        own(path)
+    return path
+
+
+def swap_to_backup(cfg):
+    """linprint.py.bak wieder aktiv machen (neue Version → linprint.py.failed). True wenn erfolgreich."""
+    target = os.path.join(cfg.root, "linprint.py")
+    bak = target + ".bak"
+    if not os.path.exists(bak):
+        return False
+    try:
+        compile(_read(bak), bak, "exec")
+        shutil.copy2(target, target + ".failed")
+        shutil.copy2(bak, target + ".tmp")
+        os.replace(target + ".tmp", target)
+        own(target)
+        return True
+    except (OSError, SyntaxError, ValueError):
+        return False
+
+
+def post_update_selftest(cfg, ports=()):
+    """Kurzer Selbsttest der neuen Version. Liefert eine Liste von Problemen (leer = gesund)."""
+    problems = []
+    try:
+        Config(cfg.root)
+    except Exception as e:
+        problems.append(f"Einstellungen nicht lesbar: {e}")
+    try:
+        import sqlite3
+        db = os.path.join(cfg.root, "audit.db")
+        if os.path.exists(db):
+            con = sqlite3.connect(db, timeout=5)
+            con.execute("select 1")
+            con.close()
+    except Exception as e:
+        problems.append(f"Audit-Log nicht lesbar: {e}")
+    try:
+        cfg.manual_printers()
+    except Exception as e:
+        problems.append(f"Druckerliste nicht lesbar: {e}")
+    for host, port in ports:
+        if not tcp_reachable(host, port, 3):
+            problems.append(f"Port {port} antwortet nicht")
+    return problems
+
+
+def update_startup(cfg, ports=(), wait=8, exit_fn=None):
+    """Beim Dienststart: Rollback-Meldung des Wächters übernehmen, Startversuche zählen und nach `wait` Sekunden
+    Selbsttest – gesund → Verlauf „ok“, sonst zurück auf die vorherige Version."""
+    rolled = _jread(os.path.join(cfg.root, UPDATE_ROLLED))
+    if rolled:
+        try:
+            os.remove(os.path.join(cfg.root, UPDATE_ROLLED))
+        except OSError:
+            pass
+        if not rolled.get("recorded"):
+            record_update(cfg, rolled.get("to"), rolled.get("from"), "auto-rollback", "rollback", rolled.get("reason", ""))
+        NOTICES.add(f"Update auf {rolled.get('to')} zurückgerollt",
+                    f"{rolled.get('reason', '')}. LinPrint läuft wieder mit Version {VERSION}.", "#upd", "warn")
+    path = os.path.join(cfg.root, UPDATE_PENDING)
+    p = _jread(path)
+    if not p:
+        return None
+    if p.get("to") != VERSION:   # Marker passt nicht zu dieser Version (z.B. Update manuell rückgängig gemacht)
+        os.remove(path)
+        return None
+    p["self_starts"] = int(p.get("self_starts", 0)) + 1
+    _jwrite(path, p)
+    exit_fn = exit_fn or (lambda: os._exit(1))
+
+    def fail(why):
+        if swap_to_backup(cfg):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            record_update(cfg, p.get("to"), p.get("from"), "auto-rollback", "rollback", why)
+            _jwrite(os.path.join(cfg.root, UPDATE_ROLLED), {"from": p.get("from"), "to": p.get("to"), "reason": why,
+                                                            "recorded": True})
+            log.error("Update %s → %s: %s – zurück auf %s", p.get("from"), p.get("to"), why, p.get("from"))
+            exit_fn()
+            return "rollback"
+        log.error("Update %s → %s: %s – kein Zurückrollen möglich (linprint.py.bak fehlt)", p.get("from"), p.get("to"), why)
+        return "failed"
+
+    if p["self_starts"] > int(p.get("max_starts", UPDATE_MAX_STARTS)):
+        return fail(f"Die neue Version ist nach {p['self_starts'] - 1} Startversuchen nicht gelaufen")
+
+    def check():
+        problems = post_update_selftest(cfg, ports)
+        if problems:
+            return fail("Selbsttest fehlgeschlagen: " + "; ".join(problems))
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        record_update(cfg, p.get("from"), VERSION, p.get("via", "shell"), "ok", user=p.get("user", ""))
+        return "ok"
+    if wait <= 0:
+        return check()
+    t = threading.Timer(wait, check)
+    t.daemon = True
+    t.start()
+    return "pending"
+
+
+def queue_risk(cfg):
+    """Was bei einem Neustart verloren geht (für Warnungen vor Update/Neustart)."""
+    with REPRINT.lock:
+        rp = len(REPRINT.items)
+    return {"queue": len(QUEUE), "reprint": rp}
 
 
 def restart_self_later(delay=1.5):
@@ -4027,7 +4297,7 @@ ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/stations/fallback": "SETTINGS_CHANGED", "/ui/api/security": "SETTINGS_CHANGED",
     "/ui/api/alerts": "SETTINGS_CHANGED", "/ui/api/capture": "SETTINGS_CHANGED",
     "/ui/api/queue": "QUEUE_ACTION", "/ui/api/backup": "BACKUP_CREATED",
-    "/ui/api/restore": "BACKUP_RESTORED", "/ui/api/update": "UPDATE_INSTALLED",
+    "/ui/api/restore": "BACKUP_RESTORED", "/ui/api/update": "UPDATE_STARTED",
     "/ui/api/branding": "SETTINGS_CHANGED", "/ui/api/praxis": "SETTINGS_CHANGED",
     "/ui/api/features": "SETTINGS_CHANGED", "/ui/api/statuspage": "SETTINGS_CHANGED",
 }
@@ -4202,7 +4472,9 @@ class WebHandler(BaseHandler):
         if path == "/ui/api/update":
             if q.get("check"):
                 check_update(self.cfg)
-            return self.send_json({**UPDATE, "current": VERSION, "repo": self.cfg.get("update", "repo")})
+            return self.send_json({**UPDATE, "current": VERSION, "repo": self.cfg.get("update", "repo"),
+                                   "history": update_history(self.cfg)[-10:][::-1], "backups": list_update_backups(self.cfg),
+                                   "risk": queue_risk(self.cfg)})
         if path == "/ui/api/zebra":
             try:
                 return self.send_json(zebra_details(get_raw(self.cfg, q.get("name", ""))))
@@ -4415,7 +4687,8 @@ class WebHandler(BaseHandler):
                 "features": features_state(self.cfg), "notices": NOTICES.current(self.cfg, printers),
                 "whats_new": WHATS_NEW.get(VERSION, []), "sizes": update_sizes(),
                 "web_console": self.cfg.getbool("security", "web_console"), "theme_default": ui_theme(self.cfg),
-                "status_cfg": {k: self.cfg.get("status", k) for k in DEFAULTS["status"]}}
+                "status_cfg": {k: self.cfg.get("status", k) for k in DEFAULTS["status"]},
+                "notice_templates": NOTICE_TEMPLATES}
 
     def _set_default(self, name, which):
         if which in ("document", "label"):
@@ -4996,7 +5269,13 @@ dialog.cf{width:min(560px,95vw)}dialog.cf.red{border:1px solid var(--bad)}dialog
 button.danger{background:var(--bad);color:#fff;border-color:var(--bad)}button.danger:hover{color:#fff;filter:brightness(1.08)}
 /* Info */
 #info .kv{grid-template-columns:150px 1fr}#info h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:16px 0 6px}
-#info code{word-break:break-all}
+#info code{word-break:break-all}#info .about{margin:0 0 10px;max-width:640px;line-height:1.5}
+body.pages main .grid2:not(:has(> :not(.pg-hide))){display:none!important}
+dialog.cf.red .ft .del{background:var(--bad);border-color:var(--bad);color:#fff}
+#spg-card h3.sub{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:18px 0 8px;padding-top:12px;border-top:1px solid var(--line)}
+#spg-card h3.sub:first-of-type{border-top:0;padding-top:0;margin-top:6px}#spg-card .fx{margin:0 0 6px}
+#spg-card textarea{width:100%;resize:vertical;min-height:44px;font:inherit}
+details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}details.uh .st{font-weight:700}
 /* Web-Konsole */
 #con{position:fixed;left:16px;right:16px;bottom:16px;height:min(500px,70vh);background:#14171b;border:1px solid var(--line);border-radius:12px;
  box-shadow:0 14px 36px var(--shadow);display:none;flex-direction:column;overflow:hidden;z-index:45}
@@ -5049,7 +5328,7 @@ button.danger{background:var(--bad);color:#fff;border-color:var(--bad)}button.da
   <section class="card"><h2 data-t="service">Dienst</h2><div class="kv" id="svc"></div></section>
  </div>
  <section class="card" id="q-card" style="display:none"><h2><span>Warteschlange</span><span class="badge warn" id="q-count"></span><span class="sp"></span>
-  <button onclick='qAct({action:"retry"})'>Alle jetzt senden</button><button class="del" onclick='if(confirm("Alle wartenden Aufträge löschen?"))qAct({action:"clear"})'>Alle löschen</button></h2>
+  <button onclick='qAct({action:"retry"})'>Alle jetzt senden</button><button class="del" onclick='cfAsk("Warteschlange leeren","Alle wartenden Aufträge werden gelöscht und nicht gedruckt.","Alle löschen",true).then(o=>o&&qAct({action:"clear"}))'>Alle löschen</button></h2>
   <p class="hint" id="q-hint"></p><div id="queue"></div></section>
  <section class="card simple-only" id="simple-card"><h2><span id="simple-title">Übersicht</span><span class="sp"></span><a class="small" id="st-link" href="/status" target="_blank" rel="noopener">Statusseite <i data-ic="ext"></i></a><button onclick="load()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
   <div id="sum"></div><div id="simple"></div><div id="simple-search"></div></section>
@@ -5140,16 +5419,6 @@ button.danger{background:var(--bad);color:#fff;border-color:var(--bad)}button.da
   </div>
   <h3 class="sub"><span>Ärztinnen und Ärzte</span><span class="sp"></span><button onclick="pxAdd()">+ Hinzufügen</button></h3>
   <div id="px-docs"></div></section>
- <section class="card adv" id="brand-card"><h2>Personalisieren &amp; Statusseite</h2>
-  <div class="pers"><div class="logo-prev" id="pz-prev"></div>
-   <div class="form" style="padding:0;max-height:none">
-    <label>Name der Praxis (optional, erscheint neben dem Logo)<input id="pz-name" maxlength="60" placeholder="z.B. Praxis Dr. Muster"></label>
-    <label>Eigenes Logo (optional: PNG, JPG, WebP oder SVG, max. 512 KB)<input id="pz-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
-    <div class="acts"><button class="pri" onclick="saveBrand()">Speichern</button><button class="del" id="pz-rm" onclick="saveBrand(true)">Eigenes Logo entfernen</button></div>
-    <label class="chk"><input type="checkbox" id="pz-status" onchange="brandSet({status_page:this.checked})"> Statusseite ohne Login einschalten</label>
-    <label class="chk"><input type="checkbox" id="pz-act" onchange="brandSet({status_actions:this.checked})"> Auf der Statusseite Testetikett und „Fortsetzen“ erlauben</label>
-    <p class="hint"><span>Die Statusseite zeigt nur Druckername und Zustand – keine Druckinhalte, IP-Adressen oder Einstellungen. Ideal für ein Tablet oder einen Bildschirm am Empfang.</span><br><a id="pz-link" href="/status" target="_blank" rel="noopener">/status</a></p>
-   </div></div></section>
  <section class="card adv" id="doc-card"><h2><span data-t="diag">Diagnose</span><span class="sp"></span><button onclick="loadDoctor()" data-t="run">Prüfen</button></h2><div id="doc"><p class="empty">–</p></div></section>
  <section class="card adv" id="audit-card"><h2><span>Logs</span><span class="sp"></span>
   <span class="btns"><button class="af pri" data-c="">Alle</button><button class="af" data-c="print">Drucker</button><button class="af" data-c="admin">Admin</button></span>
@@ -5161,11 +5430,28 @@ button.danger{background:var(--bad);color:#fff;border-color:var(--bad)}button.da
   <button onclick="location='/ui/api/logs/export'" title="Ganzes Systemlog als Datei herunterladen"><i data-ic="download"></i> Exportieren</button></h2>
   <pre id="logs"></pre><div class="logmore" id="logs-more"></div></section>
  <section class="card adv" id="fx-card"><h2>Funktionen</h2><p class="hint">Was auf diesem Gerät aktiv ist. Änderungen werden gesammelt und gemeinsam bestätigt.</p><div id="fx"></div></section>
- <section class="card adv" id="spg-card"><h2>Statusseite: Support &amp; Hinweis</h2><p class="hint">Erscheint auf der Statusseite (ohne Login) und unter dem Login. Für alle Pis gleich: per RMM mit <code>sudo linprint config set status.support_phone …</code> verteilen.</p>
+ <section class="card adv" id="spg-card"><h2>Statusseite</h2>
+  <h3 class="sub">Anzeige</h3>
+  <div class="fx"><div class="tx"><b>Statusseite ohne Login</b><span>Startseite für Tablet oder Bildschirm am Empfang – zeigt nur Druckername und Zustand.</span></div>
+   <button class="sw" id="pz-status" role="switch" onclick="brandAsk('status_page')"><span class="lb">Aus</span><span class="tr"></span></button></div>
+  <div class="fx"><div class="tx"><b>Testetikett und „Fortsetzen“ erlauben</b><span>Diese zwei Knöpfe funktionieren dann auf der Statusseite ohne Anmeldung.</span></div>
+   <button class="sw" id="pz-act" role="switch" onclick="brandAsk('status_actions')"><span class="lb">Aus</span><span class="tr"></span></button></div>
+  <h3 class="sub">Logo &amp; Name</h3>
+  <div class="pers"><div class="logo-prev" id="pz-prev"></div>
+   <div class="form" style="padding:0;max-height:none">
+    <label>Name der Praxis (optional, erscheint neben dem Logo)<input id="pz-name" maxlength="60" placeholder="z.B. Praxis Dr. Muster"></label>
+    <label>Eigenes Logo (optional: PNG, JPG, WebP oder SVG, max. 512 KB)<input id="pz-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
+    <div class="acts"><button class="pri" onclick="saveBrand()">Speichern</button><button class="del" id="pz-rm" onclick="saveBrand(true)">Eigenes Logo entfernen</button></div>
+    <p class="hint"><span>Die Statusseite zeigt nur Druckername und Zustand – keine Druckinhalte, IP-Adressen oder Einstellungen. Ideal für ein Tablet oder einen Bildschirm am Empfang.</span><br><a id="pz-link" href="/status" target="_blank" rel="noopener">/status</a></p>
+   </div></div>
+  <h3 class="sub">Support &amp; Hinweis</h3><p class="hint">Erscheint auf der Statusseite (ohne Login) und unter dem Login. Für alle Pis gleich: per RMM mit <code>sudo linprint config set status.support_phone …</code> verteilen.</p>
   <div class="form" style="padding:0;max-height:none"><div class="two"><label>Name des Supports<input id="sp-support_name" placeholder="IT-Support Muster AG"></label><label>Telefon<input id="sp-support_phone" placeholder="044 123 45 67"></label></div>
   <div class="two"><label>E-Mail<input id="sp-support_email"></label><label>Erreichbarkeit<input id="sp-support_hours" placeholder="Mo–Fr 8–17 Uhr"></label></div>
   <div class="two"><label>Text Fernwartungs-Knopf<input id="sp-remote_label"></label><label>Fernwartungs-Link (https://)<input id="sp-remote_url" placeholder="https://get.teamviewer.com/…"></label></div>
-  <div class="two"><label>Hinweistext<input id="sp-notice_text" placeholder="z.B. Wartung am 20.12. von 12–13 Uhr"></label><label>Hinweis anzeigen bis<input id="sp-notice_until" type="date"></label></div>
+  <div class="fx" style="margin:6px 0 2px"><div class="tx"><b>Hinweis auf der Statusseite anzeigen</b><span>Ein = der Hinweis erscheint oben auf der Statusseite (bis zum Enddatum). Ändern nur mit Admin-Anmeldung.</span></div>
+   <button class="sw" id="sp-notice_enabled" role="switch" aria-checked="false" onclick="spgNt()"><span class="lb">Aus</span><span class="tr"></span></button></div>
+  <label>Mustertext<select id="sp-tpl" onchange="spgTpl(this)"><option value="">– Mustertext einfügen –</option></select></label>
+  <div class="two"><label>Hinweistext<span class="xw"><textarea id="sp-notice_text" rows="2" maxlength="300" placeholder="z.B. Wartung am 20.12. von 12–13 Uhr"></textarea></span></label><label>Hinweis anzeigen bis (leer = ohne Ende)<input id="sp-notice_until" type="date"></label></div>
   <label class="chk"><input type="checkbox" id="sp-show_author"> Entwickler unten auf der Statusseite anzeigen</label>
   <div><button class="pri" onclick="spgSave()">Speichern …</button></div></div></section>
  <section class="card adv" id="info-card"><h2>Info</h2><div id="info"><p class="empty">…</p></div></section>
@@ -5368,7 +5654,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  $("my-ip").textContent=S.my_ip;$("fallback").checked=S.unknown_fallback;
  $("stations").innerHTML=S.stations.length?table(S.stations,s=>`<tr><td><b>${esc(s.name)}</b></td><td><code>${esc(s.match)}</code></td><td>${esc(s.label||"–")}</td><td>${esc(s.document||"–")}</td>
   <td>${s.override?'<span class="badge lab">immer</span>':'<span class="small">wenn nichts angegeben</span>'}</td>
-  <td class="act"><button onclick='openStation(${J(s)})'>Bearbeiten</button><button class="del" onclick='if(confirm("Arbeitsplatz entfernen?"))act(()=>api("/ui/api/stations/delete",{name:${J(s.name)}}),"Entfernt")'>Entfernen</button></td></tr>`,
+  <td class="act"><button onclick='openStation(${J(s)})'>Bearbeiten</button><button class="del" onclick='cfAsk("Arbeitsplatz entfernen",${J(s.name)},"Entfernen",true).then(o=>o&&act(()=>api("/ui/api/stations/delete",{name:${J(s.name)}}),"Entfernt"))'>Entfernen</button></td></tr>`,
   ["Arbeitsplatz","Adresse","Etikett","Dokument","Regel"]):`<p class="empty">Noch keine Arbeitsplätze – alle PCs drucken auf die Standarddrucker.</p>`;
  $("clients").innerHTML=S.clients.length?table(S.clients,c=>`<tr><td><code>${esc(c.ip)}</code>${c.ip===S.my_ip?' <span class="badge">dieser PC</span>':""}</td><td class="small">${esc(c.last.replace("T"," "))} · ${c.count} Anfragen</td>
   <td>${c.station?`<span class="badge on">${esc(c.station)}</span>`:'<span class="badge warn">nicht zugeordnet</span>'}</td>
@@ -5519,7 +5805,7 @@ async function savePraxis(){const body={doctors:(PXDOCS||[]).filter(d=>Object.va
 // ---- Personalisieren ----
 let PZK="";
 function renderBrand(){const b=S.branding||{};if(document.activeElement!==$("pz-name"))$("pz-name").value=b.site_name||"";
- $("pz-status").checked=!!b.status_page;$("pz-act").checked=!!b.status_actions;$("pz-act").disabled=!b.status_page;$("pz-rm").style.display=b.logo?"":"none";
+ swSet("pz-status",!!b.status_page);swSet("pz-act",!!b.status_actions);$("pz-act").disabled=!b.status_page;BRAND=b;$("pz-rm").style.display=b.logo?"":"none";
  const k=String(b.logo)+(b.site_name||"");if(k!==PZK){PZK=k;$("pz-prev").innerHTML=`<img src="/logo?t=${Date.now()}" alt="">`}
  const n=S.net||{},u=location.origin+"/status";
  $("pz-link").href=u;$("pz-link").textContent=u}
@@ -5529,6 +5815,11 @@ async function saveBrand(rm){const f=$("pz-file").files[0],body={site_name:$("pz
   body.logo_data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=no;r.readAsDataURL(f)})}
  try{await api("/ui/api/branding",body);toast("Gespeichert");setTimeout(()=>location.reload(),700)}catch(e){toast(e.message,false)}}
 const brandSet=o=>act(()=>api("/ui/api/branding",o),"Gespeichert");
+let BRAND={};
+function swSet(id,on){const b=$(id);b.classList.toggle("is-on",on);b.setAttribute("aria-checked",on);b.querySelector(".lb").textContent=T(on?"Ein":"Aus")}
+function brandAsk(k){const on=!BRAND[k],lab={status_page:"Statusseite ohne Login",status_actions:"Testetikett und „Fortsetzen“ ohne Login"}[k];
+ cfAsk("Änderung bestätigen",`<table><tr><td>${esc(T(lab))}</td><td class="o">${esc(T(on?"Aus":"Ein"))}</td><td class="a">→</td><td class="n${on?"":" off"}">${esc(T(on?"Ein":"Aus"))}</td></tr></table>`,"Bestätigen",false,true)
+ .then(o=>o&&brandSet({[k]:on}))}
 function goSearch(){try{localStorage.setItem("lp-mode","advanced")}catch(e){}showMode();setTimeout(()=>{const el=$("search-card");if(el)el.scrollIntoView({behavior:"smooth"});startSearch()},200)}
 const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,action:a});toast(a==="calibrate"?"Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor":"Fortgesetzt")});
 // ---- Audit-Log ----
@@ -5571,7 +5862,7 @@ async function printFile(){const f=$("pv-file").files[0];if(!f)return toast("Bit
 const secSave=b=>act(async()=>{const r=await api("/ui/api/security",b);if(r.restart)waitRestart()},"Gespeichert");
 const saveAllow=()=>secSave({api_allow:$("sec-allow").value});
 function httpsOnly(cb){const n=S.net;const msg=cb.checked?`HTTP-Ports ${n.api_port_http} und ${n.web_port_http} werden geschlossen.\n\nWICHTIG: Wenn das Befundportal heute http://…:${n.api_port_http} verwendet, muss die Adresse vorher auf https://…:${n.api_port_https} umgestellt werden – sonst wird nicht mehr gedruckt.\n\nDer Dienst startet kurz neu. Fortfahren?`:"HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.";
- if(!confirm(msg)){cb.checked=!cb.checked;return}secSave({https_only:cb.checked})}
+ cfAsk(cb.checked?"Nur HTTPS":"HTTP wieder öffnen",msg,"Übernehmen",cb.checked).then(o=>{if(!o){cb.checked=!cb.checked;return}secSave({https_only:cb.checked})})}
 function waitRestart(){toast("Dienst startet neu…");setTimeout(function w(){fetch("/ui/api/state").then(x=>x.ok?location.reload():setTimeout(w,2000)).catch(()=>setTimeout(w,2000))},4000)}
 // ---- Benachrichtigungen ----
 document.addEventListener("input",e=>{if(e.target.id&&e.target.id.startsWith("al-"))e.target.dataset.dirty=1});
@@ -5653,7 +5944,7 @@ const NAV=[["Übersicht",[["top-grid","Standarddrucker & Dienst"],["q-card","War
  ["Drucker",[["raw-card","Etikettendrucker"],["search-card","Drucker suchen"],["pv-card","Etikett prüfen"],["sys-card","Büro-/Dokumentdrucker"]]],
  ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["stats-card","Statistik"]]],
  ["Praxis",[["px-card","Praxis-Stammdaten"]]],
- ["Einstellungen",[["fx-card","Funktionen"],["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["brand-card","Personalisieren & Statusseite"],["spg-card","Statusseite: Support & Hinweis"],["bk-card","Sicherung"],["upd-card","Update"]]],
+ ["Einstellungen",[["fx-card","Funktionen"],["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["spg-card","Statusseite"],["bk-card","Sicherung"],["upd-card","Update"]]],
  ["Diagnose",[["tls-card","Zertifikat & Browser"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]],
  ["Info",[["info-card","Info"]]]];
 function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
@@ -5695,20 +5986,21 @@ function catInfo(){if(!S)return;const set=(i,t,cl)=>{const e=$("cat-i-"+i);if(e)
  set(4,S.update&&S.update.available?`${T("Update")} ${S.update.latest}`:"",S.update&&S.update.available?"warn":"")}
 catInit();
 async function odo(n,w){const txt=w==="head"?"Druckkopf-Zähler auf 0 setzen? (nur nach dem Einbau eines neuen Druckkopfs)":"Zähler „seit Reinigung“ auf 0 setzen?";
- if(!confirm(txt))return;try{await api("/ui/api/odometer",{name:n,reset:w});toast("Zähler zurückgesetzt");loadStats()}catch(e){toast(e.message,false)}}
+ if(!await cfAsk("Zähler zurücksetzen",txt,"Auf 0 setzen",true))return;try{await api("/ui/api/odometer",{name:n,reset:w});toast("Zähler zurückgesetzt");loadStats()}catch(e){toast(e.message,false)}}
 // ---- Sicherung ----
 async function backup(){try{const r=await api("/ui/api/backup",{password:$("bk-pw").value});const bin=Uint8Array.from(atob(r.data),c=>c.charCodeAt(0));
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([bin],{type:"application/octet-stream"}));a.download=r.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
  toast("Sicherung heruntergeladen"+($("bk-pw").value?" (verschlüsselt)":" – enthält Passwort-Hash und HTTPS-Schlüssel, sicher aufbewahren"))}catch(e){toast(e.message,false)}}
 async function restore(){const f=$("rs-file").files[0];if(!f)return toast("Bitte eine Sicherungsdatei wählen",false);
- if(!confirm("Alle aktuellen Einstellungen, Drucker und Arbeitsplätze werden durch die Sicherung ersetzt. Fortfahren?"))return;
+ if(!await cfAsk("Sicherung wiederherstellen","Alle aktuellen Einstellungen, Drucker und Arbeitsplätze werden durch die Sicherung ersetzt.","Wiederherstellen",true))return;
  const buf=new Uint8Array(await f.arrayBuffer());let s="";for(let i=0;i<buf.length;i+=32768)s+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));
  try{const r=await api("/ui/api/restore",{data:btoa(s),password:$("rs-pw").value});
   toast(`Wiederhergestellt: ${r.restored.length} Dateien vom ${(r.manifest.created||"").replace("T"," ")}`+(r.restart?" – Dienst startet neu…":""));
   setTimeout(()=>location.reload(),r.restart?6000:1500)}catch(e){toast(e.message,false)}}
 // ---- Update ----
+let UPD=null;
 async function renderUpdate(check){const e=$("upd");if(check)e.innerHTML='<p class="empty">prüfe GitHub…</p>';
- const u=await api("/ui/api/update"+(check?"?check=1":"")).catch(x=>({error:x.message}));
+ const u=await api("/ui/api/update"+(check?"?check=1":"")).catch(x=>({error:x.message}));UPD=u;
  if(!u.repo){e.innerHTML=`<p class="hint">Updates sind aus. Auf dem Gerät einmalig das GitHub-Repository eintragen:<br><code>sudo linprint config set update.repo LinPrint/LinPrint</code></p>`;return u}
  e.innerHTML=`<div class="kv"><span>Installiert</span><span>${esc(u.current)}</span><span>Neueste</span><span>${esc(u.latest||"–")}</span>
   <span>Repository</span><span><code>${esc(u.repo)}</code></span><span>Geprüft</span><span>${esc((u.checked||"noch nie").replace("T"," "))}</span></div>
@@ -5717,7 +6009,13 @@ async function renderUpdate(check){const e=$("upd");if(check)e.innerHTML='<p cla
    <div style="margin-top:10px"><button class="pri" id="upd-btn" onclick="doUpdate()">Jetzt aktualisieren</button></div>`:(u.latest?`<div class="alert ok" style="margin-top:10px">LinPrint ist aktuell.</div>`:"")}
   <div class="vpick" id="vpick"><h4>Bestimmte Version installieren</h4>
    <p class="hint">Zum Beispiel zuerst auf eine Zwischenversion statt direkt auf die neueste – oder zurück auf eine ältere Version.</p>
-   <div class="btns"><button onclick="loadVersions()" id="v-load">Verfügbare Versionen anzeigen</button></div><div id="v-list"></div></div>`;return u}
+   <div class="btns"><button onclick="loadVersions()" id="v-load">Verfügbare Versionen anzeigen</button></div><div id="v-list"></div></div>${updHist(u)}`;return u}
+function updHist(u){const h=u.history||[],b=u.backups||[];if(!h.length&&!b.length)return"";
+ const sy={ok:'<span class="st ok">✓</span>',rollback:'<span class="st warn">↺</span>',failed:'<span class="st bad">✗</span>'};
+ const via={web:"über Weboberfläche",shell:"über Shell",deb:"über Debian-Paket",rollback:"Rollback","auto-rollback":"automatisches Rollback"};
+ return `<details class="uh"><summary>${esc(T("Update-Verlauf"))} (${h.length})</summary><div class="tw"><table>${h.map(x=>`<tr><td style="width:24px">${sy[x.result]||"·"}</td><td class="small">${esc((x.t||"").replace("T"," "))}</td>
+  <td><b>${esc(x.from)} → ${esc(x.to)}</b></td><td class="small">${esc(T(via[x.via]||x.via))}${x.user?" · "+esc(x.user):""}${x.note?"<br>"+esc(x.note):""}</td></tr>`).join("")}</table></div>
+  ${b.length?`<h4>${esc(T("Sicherungen vor Updates"))}</h4><p class="hint">${b.map(x=>esc(x.name)+" · "+Math.round(x.size/1024)+" KB").join("<br>")}<br>${esc(T("Zurückspielen in der Shell:"))} <code>sudo linprint backup restore /opt/linprint/backups/…</code></p>`:""}</details>`}
 async function loadVersions(){const box=$("v-list");box.innerHTML='<p class="empty">frage GitHub…</p>';
  let r;try{r=await api("/ui/api/update/releases")}catch(e){box.innerHTML=`<div class="alert bad">${esc(e.message)}</div>`;return}
  if(!r.releases.length){box.innerHTML='<p class="hint">Auf GitHub ist noch keine Version veröffentlicht.</p>';return}
@@ -5738,7 +6036,13 @@ function installVer(){const v=$("v-sel").value;if(v)doUpdate(v)}
 const checkUpdate=()=>renderUpdate(true).then(load);
 function openUpdate(){$("upd").scrollIntoView({behavior:"smooth"});renderUpdate(false)}
 async function doUpdate(ver){const down=ver&&$("v-info")&&$("v-info").querySelector(".warn");
- if(!confirm((ver?(down?"Downgrade auf Version "+ver+" installieren?":"Version "+ver+" installieren?"):"Update installieren?")+" Der Druckdienst ist dabei einige Sekunden nicht erreichbar."))return;
+ const to=ver||(UPD&&UPD.latest)||"",rk=(UPD&&UPD.risk)||{};
+ const li=[T("Vorher wird automatisch gesichert (Einstellungen + Programm, die letzten 3 bleiben)."),T("Der Druckdienst ist einige Sekunden nicht erreichbar."),
+  T("Läuft die neue Version nicht, geht LinPrint automatisch auf {0} zurück.").replace("{0}",S.version)];
+ if(rk.queue)li.push("⚠ "+T("{0} wartende Aufträge gehen beim Neustart verloren.").replace("{0}",rk.queue));
+ if(rk.reprint)li.push(T("„Nochmals drucken“ ist nach dem Neustart leer ({0} Aufträge).").replace("{0}",rk.reprint));
+ if(!await cfAsk(down?"Downgrade bestätigen":"Update bestätigen",`<table><tr><td>${esc(T("Version"))}</td><td class="o">${esc(S.version)}</td><td class="a">→</td><td class="n">${esc(to)}</td></tr></table>
+  <div class="hint">${li.map(esc).join("<br>")}</div>`,down?"Downgrade installieren":"Jetzt aktualisieren",!!down||!!rk.queue,true))return;
  const b=ver?$("v-btn"):$("upd-btn"),lbl=b.textContent;b.disabled=true;b.textContent="Wird installiert…";
  const box=document.createElement("div");box.className="updprog";box.id="updprog";
  box.innerHTML=`<div class="up-h"><b id="up-t">Update wird vorbereitet</b><span id="up-p">0 %</span></div><div class="up-bar"><div id="up-f"></div></div><div class="up-s small" id="up-s"></div>`;
@@ -5765,8 +6069,8 @@ async function loadDoctor(){$("doc").innerHTML='<p class="empty">prüfe…</p>';
  $("doc").innerHTML=`<div class="tw"><table>${r.checks.map(c=>`<tr><td class="st ${c.level}" style="width:28px">${ic(c.level==="ok"?"check":c.level==="warn"?"warn":"x")}</td><td>${esc(c.check)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</table></div>`}
 async function act(fn,okmsg){try{const r=await fn();if(okmsg)toast(okmsg);await load();return r}catch(e){toast(e.message,false)}}
 const saveDefaults=()=>act(()=>api("/ui/api/defaults",{document:$("d-doc").value,label:$("d-label").value}),"Gespeichert");
-const delPrinter=(n,type)=>{if(confirm("Drucker entfernen? "+n+(type==="system"?"\n(Die CUPS-Warteschlange wird gelöscht.)":"")))
- act(()=>api(type==="system"?"/ui/api/cups/delete":"/ui/api/printers/delete",{name:n}),"Entfernt")};
+const delPrinter=(n,type)=>cfAsk("Drucker entfernen",n+(type==="system"?"\n"+T("Die CUPS-Warteschlange wird gelöscht."):""),"Entfernen",true)
+ .then(o=>o&&act(()=>api(type==="system"?"/ui/api/cups/delete":"/ui/api/printers/delete",{name:n}),"Entfernt"));
 const testPrint=(n,k)=>act(async()=>{const r=await api("/ui/api/test",{printer:n,type:k,label:k!=="zpl"&&n===S.defaults.label});toast("Gesendet: "+r.job.message)});
 // ---- Mitschnitt ----
 function capText(){const u=S.capture_until*1000;return u>Date.now()?`<b style="color:#d9480f">aktiv</b> bis ${new Date(u).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"})} <button onclick="setCapture(0)">Stoppen</button>`
@@ -5797,7 +6101,7 @@ async function openZebra(name){ZN=name;$("z-title").textContent="Zebra verwalten
  <div><button class="pri" type="button" onclick="zSave()">Im Drucker speichern</button></div>
  <h4>ZPL-/SGD-Konsole</h4><textarea id="z-cmd" rows="3" placeholder='z.B. ! U1 getvar "ip.addr"'></textarea>
  <div><button type="button" onclick="zSend()">Senden</button></div><pre id="z-out" style="display:none"></pre>`}
-async function zAction(a){if(["cancel","reset"].includes(a)&&!confirm("Wirklich ausführen?"))return;try{await api("/ui/api/zebra/action",{name:ZN,action:a});toast("Befehl gesendet")}catch(e){toast(e.message,false)}}
+async function zAction(a){if(["cancel","reset"].includes(a)&&!await cfAsk("Befehl an den Drucker",a==="reset"?"Drucker zurücksetzen?":"Aufträge im Drucker abbrechen?","Ausführen",true))return;try{await api("/ui/api/zebra/action",{name:ZN,action:a});toast("Befehl gesendet")}catch(e){toast(e.message,false)}}
 async function zSave(){try{await api("/ui/api/zebra/settings",{name:ZN,darkness:$("z-dark").value,speed:$("z-speed").value,method:$("z-method").value,media:$("z-media").value,width:$("z-width").value,length:$("z-len").value});toast("Einstellungen gespeichert")}catch(e){toast(e.message,false)}}
 async function zSend(){try{const r=await api("/ui/api/zebra/send",{name:ZN,zpl:$("z-cmd").value});const o=$("z-out");o.style.display="block";o.textContent=r.reply||"(keine Antwort)"}catch(e){toast(e.message,false)}}
 // ---- Suche ----
@@ -5889,6 +6193,13 @@ async function ntDismiss(id,all){try{await api("/ui/api/notices/dismiss",{id,all
 document.addEventListener("click",e=>{if($("nt").classList.contains("open")&&!e.target.closest("#nt,#b-bell"))ntToggle(false)});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("nt").classList.contains("open"))ntToggle(false)});
 /* ---- Bestätigungsfenster ---- */
+let CF_RES=null;
+/* Bestätigungsfenster statt Browser-confirm(): cfAsk(Titel, Text/HTML, Knopf, rot) → Promise<bool> */
+function cfAsk(title,body,ok,red,html){return new Promise(res=>{if(CF_RES)CF_RES(false);CF_RES=res;
+ const b=html?body:esc(T(body)).replace(/\n/g,"<br>");
+ const d=cfOpen(`<h3>${esc(T(title))}</h3><div class="bd">${b}</div><div class="ft"><button class="focus" onclick="cfDone(false)">${esc(T("Abbrechen"))}</button><button class="${red?"del":"pri"}" onclick="cfDone(true)">${esc(T(ok||"Bestätigen"))}</button></div>`,red);
+ d.onclose=()=>{if(CF_RES){const r=CF_RES;CF_RES=null;r(false)}}})}
+function cfDone(v){const r=CF_RES;CF_RES=null;$("cf-dlg").close();if(r)r(v)}
 function cfOpen(html,red){const d=$("cf-dlg");d.className="cf"+(red?" red":"");d.innerHTML=html;d.showModal();setTimeout(()=>{const c=d.querySelector(".focus");if(c)c.focus()},30);return d}
 function copyTxt(t,btn){const done=()=>{if(btn){const o=btn.innerHTML;btn.innerHTML=esc(T("Kopiert"))+" ✓";btn.classList.add("pri");setTimeout(()=>{btn.innerHTML=o;btn.classList.remove("pri")},1600)}};
  if(navigator.clipboard&&isSecureContext)navigator.clipboard.writeText(t).then(done).catch(()=>{});else{const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy")}catch(e){}a.remove();done()}}
@@ -5939,11 +6250,21 @@ async function headlessGo(){const keep=(document.querySelector('input[name=hl]:c
   <p>${esc(T("LinPrint druckt weiter. Wieder einschalten per SSH oder RMM:"))}</p><pre style="background:#14171b;color:#4fd1bf;padding:12px;border-radius:8px">sudo linprint web on</pre></div>`}catch(e){toast(e.message,false)}}
 /* ---- Statusseite: Support & Hinweis ---- */
 const SPG=["support_name","support_phone","support_email","support_hours","remote_label","remote_url","notice_text","notice_until"];
-function spgFill(){if(!S||!S.status_cfg||document.activeElement.closest("#spg-card"))return;SPG.forEach(k=>{const e=$("sp-"+k);if(e)e.value=S.status_cfg[k]||""});$("sp-show_author").checked=String(S.status_cfg.show_author)!=="false"}
+let SPG_NT=null;
+const spNtOn=()=>SPG_NT!==null?SPG_NT:String(S.status_cfg.notice_enabled)==="true";
+function spgNtShow(){const b=$("sp-notice_enabled"),on=spNtOn();b.classList.toggle("is-on",on);b.setAttribute("aria-checked",on);b.querySelector(".lb").textContent=T(on?"Ein":"Aus")}
+function spgNt(){SPG_NT=!spNtOn();spgNtShow()}
+function spgTpl(sel){const t=(S.notice_templates||[])[+sel.value-1];sel.value="";if(!t)return;const e=$("sp-notice_text");
+ const go=()=>{e.value=T(t[1]);e.focus();const i=e.value.indexOf("TT.MM.");if(i>=0)e.setSelectionRange(i,i+6);if(!spNtOn()){SPG_NT=true;spgNtShow()}};
+ if(e.value.trim()&&e.value.trim()!==T(t[1]))cfAsk("Mustertext einfügen","Der bisherige Hinweistext wird ersetzt.","Ersetzen").then(o=>o&&go());else go()}
+function spgFill(){if(!S||!S.status_cfg||document.activeElement.closest("#spg-card"))return;SPG.forEach(k=>{const e=$("sp-"+k);if(e)e.value=S.status_cfg[k]||""});$("sp-show_author").checked=String(S.status_cfg.show_author)!=="false";
+ SPG_NT=null;spgNtShow();const tp=$("sp-tpl");if(tp&&tp.options.length<2)(S.notice_templates||[]).forEach((t,i)=>tp.add(new Option(T(t[0])+" – "+T(t[1]).slice(0,60)+(t[1].length>60?"…":""),i+1)))}
 function spgSave(){const ch=[],d={};SPG.forEach(k=>{const v=$("sp-"+k).value.trim();if(v!==(S.status_cfg[k]||"")){ch.push([k,S.status_cfg[k]||"–",v||"–"]);d[k]=v}});
  const sa=$("sp-show_author").checked;if(sa!==(String(S.status_cfg.show_author)!=="false")){ch.push(["show_author",sa?"Aus":"Ein",sa?"Ein":"Aus"]);d.show_author=sa}
+ {const on=spNtOn(),was=String(S.status_cfg.notice_enabled)==="true";if(on!==was){ch.push(["notice_enabled",was?"Ein":"Aus",on?"Ein":"Aus"]);d.notice_enabled=on}
+  if(on&&!$("sp-notice_text").value.trim())return toast(T("Bitte zuerst einen Hinweistext eingeben"),false)}
  if(!ch.length)return toast(T("Keine Änderung"));
- const lab=k=>T({support_name:"Name des Supports",support_phone:"Telefon",support_email:"E-Mail",support_hours:"Erreichbarkeit",remote_label:"Text Fernwartungs-Knopf",remote_url:"Fernwartungs-Link",notice_text:"Hinweistext",notice_until:"Hinweis bis",show_author:"Entwickler unten anzeigen"}[k]);
+ const lab=k=>T({support_name:"Name des Supports",support_phone:"Telefon",support_email:"E-Mail",support_hours:"Erreichbarkeit",remote_label:"Text Fernwartungs-Knopf",remote_url:"Fernwartungs-Link",notice_text:"Hinweistext",notice_until:"Hinweis bis",notice_enabled:"Hinweis anzeigen",show_author:"Entwickler unten anzeigen"}[k]);
  cfOpen(`<h3>${esc(T("Änderungen bestätigen"))}</h3><div class="bd"><table>${ch.map(([k,a,b])=>`<tr><td>${esc(lab(k))}</td><td class="o" style="width:auto">${esc(a)}</td><td class="a">→</td><td class="n" style="width:auto">${esc(b)}</td></tr>`).join("")}</table></div>
  <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="pri" id="sp-ok">${esc(T("Bestätigen"))}</button></div>`);
  $("sp-ok").onclick=async()=>{$("cf-dlg").close();try{await api("/ui/api/statuspage",d);toast(T("Gespeichert"));await load();spgFill()}catch(e){toast(e.message,false)}}}
@@ -5956,13 +6277,13 @@ async function loadInfo(){try{INFO=await api("/ui/api/info");const d=INFO,u=d.up
    ["Speicher",esc(d.storage)+(d.disk&&d.disk.total_gb?` · ${d.disk.free_gb} ${esc(T("von"))} ${d.disk.total_gb} GB ${esc(T("frei"))}`:"")],["Arbeitsspeicher",`${d.mem_mb} MB (${d.mem_free_mb} MB ${esc(T("frei"))})`],
    ["Hostname",esc(d.hostname)],["IP",esc((d.ips||[]).join(", ")||"–")],["MAC",esc(d.mac||"–")],["Laufzeit",`${Math.floor(u/86400)} ${esc(T("Tage"))} ${Math.floor(u%86400/3600)} ${esc(T("Std."))}`]])+
   `<h3>${esc(T("Sicherheit"))}</h3>`+kv([["Zertifikat gültig bis",esc(d.cert.expires||"–")],["Fingerabdruck",`<code>${esc(d.cert.fingerprint||"–")}</code>`],["Gehärteter Modus",esc(T(d.hardened?"ja":"nein"))]])+
-  `<h3>${esc(T("Über"))}</h3>`+kv([["Entwickelt von",esc(d.author)],["GitHub",`<a href="https://github.com/${esc(d.repo)}" target="_blank" rel="noopener" style="color:var(--acc)">github.com/${esc(d.repo)}</a>`]].concat(
+  `<h3>${esc(T("Über"))}</h3><p class="about">${esc(T(d.about||""))}</p>`+kv([["Entwickelt von",esc(d.author)],["Copyright",esc(T(d.copyright||""))],["GitHub",`<a href="https://github.com/${esc(d.repo)}" target="_blank" rel="noopener" style="color:var(--acc)">github.com/${esc(d.repo)}</a>`]].concat(
    d.support.support_name||d.support.support_phone?[["Support",esc([d.support.support_name,d.support.support_phone,d.support.support_email].filter(Boolean).join(" · "))]]:[]))+
   `<p style="margin-top:16px"><button onclick="copyTxt(infoText(),this)">${ic("copy")} ${esc(T("Infos kopieren"))}</button></p>`}catch(e){$("info").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
 function infoText(){const d=INFO;if(!d)return"";const u=d.uptime||0;return [`LinPrint ${d.version} (${d.channel})${d.update.available?" · Update "+d.update.latest+" verfügbar":" · aktuell"}`,
  `Gerät: ${d.model}`,`System: ${d.os} · Kernel ${d.kernel} · Python ${d.python}`,`Speicher: ${d.storage} · RAM ${d.mem_mb} MB`,
  `Netzwerk: ${d.hostname} · ${(d.ips||[]).join(", ")} · MAC ${d.mac||"–"}`,`Laufzeit: ${Math.floor(u/86400)} Tage ${Math.floor(u%86400/3600)} Std.`,
- `Zertifikat: gültig bis ${d.cert.expires||"–"} · SHA-256 ${d.cert.fingerprint||"–"}`,`Gehärtet: ${d.hardened?"ja":"nein"} · Weboberfläche: ${d.web_mode}`,`Entwickelt von ${d.author}`].join("\n")}
+ `Zertifikat: gültig bis ${d.cert.expires||"–"} · SHA-256 ${d.cert.fingerprint||"–"}`,`Gehärtet: ${d.hardened?"ja":"nein"} · Weboberfläche: ${d.web_mode}`,"",d.about||"",d.copyright||""].join("\n")}
 /* ---- Web-Konsole ---- */
 const CON={open:false,ok:false,job:null,pos:0,raw:"",el:null,hist:[],hi:-1,timer:null};
 const A16=["#1b1f24","#ff7b72","#56c271","#e3b341","#58a6ff","#d2a8ff","#4fd1bf","#d6dde6"],A16B=["#6e7681","#ffa198","#7ee787","#f2cc60","#79c0ff","#e2c5ff","#76e3ea","#ffffff"];
@@ -6149,7 +6470,7 @@ def save_status_cfg(cfg, data):
         if k not in data:
             continue
         v = data[k]
-        if k == "show_author":
+        if k in ("show_author", "notice_enabled"):
             cfg.set("status", k, "true" if v else "false")
             continue
         v = _clean_text(v, 300 if k == "notice_text" else 120)
@@ -6175,9 +6496,27 @@ def support_html(cfg, t=lambda x: x):
             + (f'<a class="sup-tel" href="tel:{e(tel)}">{e(phone)}</a>' if phone else "") + btn + "</div>")
 
 
+COPYRIGHT_YEAR = "2026"
+ABOUT_TEXT = ("LinPrint ist ein Open-Source-Projekt von Adrian Meier und wurde entwickelt für Arztpraxen: "
+              "Etiketten und Dokumente aus Praxissoftware, Labor und Befundportal kommen zuverlässig auf Zebra- "
+              "und Bürodruckern an – schlank auf einem Raspberry Pi, ohne Windows-Druckserver.")
+NOTICE_TEMPLATES = [
+    ("Wartung", "Wartungsarbeiten am TT.MM. von 12:00 bis 13:00 Uhr – Drucken ist in dieser Zeit nicht möglich."),
+    ("Update", "Heute ab 18:00 Uhr wird LinPrint aktualisiert. Der Druckdienst ist dabei etwa 1 Minute nicht erreichbar."),
+    ("Druckerstörung", "Der Etikettendrucker am Empfang ist gestört. Bitte vorübergehend den Drucker im Labor verwenden."),
+    ("Netzwerkstörung", "Störung im Praxisnetz – der IT-Support ist informiert. Aufträge bitte später nochmals drucken."),
+    ("Neuer Drucker", "Neuer Etikettendrucker im Labor in Betrieb. Bei Problemen bitte den IT-Support anrufen."),
+    ("Support abwesend", "Der IT-Support ist vom TT.MM. bis TT.MM. abwesend. In dringenden Fällen: Telefon 0XX XXX XX XX."),
+    ("Etiketten nachbestellen", "Etikettenrollen gehen zur Neige – bitte rechtzeitig nachbestellen (Lager: Schrank Labor)."),
+]
+
+
 def notice_html(cfg, edit=False, t=lambda x: x):
     txt, until = cfg.get("status", "notice_text", ""), cfg.get("status", "notice_until", "")
     link = f' <a class="nedit" href="/#spg-card">✎ {html.escape(t("Bearbeiten"))}</a>' if edit else ""
+    if not cfg.getbool("status", "notice_enabled"):
+        return (f'<div class="notice empty"><a class="nedit" href="/#spg-card">✎ {html.escape(t("Hinweis ist ausgeschaltet – einschalten"))}</a></div>'
+                if edit else "")
     if not txt or (until and datetime.date.today().isoformat() > until):
         return f'<div class="notice empty"><a class="nedit" href="/#spg-card">+ {html.escape(t("Hinweis hinzufügen"))}</a></div>' if edit else ""
     return f'<div class="notice"><b>{html.escape(t("Hinweis"))}:</b> {html.escape(txt)}{link}</div>'
@@ -6291,7 +6630,8 @@ def device_info(cfg):
             "cert": {"expires": ci["expires"].date().isoformat() if ci.get("expires") else "", "days_left": ci.get("days_left"),
                      "fingerprint": fp},
             "hardened": hardened, "web_mode": web_mode(cfg), "author": AUTHOR,
-            "repo": cfg.get("update", "repo"), "support": {k: cfg.get("status", k) for k in DEFAULTS["status"]}}
+            "repo": cfg.get("update", "repo"), "support": {k: cfg.get("status", k) for k in DEFAULTS["status"]},
+            "about": ABOUT_TEXT, "copyright": f"© {COPYRIGHT_YEAR} {AUTHOR} · Alle Rechte vorbehalten"}
 
 
 def info_text(cfg):
@@ -6306,7 +6646,7 @@ def info_text(cfg):
              f"Laufzeit:     {up // 86400} Tage {up % 86400 // 3600} Std.",
              f"Zertifikat:   gültig bis {d['cert']['expires'] or '–'} · SHA-256 {d['cert']['fingerprint'] or '–'}",
              f"Gehärtet:     {'ja' if d['hardened'] else 'nein'} · Weboberfläche: {WEB_MODE_TEXT.get(d['web_mode'], d['web_mode'])}",
-             f"Entwickelt von {d['author']} · https://github.com/{d['repo']}"]
+             ABOUT_TEXT, f"© {COPYRIGHT_YEAR} {d['author']} · Alle Rechte vorbehalten · https://github.com/{d['repo']}"]
     sup = d["support"]
     if sup.get("support_name") or sup.get("support_phone"):
         lines.append(f"Support:      {sup.get('support_name')} {sup.get('support_phone')} {sup.get('support_email')}".rstrip())
@@ -6688,6 +7028,14 @@ def serve(cfg, debug=False):
 
     log.info("LinPrint %s gestartet (ROOTDIR=%s)", VERSION, cfg.root)
     sd_notify(f"READY=1\nSTATUS=LinPrint {VERSION} läuft")
+    try:
+        install_guard(cfg)
+    except OSError as e:
+        log.debug("Wächter nicht schreibbar: %s", e)
+    try:
+        update_startup(cfg, ports=[(check_host, check_port)])
+    except Exception as e:
+        log.warning("Update-Prüfung beim Start: %s", e)
     if debug:
         print("\nDebug-Modus aktiv – beenden mit Strg+C\n")
     stop.wait()
@@ -7467,6 +7815,7 @@ SupplementaryGroups=lp
 Environment=LINPRINT_ROOT={cfg.root}
 Environment=PYTHONUNBUFFERED=1
 WorkingDirectory={cfg.root}
+ExecStartPre=-{sys.executable} {os.path.join(cfg.root, "linprint-guard.py")}
 ExecStart={sys.executable} {os.path.join(cfg.root, "linprint.py")} run
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
@@ -7502,6 +7851,7 @@ def service_install(cfg, quiet=False):
     if os.path.abspath(SCRIPT_PATH) != target:
         shutil.copy2(SCRIPT_PATH, target)
         os.chmod(target, 0o755)
+    install_guard(cfg)
     if not service_ids():
         subprocess.run(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin",
                         "--home-dir", cfg.root, "--user-group", SERVICE_USER], check=True)
@@ -8119,7 +8469,7 @@ def _download(url, report=None, limit=10 * 1024 * 1024, lo=0, hi=60):
     return b"".join(chunks)
 
 
-def install_release(cfg, rel, progress=False, report=None):
+def install_release(cfg, rel, progress=False, report=None, via="shell", user=""):
     """Version aus einem Release installieren (Prüfsumme, Syntax, Versionsnummer); alte Datei → linprint.py.bak.
     progress=True: Statusleiste im Terminal. report(pct, text): Fortschritt für die Weboberfläche."""
     bar = Progress(100, width=34, label="Update ") if progress else None
@@ -8130,7 +8480,7 @@ def install_release(cfg, rel, progress=False, report=None):
         if report:
             report(pct, text)
     if is_packaged() and is_root() and rel.get("deb_url"):
-        return install_deb(cfg, rel, step, bar)
+        return install_deb(cfg, rel, step, bar, via=via, user=user)
     step(1, f"Verbinde mit GitHub – Version {rel['tag']}")
     data = _download(rel["url"], step, lo=2, hi=60) if (bar or report) else _http_get(rel["url"])
     if rel.get("sha_url"):
@@ -8151,6 +8501,9 @@ def install_release(cfg, rel, progress=False, report=None):
     target = os.path.join(cfg.root, "linprint.py")
     if not os.path.exists(target):
         target = SCRIPT_PATH
+    old = file_version(target) or VERSION
+    step(76, "Sicherung vor dem Update (Einstellungen + Programm)")
+    update_backup(cfg, old, m.group(1))
     step(78, "Sicherung der bisherigen Version (linprint.py.bak)")
     shutil.copy2(target, target + ".bak")
     step(85, "Neue Version installieren")
@@ -8160,6 +8513,7 @@ def install_release(cfg, rel, progress=False, report=None):
     os.chmod(tmp, 0o755)
     os.replace(tmp, target)
     own(target)
+    mark_update_pending(cfg, old, m.group(1), via, user)
     step(90, f"Version {m.group(1)} installiert")
     if bar:  # Logzeile erst nach der Statusleiste, sonst zerreisst sie die Zeile
         INSTALL_BAR[0] = (bar, f"Version {m.group(1)} installiert (vorherige Version: {target}.bak)")
@@ -8202,6 +8556,28 @@ def _restart_after_install(cfg, new):
             if fetch_summary(cfg):
                 break
         ok = bool(fetch_summary(cfg))
+        pend = os.path.join(cfg.root, UPDATE_PENDING)
+        for i in range(30):   # Selbsttest der neuen Version abwarten (läuft ~8 s nach dem Start)
+            if not os.path.exists(pend):
+                break
+            if bar:
+                bar.update(99, "Selbsttest der neuen Version …")
+            time.sleep(0.5)
+        rolled = _jread(os.path.join(cfg.root, UPDATE_ROLLED)) or {}
+        last = (update_history(cfg) or [{}])[-1]
+        if last.get("result") == "rollback" and last.get("from") == new or rolled.get("to") == new:
+            if bar:
+                bar.done(f"Zurückgerollt – {new} lief nicht")
+                _file_log(msg)
+            print(color("31", f"  ✗ Version {new} hat den Selbsttest nicht bestanden – automatisch zurück auf die vorherige Version."))
+            print(color("2", f"    Grund: {last.get('note') or rolled.get('reason', '?')}  ·  Verlauf: linprint update --history"))
+            return
+    else:
+        pend = os.path.join(cfg.root, UPDATE_PENDING)
+        p = _jread(pend)
+        if p and p.get("to") == new:   # Dienst läuft nicht – keine Prüfung möglich, Verlauf direkt schreiben
+            os.remove(pend)
+            record_update(cfg, p.get("from"), new, p.get("via", "shell"), "ok", "Dienst lief nicht", p.get("user", ""))
     if bar:
         bar.done(f"Fertig – LinPrint {new}" if ok is not False else f"Installiert – LinPrint {new}")
         _file_log(msg)
@@ -8213,6 +8589,23 @@ def _restart_after_install(cfg, new):
         print(f"  {color('33', '!')} Dienst antwortet noch nicht – linprint service logs")
 
 
+def _update_confirm(cfg, args, cur, tag, what="Update"):
+    """[j/N] vor Update/Downgrade/Rollback. Warnt vor verlorenen Aufträgen. --yes für RMM; ohne Terminal Abbruch."""
+    q = (fetch_summary(cfg) or {}).get("queue") or 0
+    q = q if isinstance(q, int) else 0
+    print(f"\n  {what}: {cur} → {color('1', tag)}")
+    print("     · Vorher wird automatisch gesichert (Einstellungen + Programm, die letzten 3 in backups/).")
+    print("     · Der Druckdienst ist einige Sekunden nicht erreichbar.")
+    print("     · Läuft die neue Version nicht, geht LinPrint automatisch auf " + cur + " zurück.")
+    if q:
+        print(color("33", f"     · {q} wartende Aufträge in der Warteschlange gehen beim Neustart verloren."))
+    print(color("2", "     · „Nochmals drucken“ ist nach dem Neustart leer."))
+    if getattr(args, "yes", False):
+        return
+    if not ask_confirm(f"  {what} jetzt ausführen?"):
+        raise SystemExit("Abgebrochen – nichts verändert.")
+
+
 def _downgrade_warning(cur, tag):
     print(color("33", f"\n  ⚠  Downgrade: {cur} → {tag}"))
     print("     · Funktionen der neueren Version fallen weg; Einstellungen, Drucker und Statistik bleiben erhalten.")
@@ -8220,7 +8613,7 @@ def _downgrade_warning(cur, tag):
     print("     · Die automatische Update-Prüfung meldet danach wieder die neueste Version.\n")
 
 
-def install_deb(cfg, rel, step, bar=None):
+def install_deb(cfg, rel, step, bar=None, via="shell", user=""):
     """Debian-Paket aus dem Release installieren (apt löst Abhängigkeiten, postinst startet den Dienst neu)."""
     step(1, f"Verbinde mit GitHub – Paket {rel['tag']}")
     data = _download(rel["deb_url"], step, lo=2, hi=55, limit=50 * 1024 * 1024)
@@ -8232,8 +8625,12 @@ def install_deb(cfg, rel, step, bar=None):
                 print()
             raise PrintError("Prüfsumme stimmt nicht – Installation abgebrochen")
     target = os.path.join(cfg.root, "linprint.py")
+    old = file_version(target) or VERSION
+    step(60, "Sicherung vor dem Update (Einstellungen + Programm)")
+    update_backup(cfg, old, rel["tag"])
     if os.path.exists(target):
         shutil.copy2(target, target + ".bak")
+    mark_update_pending(cfg, old, rel["tag"], via, user)
     tmpdir = tempfile.mkdtemp(prefix="linprint-")
     path = os.path.join(tmpdir, f"linprint_{rel['tag']}_all.deb")
     try:
@@ -8248,6 +8645,10 @@ def install_deb(cfg, rel, step, bar=None):
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
     if r.returncode != 0:
+        try:
+            os.remove(os.path.join(cfg.root, UPDATE_PENDING))
+        except OSError:
+            pass
         if bar:
             print()
         tail = "\n".join(r.stdout.decode("utf-8", "replace").strip().splitlines()[-8:])
@@ -8259,7 +8660,27 @@ def install_deb(cfg, rel, step, bar=None):
     return new
 
 
+def print_update_history(cfg):
+    h = update_history(cfg)
+    print(color("1", "Update-Verlauf\n"))
+    if not h:
+        print("  Noch keine Updates protokolliert.")
+    sym = {"ok": color("32", "✓"), "rollback": color("33", "↺"), "failed": color("31", "✗")}
+    for e in reversed(h[-15:]):
+        print(f"  {sym.get(e.get('result'), '·')} {e.get('t', '').replace('T', ' ')}  {e.get('from')} → {e.get('to'):<8} "
+              f"{UPDATE_VIA.get(e.get('via'), e.get('via'))}" + (color("2", f"  {e['note']}") if e.get("note") else ""))
+    b = list_update_backups(cfg)
+    print(color("1", f"\nSicherungen vor Updates ({backups_dir(cfg)}, die letzten {UPDATE_BACKUPS_KEEP})\n"))
+    for x in b:
+        print(f"  {x['date'].replace('T', ' ')}  {x['name']}  {color('2', str(x['size'] // 1024) + ' KB')}")
+    if not b:
+        print("  Noch keine.")
+    print(color("2", "\n  Zurückspielen: sudo linprint backup restore DATEI  ·  Programm zurück: sudo linprint rollback"))
+
+
 def cmd_update(cfg, args):
+    if getattr(args, "history", False):
+        return print_update_history(cfg)
     if not cfg.get("update", "repo"):
         raise SystemExit("Kein Repository eingetragen. Einmalig: sudo linprint config set update.repo LinPrint/LinPrint")
     want = (getattr(args, "version", None) or "").lstrip("vV")
@@ -8286,13 +8707,14 @@ def cmd_update(cfg, args):
             print(f"Version {want} ist bereits installiert (neu installieren mit --force).")
             return
         need_root(f"update --version {want}")
-        if _vtuple(want) < _vtuple(VERSION):
+        down = _vtuple(want) < _vtuple(VERSION)
+        if down:
             _downgrade_warning(VERSION, want)
-            if not getattr(args, "yes", False) and not ask_yes(f"Wirklich auf {want} zurückgehen?", False):
-                raise SystemExit("Abgebrochen – nichts verändert.")
+        _update_confirm(cfg, args, VERSION, want, "Downgrade" if down else "Update")
         try:
             new = install_release(cfg, rel, progress=True)
         except (PrintError, OSError, ValueError, SyntaxError) as e:
+            record_update(cfg, VERSION, want, "shell", "failed", str(e), getpass.getuser())
             raise SystemExit(f"Installation fehlgeschlagen: {e}")
         _restart_after_install(cfg, new)
         return
@@ -8309,9 +8731,11 @@ def cmd_update(cfg, args):
         print("Installieren mit: sudo linprint update")
         return
     need_root("update")
+    _update_confirm(cfg, args, VERSION, info["latest"])
     try:
         new = install_release(cfg, {"tag": info["latest"], "url": info["url"], "sha_url": info.get("sha_url", "")}, progress=True)
     except (PrintError, OSError, ValueError, SyntaxError) as e:
+        record_update(cfg, VERSION, info["latest"], "shell", "failed", str(e), getpass.getuser())
         raise SystemExit(f"Update fehlgeschlagen: {e}")
     _restart_after_install(cfg, new)
 
@@ -8351,18 +8775,24 @@ def cmd_rollback(cfg, args):
         compile(_read(bak), "linprint.py.bak", "exec")
     except SyntaxError as e:
         raise SystemExit(f"linprint.py.bak ist beschädigt: {e}")
-    print(f"Zurück zur vorherigen Version: {cur} → {color('1', old)}")
     if _vtuple(old) < _vtuple(cur):
         _downgrade_warning(cur, old)
-    if not args.yes and not ask_yes("Fortfahren?", True):
-        raise SystemExit("Abgebrochen – nichts verändert.")
+    _update_confirm(cfg, args, cur, old, "Rollback")
+    try:
+        update_backup(cfg, cur, old)
+    except PrintError as e:
+        raise SystemExit(str(e))
     tmp = target + ".swap"
     shutil.copy2(target, tmp)
     shutil.copy2(bak, target)
     os.replace(tmp, bak)  # erneutes rollback stellt die jetzige Version wieder her
     own(target)
     own(bak)
-    log_audit(cfg, "cli", "ADMIN", "UPDATE_INSTALLED", {"rollback": f"{cur} -> {old}"})
+    try:
+        os.remove(os.path.join(cfg.root, UPDATE_PENDING))
+    except OSError:
+        pass
+    record_update(cfg, cur, old, "rollback", "ok", user=getpass.getuser())
     _restart_after_install(cfg, old)
 
 
@@ -10140,6 +10570,7 @@ def build_parser():
     p.add_argument("--version", help="bestimmte Version installieren (auch ältere = Downgrade)")
     p.add_argument("--force", action="store_true", help="auch dieselbe Version neu installieren")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
+    p.add_argument("--history", action="store_true", help="Update-Verlauf (von → nach) und Sicherungen anzeigen")
     p = add("downgrade", "Ältere Version von GitHub installieren")
     p.add_argument("version", nargs="?", help="z.B. 1.7.0 (ohne: Auswahl anzeigen)")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")

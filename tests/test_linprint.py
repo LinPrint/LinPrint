@@ -1,3 +1,4 @@
+import subprocess
 """Unit-Tests für LinPrint (ohne Hardware):  python3 -m unittest discover -s tests"""
 import base64
 import hashlib
@@ -399,7 +400,7 @@ class VersionPickTests(Base):
     def test_update_job_with_release(self):
         calls = []
         real_install, real_restart = lp.install_release, lp.restart_self_later
-        lp.install_release = lambda cfg, rel, progress=False, report=None: (calls.append(rel["tag"]), report and report(50, "x"), rel["tag"])[2]
+        lp.install_release = lambda cfg, rel, progress=False, report=None, **kw: (calls.append(rel["tag"]), report and report(50, "x"), rel["tag"])[2]
         lp.restart_self_later = lambda delay=1.5: False
         try:
             self.assertTrue(lp.start_update_job(self.cfg, "admin", {"tag": "1.9.0", "url": "u", "sha_url": ""}))
@@ -909,6 +910,90 @@ class V202Tests(Base):
         ap, _ = lp.build_parser()
         a = ap.parse_args(["feature", "retry", "on", "--yes"])
         self.assertEqual((a.name, a.state, a.yes), ("retry", "on", True))
+
+
+
+class V202UpdateTests(Base):
+    """2.0.2: Sicherung vor Update, Verlauf von → nach, Selbsttest/Rollback, Wächter, Hinweis-Schalter."""
+
+    def _prog(self, version):
+        path = os.path.join(self.cfg.root, "linprint.py")
+        with open(path, "w") as f:
+            f.write(f'VERSION = "{version}"\n')
+        return path
+
+    def test_backup_keeps_three(self):
+        self._prog("2.0.1")
+        for i in range(5):
+            lp.update_backup(self.cfg, "2.0.1", f"2.0.{i}")
+        b = lp.list_update_backups(self.cfg)
+        self.assertEqual(len(b), 3)
+        import tarfile
+        with tarfile.open(os.path.join(lp.backups_dir(self.cfg), b[0]["name"])) as t:
+            names = t.getnames()
+        self.assertIn("programm/linprint.py", names); self.assertIn("manifest.json", names)
+
+    def test_backup_failure_aborts(self):
+        with open(os.path.join(self.cfg.root, "backups"), "w") as f:   # Datei statt Ordner → Sicherung unmöglich
+            f.write("x")
+        with self.assertRaises(lp.PrintError) as e:
+            lp.update_backup(self.cfg, "1", "2")
+        self.assertIn("abgebrochen", str(e.exception))
+
+    def test_history_von_nach(self):
+        lp.record_update(self.cfg, "2.0.1", "2.0.2", "web", user="admin")
+        lp.record_update(self.cfg, "2.0.2", "2.0.1", "rollback")
+        h = lp.update_history(self.cfg)
+        self.assertEqual([(x["from"], x["to"], x["via"]) for x in h], [("2.0.1", "2.0.2", "web"), ("2.0.2", "2.0.1", "rollback")])
+
+    def test_startup_ok_and_rollback(self):
+        self._prog(lp.VERSION)
+        lp.mark_update_pending(self.cfg, "2.0.1", lp.VERSION, "web", "admin")
+        self.assertEqual(lp.update_startup(self.cfg, wait=0), "ok")
+        self.assertFalse(os.path.exists(os.path.join(self.cfg.root, lp.UPDATE_PENDING)))
+        self.assertEqual(lp.update_history(self.cfg)[-1]["result"], "ok")
+        # Selbsttest schlägt fehl → zurück auf .bak
+        target = self._prog(lp.VERSION)
+        with open(target + ".bak", "w") as f:
+            f.write('VERSION = "2.0.1"\n')
+        lp.mark_update_pending(self.cfg, "2.0.1", lp.VERSION, "shell")
+        exited = []
+        r = lp.update_startup(self.cfg, ports=[("127.0.0.1", 1)], wait=0, exit_fn=lambda: exited.append(1))
+        self.assertEqual(r, "rollback"); self.assertEqual(exited, [1])
+        self.assertIn('"2.0.1"', open(target).read())
+        self.assertEqual(lp.update_history(self.cfg)[-1]["result"], "rollback")
+
+    def test_startup_too_many_starts(self):
+        target = self._prog(lp.VERSION)
+        with open(target + ".bak", "w") as f:
+            f.write('VERSION = "2.0.1"\n')
+        lp.mark_update_pending(self.cfg, "2.0.1", lp.VERSION, "web")
+        p = os.path.join(self.cfg.root, lp.UPDATE_PENDING)
+        d = json.load(open(p)); d["self_starts"] = lp.UPDATE_MAX_STARTS; json.dump(d, open(p, "w"))
+        self.assertEqual(lp.update_startup(self.cfg, wait=0, exit_fn=lambda: None), "rollback")
+
+    def test_guard_rolls_back(self):
+        target = self._prog("9.9.9")
+        with open(target + ".bak", "w") as f:
+            f.write('VERSION = "2.0.1"\n')
+        guard = lp.install_guard(self.cfg)
+        lp.mark_update_pending(self.cfg, "2.0.1", "9.9.9", "web")
+        env = dict(os.environ, LINPRINT_ROOT=self.cfg.root)
+        for i in range(lp.UPDATE_MAX_STARTS):
+            subprocess.run([sys.executable, guard], env=env, check=True, capture_output=True)
+            self.assertIn("9.9.9", open(target).read())
+        subprocess.run([sys.executable, guard], env=env, check=True, capture_output=True)
+        self.assertIn("2.0.1", open(target).read())
+        self.assertTrue(os.path.exists(os.path.join(self.cfg.root, lp.UPDATE_ROLLED)))
+
+    def test_notice_switch(self):
+        lp.save_status_cfg(self.cfg, {"notice_text": "Wartung heute"})
+        self.assertEqual(lp.notice_html(self.cfg), "")                       # Standard: aus
+        self.assertIn("einschalten", lp.notice_html(self.cfg, edit=True))
+        lp.save_status_cfg(self.cfg, {"notice_enabled": True})
+        self.assertIn("Wartung heute", lp.notice_html(self.cfg))
+        self.assertTrue(len(lp.NOTICE_TEMPLATES) >= 5)
+        self.assertIn("Adrian Meier", lp.ABOUT_TEXT)
 
 
 if __name__ == "__main__":
