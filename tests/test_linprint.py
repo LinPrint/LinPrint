@@ -1107,5 +1107,77 @@ class V202PcTicketTests(Base):
         self.cfg.set("ticket", "email", "tickets@x.ch")
         self.assertEqual(lp.ticket_to(self.cfg), "tickets@x.ch")
 
+
+class V202SecurityTests(Base):
+    """2.0.2: Überwachung, /api/v1, gehärteter Modus, eigene Zertifizierungsstelle, Browser-Prüfung."""
+
+    def _api(self):
+        h = type("H", (lp.ApiHandler,), {"cfg": self.cfg})
+        srv = lp.make_server("127.0.0.1", 0, h)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        return srv.server_address[1]
+
+    def test_api_v1_and_health(self):
+        port = self._api()
+        import http.client
+        def get(path):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5); c.request("GET", path)
+            r = c.getresponse(); d = r.read(); c.close(); return r.status, d
+        st, d = get("/api/v1/health")
+        self.assertEqual(st, 200)                                     # localhost: immer
+        self.assertIn(b'"version"', d)
+        st, d = get("/api/v1")
+        self.assertEqual(json.loads(d)["api"], "v1")
+
+    def test_rmm_status_and_checkmk(self):
+        lvl, text, data = lp.rmm_status(self.cfg)
+        self.assertEqual(lvl, 0)
+        self.cfg.set("rmm", "checkmk", "true")
+        lp.rmm_write_files(self.cfg)
+        line = open(os.path.join(self.cfg.root, "rmm", "checkmk.txt")).read()
+        self.assertTrue(line.startswith("0 LinPrint printers=0"))
+        self.assertEqual(json.load(open(os.path.join(self.cfg.root, "rmm", "status.json")))["level"], 0)
+        self.assertFalse(lp.feature_on(self.cfg, "kuma"))              # Neuinstallation: aus
+
+    def test_legacy_keeps_health(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, "linprint.ini"), "w") as f:
+            f.write("[general]\nsite_name = Alt\n")
+        self.assertTrue(lp.Config(d).getbool("rmm", "kuma"))
+
+    def test_hardened(self):
+        self.cfg.set("network", "http_enabled", "true"); self.cfg.set("network", "https_enabled", "true")
+        self.assertTrue(lp.web_console_on(self.cfg))
+        plan = [x[3] for x in lp.hardened_plan(self.cfg)]
+        self.assertTrue(any("HTTPS" in p for p in plan))
+        lp.set_hardened(self.cfg, True)
+        self.assertFalse(lp.web_console_on(self.cfg)); self.assertFalse(self.cfg.getbool("network", "http_enabled"))
+        self.assertTrue(any(c["key"] == "hardened" and c["level"] == "ok" for c in lp.security_checks(self.cfg)))
+
+    def test_ca(self):
+        if not shutil.which("openssl"):
+            self.skipTest("openssl fehlt")
+        lp.ensure_layout(self.cfg); lp.generate_cert(self.cfg)
+        self_fp = lp.cert_fingerprint(self.cfg.cert_file)[0]
+        self.assertEqual(lp.cert_mode(self.cfg), "self")
+        lp.ca_enable(self.cfg)
+        self.assertEqual(lp.cert_mode(self.cfg), "ca")
+        ca_crt, _ = lp.ca_paths(self.cfg)
+        r = subprocess.run(["openssl", "verify", "-CAfile", ca_crt, self.cfg.cert_file], capture_output=True, text=True)
+        self.assertIn("OK", r.stdout)
+        txt = subprocess.run(["openssl", "x509", "-in", ca_crt, "-noout", "-text"], capture_output=True, text=True).stdout
+        self.assertIn("Name Constraints: critical", txt)
+        d = lp.cert_distribution(self.cfg)
+        self.assertEqual(d["name"], "linprint-ca.cer"); self.assertIn("/zertifikat", d["page"])
+        self.assertEqual(lp.trust_anchor(self.cfg), ca_crt)
+        lp.ca_disable(self.cfg)
+        self.assertEqual((lp.cert_mode(self.cfg), lp.cert_fingerprint(self.cfg.cert_file)[0]), ("self", self_fp))
+
+    def test_lna(self):
+        l = lp.lna_check(self.cfg)
+        self.assertEqual(l["policy"], "LocalNetworkAccessAllowedForUrls")
+        self.assertIn("Policies\\Google\\Chrome", l["reg"])
+
 if __name__ == "__main__":
     unittest.main()

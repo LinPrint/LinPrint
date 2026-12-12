@@ -271,10 +271,15 @@ DEFAULTS = {
         "api_key": "",
         "api_allow": "",
         "web_console": "true",
+        "hardened": "false",
+        "cert_mode": "self",
+        "dhcp_ack": "false",
     },
     "features": {"discovery_background": "true", "pc_capture": "true"},
     "cups": {"enabled": "false"},
     "ticket": {"email": ""},
+    "rmm": {"ninjaone": "false", "action1": "false", "checkmk": "false", "kuma": "false", "kuma_push_url": "",
+            "ninja_field": "linprintStatus"},
 }
 
 # Werte, die sich mit 2.0.2 als Standard geändert haben: alte Installationen behalten ihr bisheriges Verhalten
@@ -297,6 +302,15 @@ CONFIG_DOCS = {
     "status.show_author": ("Statusseite: Entwickler unten anzeigen (true/false)", "bool", False),
     "security.web_console": ("Web-Konsole (nur LinPrint-Befehle) in der Weboberfläche erlauben (true/false)", "bool", False),
     "features.discovery_background": ("Druckersuche im Hintergrund (nur eigenes Netz) (true/false)", "bool", False),
+    "rmm.ninjaone": ("NinjaOne: Status in ein benutzerdefiniertes Feld schreiben (true/false)", "bool", False),
+    "rmm.ninja_field": ("NinjaOne: Name des benutzerdefinierten Felds", "str", False),
+    "rmm.action1": ("Action1: Statusdatei für Skripte (true/false)", "bool", False),
+    "rmm.checkmk": ("Checkmk: Local Check (true/false)", "bool", False),
+    "rmm.kuma": ("Uptime Kuma: /health von aussen erreichbar + Push (true/false)", "bool", False),
+    "rmm.kuma_push_url": ("Uptime Kuma: Push-URL (https://…/api/push/…, leer = nur /health)", "str", False),
+    "security.hardened": ("Gehärteter Modus (true/false) – umstellen mit: sudo linprint security harden", "bool", False),
+    "security.cert_mode": ("Zertifikat: self (selbst signiert) oder ca (eigene Zertifizierungsstelle)", "str", False),
+    "security.dhcp_ack": ("DHCP-Hinweis ausblenden (IP ist im Router reserviert)", "bool", False),
     "ticket.email": ("Support-Ticket: Empfänger-Adresse (leer = E-Mail des Supports auf der Statusseite)", "str", False),
     "cups.enabled": ("Büro-/Dokumentdrucker über CUPS (true/false) – einschalten mit: sudo linprint cups on", "bool", False),
     "features.pc_capture": ("PC-Erfassung: MAC und Rechnername für die PC-Liste (true/false)", "bool", False),
@@ -397,6 +411,13 @@ class Config:
                 raw.read(self.ini_path, encoding="utf-8")
             except configparser.Error:
                 raw = None
+            if raw is not None:   # Überwachung: Schalter an, wenn der Agent schon installiert ist (nur einmal)
+                for k in ("ninjaone", "action1", "checkmk"):
+                    if not raw.has_option("rmm", k) and rmm_agent_present(k):
+                        cp.set("rmm", k, "true")
+                        self.migrated.append(f"rmm.{k}=true (Agent gefunden)")
+                if not raw.has_option("general", "config_version") and not raw.has_option("rmm", "kuma"):
+                    cp.set("rmm", "kuma", "true")   # bisher war /health immer erreichbar
             if raw is not None and not raw.has_option("general", "config_version"):
                 # Installation von vor 2.0.2: geänderte Standardwerte nicht stillschweigend übernehmen
                 for (sec, key), val in LEGACY_DEFAULTS.items():
@@ -1632,6 +1653,36 @@ _TLS_REJECT = {"CERTIFICATE_UNKNOWN": "Zertifikat unbekannt", "UNKNOWN_CA": "Aus
                "UNSUPPORTED_CERTIFICATE": "Zertifikat nicht unterstützt"}
 
 
+SERVE_CFG = [None]       # Konfiguration des laufenden Dienstes (für Hintergrund-Hooks ohne cfg)
+_PC_CERT = {}            # IP → zuletzt gemeldeter Zertifikat-Zustand
+
+
+def pc_cert_note(ip, state):
+    """Zertifikat-Spalte der PC-Liste + Glocke, wenn ein PC dem Zertifikat neu vertraut."""
+    cfg = SERVE_CFG[0]
+    if not cfg or _PC_CERT.get(ip) == state or not cfg.getbool("features", "pc_capture"):
+        return
+    _PC_CERT[ip] = state
+    label = {"trusted": "vertraut", "accepted_after_warning": "Warnung weggeklickt", "rejected": "abgelehnt"}[state]
+
+    def work():
+        with PCS_LOCK:
+            pcs = load_pcs(cfg)
+            p = find_pc(pcs, ip=ip)
+            if not p or p.get("cert") == label:
+                return
+            first = state == "trusted" and p.get("cert") != "vertraut"
+            p["cert"] = label
+            save_pcs(cfg, pcs)
+        if first:
+            NOTICES.add(f"{p.get('name') or short_host(p.get('host')) or ip} vertraut dem Zertifikat",
+                        "Der PC druckt jetzt ohne Zertifikatswarnung.", "#pc-card", "info")
+    try:
+        _PC_POOL.submit(work)
+    except RuntimeError:
+        pass
+
+
 def note_tls(ip, ok, agent="", error=None):
     """Merkt sich erfolgreiche HTTPS-Anfragen und vom Browser abgelehnte Zertifikate (nur im Arbeitsspeicher)."""
     if not ip:
@@ -1652,9 +1703,11 @@ def note_tls(ip, ok, agent="", error=None):
         else:
             e.update(fail=time.time(), fail_reason=reason)
             e["fail_count"] += 1
+        state = ("rejected" if e["fail"] > e["ok"] else "accepted_after_warning") if e["fail"] else "trusted"
         if len(TLS_SEEN) > 500:
             for old in sorted(TLS_SEEN, key=lambda k: max(TLS_SEEN[k]["ok"], TLS_SEEN[k]["fail"]))[:100]:
                 TLS_SEEN.pop(old, None)
+    pc_cert_note(ip, state)
 
 
 def tls_clients(cfg=None):
@@ -2761,6 +2814,473 @@ def send_mail(cfg, to, subject, body, reply_to=""):
         if cfg.get("alerts", "smtp_user"):
             s.login(cfg.get("alerts", "smtp_user"), cfg.get("alerts", "smtp_password"))
         s.send_message(msg)
+
+
+
+# --------------------------------------------------------------------------
+# Überwachung (2.0.2): NinjaOne, Action1, Checkmk, Uptime Kuma – je ein Schalter, Standard aus.
+# Gemeinsame Grundlage: rmm_status() → Stufe 0/1/2 + Text. Nur Zähler und Zustände, keine Druckdaten.
+# --------------------------------------------------------------------------
+
+RMM_AGENTS = {   # Schalter → Pfade, an denen der Agent zu erkennen ist
+    "ninjaone": ["/opt/NinjaRMMAgent"],
+    "action1": ["/opt/action1", "/var/lib/action1", "/etc/systemd/system/action1_agent.service"],
+    "checkmk": ["/usr/bin/check_mk_agent", "/usr/lib/check_mk_agent"],
+}
+NINJA_CLI = "/opt/NinjaRMMAgent/programdata/ninjarmm-cli"
+CHECKMK_LOCAL = "/usr/lib/check_mk_agent/local/linprint"
+
+
+def rmm_agent_present(name):
+    return any(os.path.exists(p) for p in RMM_AGENTS.get(name, []))
+
+
+def rmm_status(cfg):
+    """(Stufe 0=OK 1=Warnung 2=Kritisch, Kurztext, Details) – für alle Überwachungen gleich."""
+    h = health(cfg)
+    lvl, parts = 0, []
+    if h["unreachable"]:
+        lvl, parts = 2, parts + [f"{h['unreachable']} Drucker nicht erreichbar"]
+    if h["problems"]:
+        lvl = max(lvl, 1)
+        parts.append(f"{h['problems']} Drucker mit Störung")
+    if h["queue"]:
+        lvl = max(lvl, 1)
+        parts.append(f"{h['queue']} Aufträge warten")
+    ci = cert_info(cfg.cert_file) if os.path.exists(cfg.cert_file) else None
+    if ci and ci["days_left"] < 14:
+        lvl = max(lvl, 1)
+        parts.append(f"Zertifikat läuft in {ci['days_left']} Tagen ab")
+    if UPDATE.get("available"):
+        parts.append(f"Update {UPDATE.get('latest')} verfügbar")
+    text = "; ".join(parts) or f"{h['printers']} Drucker bereit"
+    return lvl, text, {**h, "today": STATS.today_total(), "today_pages": STATS.today_total("pages")}
+
+
+def rmm_write_files(cfg):
+    """Statusdateien für Skripte der RMM-Agenten (Action1, NinjaOne-Skripte, Checkmk) – jede Minute."""
+    d = os.path.join(cfg.root, "rmm")
+    try:
+        os.makedirs(d, mode=0o755, exist_ok=True)
+        lvl, text, data = rmm_status(cfg)
+        _jwrite(os.path.join(d, "status.json"), {"level": lvl, "text": text, "time": datetime.datetime.now().isoformat(timespec="seconds"), **data})
+        os.chmod(os.path.join(d, "status.json"), 0o644)
+        if cfg.getbool("rmm", "checkmk"):
+            perf = f"printers={data['printers']}|unreachable={data['unreachable']}|queue={data['queue']}|labels_today={data['today']}"
+            with open(os.path.join(d, "checkmk.txt.tmp"), "w") as f:
+                f.write(f"{lvl} LinPrint {perf} {text} (LinPrint {VERSION})\n")
+            os.replace(os.path.join(d, "checkmk.txt.tmp"), os.path.join(d, "checkmk.txt"))
+            os.chmod(os.path.join(d, "checkmk.txt"), 0o644)
+        if cfg.getbool("rmm", "ninjaone") and os.access(NINJA_CLI, os.X_OK):
+            field = cfg.get("rmm", "ninja_field") or "linprintStatus"
+            subprocess.run([NINJA_CLI, "set", field, f"{['OK', 'WARN', 'CRIT'][lvl]} {text}"[:200]],
+                           capture_output=True, timeout=15)
+    except Exception as e:
+        log.debug("RMM-Statusdateien: %s", e)
+
+
+def kuma_push(cfg):
+    url = (cfg.get("rmm", "kuma_push_url") or "").strip()
+    if not (cfg.getbool("rmm", "kuma") and url.startswith("https://")):
+        return
+    lvl, text, _ = rmm_status(cfg)
+    sep = "&" if "?" in url else "?"
+    q = urllib.parse.urlencode({"status": "down" if lvl == 2 else "up", "msg": text[:120], "ping": ""})
+    try:
+        with urllib.request.urlopen(url.split("?")[0] + "?" + q if "status=" in url else url + sep + q, timeout=10) as r:
+            r.read(200)
+    except Exception as e:
+        log.debug("Uptime-Kuma-Push: %s", e)
+
+
+def checkmk_install(cfg):
+    """Local Check für den Checkmk-Agenten ablegen (root)."""
+    os.makedirs(os.path.dirname(CHECKMK_LOCAL), exist_ok=True)
+    with open(CHECKMK_LOCAL, "w") as f:
+        f.write(f"#!/bin/sh\n# LinPrint – Status für Checkmk (wird jede Minute vom Dienst aktualisiert)\n"
+                f"f={cfg.root}/rmm/checkmk.txt\n"
+                f"if [ -f \"$f\" ] && [ $(( $(date +%s) - $(stat -c %Y \"$f\") )) -lt 300 ]; then cat \"$f\"; "
+                f"else echo '2 LinPrint - LinPrint-Dienst liefert keinen Status'; fi\n")
+    os.chmod(CHECKMK_LOCAL, 0o755)
+    return CHECKMK_LOCAL
+
+
+def cmd_rmm(cfg, args):
+    a = args.action
+    if a == "status":
+        s = internal_call(cfg, "/internal/rmm") if fetch_summary(cfg) else None   # aktuelle Werte vom Dienst
+        if s:
+            lvl, text = int(s.get("level", 2)), s.get("text", "?")
+        else:
+            lvl, text = 2, "LinPrint-Dienst läuft nicht"
+        print(f"{['OK', 'WARN', 'CRIT'][lvl]} - {text}")
+        raise SystemExit(lvl)
+    if a == "show":
+        print(color("1", "Überwachung (RMM)\n"))
+        for k, lab in (("ninjaone", "NinjaOne"), ("action1", "Action1"), ("checkmk", "Checkmk"), ("kuma", "Uptime Kuma")):
+            on = cfg.getbool("rmm", k)
+            agent = "" if k == "kuma" else (color("2", "  Agent gefunden") if rmm_agent_present(k) else color("2", "  kein Agent"))
+            print(f"  {lab:<13} {color('32', 'Ein') if on else color('2', 'Aus')}{agent}")
+        print(color("2", "\n  Ein/aus: sudo linprint feature rmm_ninjaone on|off  ·  Status für Skripte: linprint rmm status (Exit 0/1/2)"))
+        return
+    if a == "checkmk-install":
+        need_root("rmm checkmk-install")
+        ok(f"Checkmk Local Check abgelegt: {checkmk_install(cfg)}")
+        cfg.set("rmm", "checkmk", "true")
+        cfg.save()
+
+
+# --------------------------------------------------------------------------
+# Gehärteter Modus und Sicherheitscheck
+# --------------------------------------------------------------------------
+
+def is_hardened(cfg):
+    return cfg.getbool("security", "hardened")
+
+
+def web_console_on(cfg):
+    return cfg.getbool("security", "web_console") and not is_hardened(cfg)
+
+
+def hardened_plan(cfg):
+    """Was der gehärtete Modus umstellt (für das Bestätigungsfenster)."""
+    plan = []
+    if cfg.getbool("network", "http_enabled") and cfg.getbool("network", "https_enabled"):
+        plan.append(("network", "http_enabled", "false", "Nur HTTPS (HTTP-Ports schliessen)"))
+    if cfg.getbool("security", "web_console"):
+        plan.append(("security", "web_console", "false", "Web-Konsole aus"))
+    if cfg.getbool("general", "status_actions"):
+        plan.append(("general", "status_actions", "false", "Keine Aktionen auf der Statusseite ohne Login"))
+    if not cfg.get("security", "api_allow"):
+        nets = ", ".join(str(n[1]) for n in local_networks()) or ""
+        if nets:
+            plan.append(("security", "api_allow", nets, f"Druck-API nur aus dem Praxisnetz ({nets})"))
+    return plan
+
+
+def set_hardened(cfg, on):
+    changes = []
+    if on:
+        for sec, key, val, label in hardened_plan(cfg):
+            cfg.set(sec, key, val)
+            changes.append(label)
+    cfg.set("security", "hardened", "true" if on else "false")
+    cfg.save()
+    return changes
+
+
+def security_checks(cfg):
+    """Sicherheitscheck: [{key, level ok/warn/info, title, detail, fix}] – fix = Aktion in der Weboberfläche/Shell."""
+    out = []
+
+    def add(key, level, title, detail="", fix=""):
+        out.append({"key": key, "level": level, "title": title, "detail": detail, "fix": fix})
+    add("login", "ok" if cfg.get("security", "web_password_hash") else "warn", "Admin-Konto mit Passwort",
+        "" if cfg.get("security", "web_password_hash") else "Kein Passwort gesetzt", "sudo linprint passwd")
+    https_only = cfg.getbool("network", "https_enabled") and not cfg.getbool("network", "http_enabled")
+    add("https", "ok" if https_only else "warn", "Nur HTTPS", "" if https_only else "HTTP-Ports sind offen", "security:https_only")
+    allow = cfg.get("security", "api_allow")
+    add("api_allow", "ok" if allow else "warn", "Druck-API nur für das Praxisnetz", allow or "jedes Gerät im Netz darf drucken", "security:api_allow")
+    add("console", "ok" if not web_console_on(cfg) else "info", "Web-Konsole",
+        "aus" if not web_console_on(cfg) else "ein – nur LinPrint-Befehle, Passwort beim Öffnen", "feature:web_console")
+    add("status_actions", "ok" if not cfg.getbool("general", "status_actions") else "info", "Aktionen auf der Statusseite ohne Login",
+        "aus" if not cfg.getbool("general", "status_actions") else "Testetikett/Fortsetzen ohne Anmeldung möglich", "feature:status_actions")
+    ci = cert_info(cfg.cert_file) if os.path.exists(cfg.cert_file) else None
+    add("cert", "ok" if ci and ci["days_left"] > 30 else "warn", "HTTPS-Zertifikat",
+        f"gültig bis {ci['expires']:%d.%m.%Y}" if ci else "fehlt", "cert")
+    add("ca", "ok" if cert_mode(cfg) == "ca" else "info", "Eigene Zertifizierungsstelle",
+        "aktiv – nur für dieses Gerät gültig" if cert_mode(cfg) == "ca" else "noch selbst signiertes Zertifikat", "cert:ca")
+    add("update", "ok" if cfg.getbool("update", "check") else "info", "Automatische Update-Prüfung",
+        "ein" if cfg.getbool("update", "check") else "aus", "feature:update_check")
+    add("hardened", "ok" if is_hardened(cfg) else "info", "Gehärteter Modus", "ein" if is_hardened(cfg) else "aus", "hardened")
+    lna = lna_check(cfg)
+    if lna["origins"] and lna["affected_pcs"]:
+        add("lna", "info", "Browser: Zugriff aufs lokale Netzwerk",
+            f"{lna['affected_pcs']} PC(s) mit Chrome/Edge ≥ {LNA_CHROME} – Portal {lna['origins'][0]} braucht die Erlaubnis "
+            f"(einmal „Zulassen“ oder Richtlinie {lna['policy']})", "lna")
+    if not cfg.getbool("security", "dhcp_ack"):
+        dh = ip_is_dhcp()
+        if dh:
+            add("dhcp", "info", "IP-Adresse kommt per DHCP",
+                f"{primary_ip()} im Router fest reservieren, sonst ändert sich die Adresse und die PCs finden LinPrint nicht mehr", "dhcp_ack")
+    return out
+
+
+def ip_is_dhcp():
+    """True, wenn die Haupt-IP per DHCP bezogen ist (NetworkManager/dhcpcd/networkd)."""
+    try:
+        r = subprocess.run(["ip", "-4", "addr", "show"], capture_output=True, text=True, timeout=5)
+        ip = primary_ip()
+        for line in r.stdout.splitlines():
+            if f"inet {ip}/" in line:
+                return "dynamic" in line
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
+
+
+LNA_CHROME = 142   # ab dieser Version fragen Chrome/Edge „Geräte im lokalen Netzwerk suchen“
+
+
+def lna_check(cfg):
+    """Browser-Prüfung „Lokaler Netzwerkzugriff“: Portale im Internet, die LinPrint im Praxisnetz aufrufen, brauchen ab
+    Chrome/Edge 142 eine Erlaubnis – einmal pro Browser oder per Richtlinie für alle PCs."""
+    origins = []
+    for o in recent_origins():
+        host = urlparse(o["origin"]).hostname or ""
+        try:
+            private = ipaddress.ip_address(socket.gethostbyname(host)).is_private if host else True
+        except (OSError, ValueError):
+            private = False
+        if host and not private and o["origin"] not in origins:
+            origins.append(o["origin"])
+    browsers, affected = {}, 0
+    with PCS_LOCK:
+        pcs = list(load_pcs(cfg).values())
+    for p in pcs:
+        m = re.match(r"(Chrome|Edge) (\d+)", p.get("browser", ""))
+        if m:
+            browsers[p["browser"]] = browsers.get(p["browser"], 0) + 1
+            if int(m.group(2)) >= LNA_CHROME:
+                affected += 1
+    lines = [f"{i}={o}" for i, o in enumerate(origins or ["https://portal.example.ch"], 1)]
+    reg = ("Windows Registry Editor Version 5.00\r\n\r\n"
+           "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\LocalNetworkAccessAllowedForUrls]\r\n"
+           + "".join(f'"{l.split("=", 1)[0]}"="{l.split("=", 1)[1]}"\r\n' for l in lines) +
+           "\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Edge\\LocalNetworkAccessAllowedForUrls]\r\n"
+           + "".join(f'"{l.split("=", 1)[0]}"="{l.split("=", 1)[1]}"\r\n' for l in lines))
+    return {"origins": origins, "affected_pcs": affected, "browsers": browsers, "min_version": LNA_CHROME,
+            "policy": "LocalNetworkAccessAllowedForUrls", "reg": reg}
+
+
+def cmd_security(cfg, args):
+    a = args.action
+    if a in ("check", "status"):
+        sym = {"ok": color("32", "✓"), "warn": color("33", "!"), "info": color("38;5;110", "i")}
+        print(color("1", "Sicherheitscheck\n"))
+        for c in security_checks(cfg):
+            print(f"  {sym[c['level']]} {c['title']:<42} {color('2', c['detail'])}")
+        return
+    need_root(f"security {a}")
+    if a == "harden":
+        plan = hardened_plan(cfg)
+        print(color("1", "\n  Gehärteter Modus – folgende Einstellungen werden umgestellt:"))
+        for _, _, _, lab in plan or [("", "", "", "nichts – alles schon sicher eingestellt")]:
+            print(f"     · {lab}")
+        if not args.yes and not ask_confirm("  Übernehmen?"):
+            raise SystemExit("Abgebrochen – nichts verändert.")
+        set_hardened(cfg, True)
+        ok("Gehärteter Modus: Ein")
+    elif a == "unharden":
+        set_hardened(cfg, False)
+        ok("Gehärteter Modus: Aus (einzelne Einstellungen bleiben, wie sie sind)")
+    elif a == "dhcp-ok":
+        cfg.set("security", "dhcp_ack", "true")
+        cfg.save()
+        ok("DHCP-Hinweis wird nicht mehr angezeigt")
+    log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"security": a, "via": "shell"})
+    if service_state()[1] == "active":
+        systemctl("restart", "linprint")
+
+
+# --------------------------------------------------------------------------
+# Eigene Zertifizierungsstelle (2.0.2): Stammzertifikat, das NUR für dieses Gerät gilt (Name Constraints).
+# Einmal auf den PCs eintragen – Erneuerungen des Serverzertifikats brauchen danach keinen Import mehr.
+# Umstellung nur per Knopf / sudo linprint cert ca; zurück mit cert self.
+# --------------------------------------------------------------------------
+
+CA_SERVER_DAYS = 397
+
+
+def ca_paths(cfg):
+    d = os.path.join(cfg.root, "config", "https")
+    return os.path.join(d, "ca.crt"), os.path.join(d, "ca.key")
+
+
+def cert_mode(cfg):
+    ca_crt, _ = ca_paths(cfg)
+    return "ca" if cfg.get("security", "cert_mode") == "ca" and os.path.exists(ca_crt) else "self"
+
+
+def trust_anchor(cfg):
+    """Datei, die auf den PCs eingetragen werden muss (Stammzertifikat bzw. bisheriges Serverzertifikat)."""
+    return ca_paths(cfg)[0] if cert_mode(cfg) == "ca" else cfg.cert_file
+
+
+def _ossl(args, what):
+    r = subprocess.run(["openssl"] + args, capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise PrintError(f"{what} fehlgeschlagen: {r.stderr.strip()[:300]}")
+    return r.stdout
+
+
+def ca_constraints():
+    """Erlaubte Namen der CA: Hostname(n), .local, localhost und die eigenen Netze – sonst nichts."""
+    host = socket.gethostname()
+    names = [f"DNS:{host}", f"DNS:{host}.local", "DNS:localhost"]
+    fqdn = socket.getfqdn()
+    if fqdn and "." in fqdn and fqdn != host:
+        names.append(f"DNS:{fqdn}")
+    nets = {str(n[1]) for n in local_networks()} | {"127.0.0.0/8"}
+    for net in sorted(nets):
+        n = ipaddress.ip_network(net, strict=False)
+        if n.version == 4:
+            names.append(f"IP:{n.network_address}/{n.netmask}")
+    return names
+
+
+def ca_create(cfg, days=3650):
+    if not shutil.which("openssl"):
+        raise PrintError("openssl ist nicht installiert")
+    ca_crt, ca_key = ca_paths(cfg)
+    os.makedirs(os.path.dirname(ca_crt), exist_ok=True)
+    host = socket.gethostname()
+    perm = ",".join("permitted;" + n for n in ca_constraints())
+    _ossl(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-sha256", "-nodes",
+           "-days", str(days), "-keyout", ca_key, "-out", ca_crt,
+           "-subj", f"/CN=LinPrint CA {host}/O=LinPrint",
+           "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+           "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+           "-addext", f"nameConstraints=critical,{perm}"], "Zertifizierungsstelle erstellen")
+    os.chmod(ca_key, 0o600)
+    os.chmod(ca_crt, 0o644)
+    own(ca_key)
+    own(ca_crt)
+    return ca_crt
+
+
+def ca_issue_server(cfg, days=CA_SERVER_DAYS):
+    """Serverzertifikat von der eigenen CA (Kette: Server + CA in server.crt)."""
+    ca_crt, ca_key = ca_paths(cfg)
+    host = socket.gethostname()
+    nets = [ipaddress.ip_network(a[3:], strict=False) for a in ca_constraints() if a.startswith("IP:")]
+    ips = [ip for ip in local_ips() if ":" not in ip and any(ipaddress.ip_address(ip) in n for n in nets)]
+    sans = ["DNS:localhost", f"DNS:{host}", f"DNS:{host}.local"] + [f"IP:{ip}" for ip in ips]
+    fqdn = socket.getfqdn()
+    if fqdn and "." in fqdn and fqdn != host:
+        sans.append(f"DNS:{fqdn}")
+    sans = list(dict.fromkeys(sans))
+    d = tempfile.mkdtemp(prefix="linprint-ca-")
+    try:
+        key, csr, ext, crt = (os.path.join(d, x) for x in ("s.key", "s.csr", "s.ext", "s.crt"))
+        _ossl(["req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", key, "-out", csr,
+               "-subj", f"/CN={host}/O=LinPrint"], "Schlüssel erstellen")
+        with open(ext, "w") as f:
+            f.write("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                    "extendedKeyUsage=serverAuth\nsubjectAltName=" + ",".join(sans) + "\n")
+        _ossl(["x509", "-req", "-in", csr, "-CA", ca_crt, "-CAkey", ca_key, "-CAcreateserial", "-sha256",
+               "-days", str(days), "-extfile", ext, "-out", crt], "Serverzertifikat ausstellen")
+        backup = cfg.cert_file + ".self"
+        if cert_mode(cfg) != "ca" and os.path.exists(cfg.cert_file) and not os.path.exists(backup):
+            shutil.copy2(cfg.cert_file, backup)          # bisheriges Zertifikat für „zurück“
+            shutil.copy2(cfg.key_file, cfg.key_file + ".self")
+        with open(cfg.cert_file + ".tmp", "w") as f:
+            f.write(_read(crt) + _read(ca_crt))
+        shutil.copy2(key, cfg.key_file + ".tmp")
+        os.replace(cfg.key_file + ".tmp", cfg.key_file)
+        os.replace(cfg.cert_file + ".tmp", cfg.cert_file)
+        os.chmod(cfg.key_file, 0o600)
+        os.chmod(cfg.cert_file, 0o644)
+        own(cfg.key_file)
+        own(cfg.cert_file)
+        srl = os.path.join(os.path.dirname(ca_crt), "ca.srl")
+        if os.path.exists(srl):
+            own(srl)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    return sans
+
+
+def ca_enable(cfg, user="-"):
+    """Umstellung per Knopf: CA anlegen (falls nötig), Serverzertifikat ausstellen, Dienst neu starten."""
+    ca_crt, _ = ca_paths(cfg)
+    if not os.path.exists(ca_crt):
+        ca_create(cfg)
+    sans = ca_issue_server(cfg)
+    cfg.set("security", "cert_mode", "ca")
+    cfg.save()
+    log_audit(cfg, user, "ADMIN", "CERT_CA_ENABLED", {"san": sans})
+    return sans
+
+
+def ca_disable(cfg, user="-"):
+    """Zurück auf das bisherige (selbst signierte) Zertifikat."""
+    b = cfg.cert_file + ".self"
+    if os.path.exists(b) and os.path.exists(cfg.key_file + ".self"):
+        shutil.copy2(b, cfg.cert_file)
+        shutil.copy2(cfg.key_file + ".self", cfg.key_file)
+        own(cfg.cert_file)
+        own(cfg.key_file)
+    else:
+        generate_cert(cfg)
+    cfg.set("security", "cert_mode", "self")
+    cfg.save()
+    log_audit(cfg, user, "ADMIN", "CERT_CA_DISABLED", {})
+
+
+def ca_renew_if_due(cfg):
+    """Im Hintergrund (täglich): Serverzertifikat 30 Tage vor Ablauf von der CA erneuern – PCs müssen nichts tun."""
+    if cert_mode(cfg) != "ca":
+        return False
+    ci = cert_info(cfg.cert_file)
+    missing = [ip for ip in local_ips() if ci and ip not in ci["san"] and not ip.startswith("127.")]
+    if ci and ci["days_left"] > 30 and not missing:
+        return False
+    ca_issue_server(cfg)
+    ni = cert_info(cfg.cert_file)
+    NOTICES.add("HTTPS-Zertifikat erneuert",
+                f"Gültig bis {ni['expires']:%d.%m.%Y}. Ausgestellt von der eigenen Zertifizierungsstelle – auf den PCs ist nichts zu tun.",
+                "#tls-card", "info")
+    log_audit(cfg, "system", "ADMIN", "CERT_RENEWED", {"expires": f"{ni['expires']:%Y-%m-%d}"})
+    return True
+
+
+def cert_fingerprint(path):
+    try:
+        pem = _read(path)
+        m = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", pem, re.S)
+        der = ssl.PEM_cert_to_DER_cert(m.group(0))
+        h = hashlib.sha256(der).hexdigest().upper()
+        return ":".join(h[i:i + 2] for i in range(0, len(h), 2)), der
+    except Exception:
+        return "", b""
+
+
+def cert_distribution(cfg):
+    """Alles für das Verteilen: Links, Fingerabdruck, Befehle für RMM/GPO."""
+    fp, _ = cert_fingerprint(trust_anchor(cfg))
+    ip = primary_ip()
+    port = cfg.get("network", "web_port_https") if cfg.getbool("network", "https_enabled") else cfg.get("network", "web_port_http")
+    scheme = "https" if cfg.getbool("network", "https_enabled") else "http"
+    base = f"{scheme}://{ip}:{port}"
+    name = "linprint-ca.cer" if cert_mode(cfg) == "ca" else "linprint.cer"
+    return {"mode": cert_mode(cfg), "fingerprint": fp, "page": f"{base}/zertifikat", "file": f"{base}/zertifikat/{name}",
+            "name": name,
+            "ps_user": f"Import-Certificate -FilePath .\\{name} -CertStoreLocation Cert:\\CurrentUser\\Root",
+            "ps_machine": f"Import-Certificate -FilePath .\\{name} -CertStoreLocation Cert:\\LocalMachine\\Root",
+            "certutil": f"certutil -addstore -f Root {name}",
+            "rmm": (f"$f=\"$env:TEMP\\{name}\"; Invoke-WebRequest -Uri '{base}/zertifikat/{name}' -OutFile $f "
+                    f"-SkipCertificateCheck; certutil -addstore -f Root $f"),
+            "gpo": "Gruppenrichtlinie: Computerkonfiguration → Richtlinien → Windows-Einstellungen → Sicherheitseinstellungen "
+                   "→ Richtlinien für öffentliche Schlüssel → Vertrauenswürdige Stammzertifizierungsstellen → Importieren"}
+
+
+CERT_PAGE = r"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LinPrint – Zertifikat</title><style>body{font:15px/1.55 system-ui,sans-serif;max-width:760px;margin:30px auto;padding:0 18px;color:#1d2530;background:#f5f7f9}
+h1{font-size:22px}code,.fp{font:13px ui-monospace,monospace;background:#e8edf1;padding:2px 6px;border-radius:4px;word-break:break-all}
+.btn{display:inline-block;background:#0f766e;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600;margin:6px 0}
+.box{background:#fff;border:1px solid #d8dee4;border-radius:10px;padding:14px 18px;margin:14px 0}ol{padding-left:20px}small{color:#5b6672}</style></head><body>
+<h1>Zertifikat für LinPrint ({{host}})</h1>
+<p>Damit der Browser die Druckverbindung zu LinPrint ohne Warnung zulässt, muss dieses {{what}} auf dem PC eingetragen werden – einmalig.</p>
+<p><a class="btn" href="/zertifikat/{{name}}" download>{{name}} herunterladen</a></p>
+<div class="box"><b>Fingerabdruck (SHA-256) zum Vergleichen:</b><br><span class="fp">{{fp}}</span></div>
+<div class="box"><b>Windows – ohne Administratorrechte (nur dieser Benutzer)</b><ol>
+<li>Datei öffnen (Doppelklick) → <i>Zertifikat installieren…</i></li><li><i>Aktueller Benutzer</i> → Weiter</li>
+<li><i>Alle Zertifikate in folgendem Speicher speichern</i> → Durchsuchen → <i>Vertrauenswürdige Stammzertifizierungsstellen</i></li>
+<li>Fertig stellen, Sicherheitswarnung mit <i>Ja</i> bestätigen (Fingerabdruck vergleichen). Browser neu starten.</li></ol>
+<small>Für alle Benutzer eines PCs: <i>Lokaler Computer</i> wählen (Administrator nötig). Für viele PCs: per RMM oder Gruppenrichtlinie (Anleitung in der LinPrint-Verwaltung).</small></div>
+<div class="box"><b>Firefox</b>: Einstellungen → Datenschutz &amp; Sicherheit → Zertifikate anzeigen → Zertifizierungsstellen → Importieren.</div>
+<p><small>{{note}}</small></p></body></html>"""
 
 
 class Alerts:
@@ -4679,6 +5199,14 @@ def queue_action(cfg, d):
 
 class ApiHandler(BaseHandler):
 
+    def route(self):
+        """Stabile API-Version: /api/v1/… = bisherige Pfade (Befundportale können sich darauf verlassen)."""
+        path, q = BaseHandler.route(self)
+        low = path.lower()
+        if low == "/api/v1" or low.startswith("/api/v1/"):
+            path = path[7:] or "/"
+        return path, q
+
     def authorized(self, q):
         key = self.cfg.get("security", "api_key", "")
         if not key:
@@ -4720,6 +5248,8 @@ class ApiHandler(BaseHandler):
     def _get(self):
         path, q = self.route()
         if path.lower() == "/health":  # ohne Login/Token: nur Zähler, keine Druckdaten
+            if not self.cfg.getbool("rmm", "kuma") and self.client_ip not in ("127.0.0.1", "::1"):
+                return self.send_json({"error": "not found – Überwachung (Uptime Kuma) ist ausgeschaltet"}, 404)
             h = health(self.cfg)
             return self.send_json(h, 503 if q.get("strict") and h["status"] != "ok" else 200)
         if not api_allowed(self.cfg, self.client_ip):
@@ -4729,13 +5259,16 @@ class ApiHandler(BaseHandler):
             return self.send_json({"success": False, "error": "unauthorized"}, 401)
         lp = path.lower()
         if lp == "/":
-            return self.send_json({"service": NAME, "version": VERSION, "status": "running",
+            return self.send_json({"service": NAME, "version": VERSION, "status": "running", "api": "v1",
                                    "endpoints": ["/getPrinters", "/status", "/jobs", "/print",
                                                  "/printPDF", "/printSVG", "/printZPL", "/printRaw"]})
         if lp in ("/getprinters", "/printers"):
             note_client(self.client_ip, self.headers.get("User-Agent", ""), self.headers.get("Origin", ""))
             return self.send_json(self.printers_payload())
         if lp.startswith("/internal/") and self.client_ip in ("127.0.0.1", "::1"):
+            if lp == "/internal/rmm":
+                lvl, text, data = rmm_status(self.cfg)
+                return self.send_json({"level": lvl, "text": text, **data})
             if lp == "/internal/summary":
                 return self.send_json(build_summary(self.cfg))
             if lp == "/internal/queue":
@@ -4754,7 +5287,7 @@ class ApiHandler(BaseHandler):
                     jobs = list(JOBS)[:50]
                 return self.send_json({"jobs": jobs, "reprint": REPRINT.ids()})
         if lp in ("/status", "/version"):
-            return self.send_json({"service": NAME, "version": VERSION, "status": "running",
+            return self.send_json({"service": NAME, "version": VERSION, "status": "running", "api": "v1",
                                    "cups": cups_available(), "time": datetime.datetime.now().isoformat()})
         if lp == "/jobs":
             with JOBS_LOCK:
@@ -4882,7 +5415,8 @@ ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/restore": "BACKUP_RESTORED", "/ui/api/update": "UPDATE_STARTED",
     "/ui/api/branding": "SETTINGS_CHANGED", "/ui/api/praxis": "SETTINGS_CHANGED",
     "/ui/api/features": "SETTINGS_CHANGED", "/ui/api/statuspage": "SETTINGS_CHANGED",
-    "/ui/api/cups/install": "SETTINGS_CHANGED",
+    "/ui/api/cups/install": "SETTINGS_CHANGED", "/ui/api/security/harden": "SETTINGS_CHANGED",
+    "/ui/api/security/dhcp_ack": "SETTINGS_CHANGED", "/ui/api/cert/ca": "SETTINGS_CHANGED", "/ui/api/rmm": "SETTINGS_CHANGED",
 }
 
 
@@ -4974,9 +5508,23 @@ class WebHandler(BaseHandler):
         path, q = self.route()
         if path in self.PUBLIC:  # ohne Login, auch über HTTP (Tablet am Empfang)
             return self.public_get(path)
+        if path in ("/zertifikat", "/certificate"):   # Seite zum Verteilen (ohne Login, nur öffentliche Daten)
+            d = cert_distribution(self.cfg)
+            page = (CERT_PAGE.replace("{{host}}", html.escape(socket.gethostname())).replace("{{name}}", d["name"])
+                    .replace("{{fp}}", d["fingerprint"] or "–")
+                    .replace("{{what}}", "Stammzertifikat (gilt nur für dieses Gerät)" if d["mode"] == "ca" else "Zertifikat")
+                    .replace("{{note}}", "Das Stammzertifikat ist auf die Adressen dieses Geräts beschränkt (Name Constraints) – "
+                                         "es kann keine anderen Webseiten beglaubigen." if d["mode"] == "ca" else ""))
+            return self.send_body(200, page.encode(), "text/html; charset=utf-8", {"X-Content-Type-Options": "nosniff"})
+        if path.startswith("/zertifikat/") and path.endswith(".cer"):
+            fp, der = cert_fingerprint(trust_anchor(self.cfg))
+            if not der:
+                return self.send_body(404, b"Kein Zertifikat vorhanden", "text/plain; charset=utf-8")
+            return self.send_body(200, der, "application/pkix-cert",
+                                  {"Content-Disposition": f'attachment; filename="{cert_distribution(self.cfg)["name"]}"'})
         if path in ("/linprint.crt", "/cert"):  # öffentliches Zertifikat (ohne Schlüssel) zum Importieren
             try:
-                with open(self.cfg.cert_file, "rb") as f:
+                with open(trust_anchor(self.cfg), "rb") as f:
                     pem = f.read()
             except OSError:
                 return self.send_body(404, b"Kein Zertifikat vorhanden", "text/plain; charset=utf-8")
@@ -5014,7 +5562,7 @@ class WebHandler(BaseHandler):
         if path == "/ui/api/console/poll":
             return self.send_json(CONSOLE.poll(self.session_token(), q.get("job", ""), int(q.get("pos") or 0)))
         if path == "/ui/api/console/banner":
-            if not self.cfg.getbool("security", "web_console"):
+            if not web_console_on(self.cfg):
                 return self.send_json({"ok": False, "error": "Web-Konsole ist ausgeschaltet"}, 403)
             return self.send_json({"wide": header_lines(cols=100, force=True), "narrow": header_lines(cols=60, force=True),
                                    "summary": status_lines_safe(self.cfg)})
@@ -5052,6 +5600,18 @@ class WebHandler(BaseHandler):
                 {k: r[k] for k in ("tag", "date", "prerelease", "notes")} for r in rels]})
         if path == "/ui/api/update/progress":
             return self.send_json({**UPDATE_PROG, "current": VERSION})
+        if path == "/ui/api/security/check":
+            ci = cert_info(self.cfg.cert_file) if os.path.exists(self.cfg.cert_file) else None
+            lvl, text, _ = rmm_status(self.cfg)
+            return self.send_json({"checks": security_checks(self.cfg), "hardened": is_hardened(self.cfg),
+                                   "plan": [x[3] for x in hardened_plan(self.cfg)], "cert": {
+                                       "mode": cert_mode(self.cfg), "expires": f"{ci['expires']:%d.%m.%Y}" if ci else "",
+                                       **cert_distribution(self.cfg)}, "lna": lna_check(self.cfg),
+                                   "rmm": {"level": lvl, "text": text, **{k: self.cfg.get("rmm", k) for k in DEFAULTS["rmm"]},
+                                           "agents": {k: rmm_agent_present(k) for k in RMM_AGENTS},
+                                           "health": f"http://{primary_ip()}:{self.cfg.get('network', 'api_port_http')}/health"
+                                           if self.cfg.getbool("network", "http_enabled") else
+                                           f"https://{primary_ip()}:{self.cfg.get('network', 'api_port_https')}/health"}})
         if path == "/ui/api/pcs":
             return self.send_json({"pcs": pcs_list(self.cfg), "capture": self.cfg.getbool("features", "pc_capture"),
                                    "stations": [s["name"] for s in load_stations(self.cfg)]})
@@ -5276,7 +5836,7 @@ class WebHandler(BaseHandler):
                 "single": single_printer_info(self.cfg, raw[0]) if len(raw) == 1 else None,
                 "features": features_state(self.cfg), "notices": NOTICES.current(self.cfg, printers),
                 "whats_new": WHATS_NEW.get(VERSION, []), "sizes": update_sizes(),
-                "web_console": self.cfg.getbool("security", "web_console"), "theme_default": ui_theme(self.cfg),
+                "web_console": web_console_on(self.cfg), "theme_default": ui_theme(self.cfg),
                 "status_cfg": {k: self.cfg.get("status", k) for k in DEFAULTS["status"]},
                 "notice_templates": NOTICE_TEMPLATES}
 
@@ -5327,6 +5887,26 @@ class WebHandler(BaseHandler):
             a = str(data.get("action", ""))
             p = pc_action(self.cfg, a, str(data.get("id", "")), str(data.get("value", "") or ""))
             log_audit(self.cfg, user, "ADMIN", "PC_" + a.upper(), {"pc": p["id"], "value": data.get("value", "")})
+        elif path == "/ui/api/security/harden":
+            result["changes"] = set_hardened(self.cfg, bool(data.get("on")))
+            result["restart"] = restart_self_later(2.5)
+        elif path == "/ui/api/security/dhcp_ack":
+            self.cfg.set("security", "dhcp_ack", "true")
+            self.cfg.save()
+        elif path == "/ui/api/cert/ca":
+            if data.get("on"):
+                result["san"] = ca_enable(self.cfg, user)
+            else:
+                ca_disable(self.cfg, user)
+            result["restart"] = restart_self_later(2.5)
+        elif path == "/ui/api/rmm":
+            url = str(data.get("kuma_push_url", self.cfg.get("rmm", "kuma_push_url")) or "").strip()
+            if url and not url.startswith("https://"):
+                raise ValueError("Die Push-URL muss mit https:// beginnen")
+            self.cfg.set("rmm", "kuma_push_url", url[:300])
+            fld = re.sub(r"[^A-Za-z0-9_]", "", str(data.get("ninja_field", self.cfg.get("rmm", "ninja_field")) or ""))[:60]
+            self.cfg.set("rmm", "ninja_field", fld or "linprintStatus")
+            self.cfg.save()
         elif path == "/ui/api/ticket":
             if data.get("preview"):
                 result.update(build_ticket(self.cfg, data))
@@ -5488,7 +6068,7 @@ class WebHandler(BaseHandler):
         elif path == "/ui/api/notices/dismiss":
             NOTICES.dismiss(str(data.get("id") or ""), bool(data.get("all")), [n["id"] for n in NOTICES.current(self.cfg)])
         elif path == "/ui/api/console/open":
-            if not self.cfg.getbool("security", "web_console"):
+            if not web_console_on(self.cfg):
                 return self.send_json({"ok": False, "error": "Web-Konsole ist ausgeschaltet"}, 403)
             if self.login_enabled() and not check_password(str(data.get("password") or ""),
                                                            self.cfg.get("security", "web_password_hash")):
@@ -5497,7 +6077,7 @@ class WebHandler(BaseHandler):
             CONSOLE.open(self.session_token(), user, self.client_ip)
             log_audit(self.cfg, user, "ADMIN", "CONSOLE_OPEN", {"ip": self.client_ip})
         elif path == "/ui/api/console/run":
-            if not self.cfg.getbool("security", "web_console"):
+            if not web_console_on(self.cfg):
                 return self.send_json({"ok": False, "error": "Web-Konsole ist ausgeschaltet"}, 403)
             result.update(CONSOLE.run(self.cfg, self.session_token(), user, self.client_ip, str(data.get("cmd") or "")))
         elif path == "/ui/api/console/input":
@@ -5986,11 +6566,22 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
    <label>Zeitraum<select id="st-days" onchange="loadStats()"><option value="1">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="365">1 Jahr</option><option value="0">Gesamt</option></select></label>
    <label>Suchen<input id="st-q" placeholder="IP, Name, Browser, Benutzer" oninput="renderStats()"></label></div>
   <div id="stats"><p class="empty">–</p></div><div id="st-act"></div></section>
+ <section class="card adv" id="ca-card"><h2>Zertifikat verteilen</h2><div id="ca"><p class="empty">…</p></div></section>
  <section class="card adv" id="tls-card"><h2><span>HTTPS-Zertifikat &amp; Browser</span><span class="sp"></span><a class="small" href="/linprint.crt">Zertifikat herunterladen</a><button onclick="loadStats()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
   <p class="hint">Welche PCs/Browser dem LinPrint-Zertifikat vertrauen (seit Dienststart). „Warnung weggeklickt“ oder „abgelehnt“: Zertifikat auf dem PC importieren – Anleitung in der Konsole: <code>linprint cert</code></p>
   <div id="tls"></div></section>
  <section class="card adv" id="jobs-card"><h2 data-t="jobs">Letzte Druckaufträge</h2><div id="jobs"></div></section>
  <div class="grid2 adv">
+  <section class="card adv" id="sc-card"><h2><span>Sicherheitscheck</span><span class="sp"></span><button onclick="loadSec()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+   <div class="fx" style="margin:0 0 12px"><div class="tx"><b>Gehärteter Modus</b><span>Nur HTTPS, Web-Konsole aus, keine Aktionen ohne Login, Druck-API nur aus dem Praxisnetz.</span></div>
+    <button class="sw" id="sc-hard" role="switch" onclick="hardAsk()"><span class="lb">Aus</span><span class="tr"></span></button></div>
+   <div id="sc"><p class="empty">…</p></div></section>
+  <section class="card adv" id="rmm-card"><h2>Überwachung (RMM)</h2>
+   <p class="hint">Ein/aus unter <a onclick="pgShow('fx-card',true)" style="color:var(--acc);cursor:pointer">Funktionen</a> (Standard aus). Es werden nur Zähler und Zustände gemeldet – nie Druckinhalte.</p>
+   <div id="rmm"></div>
+   <div class="form two" style="margin-top:10px;padding:0"><label>Uptime Kuma: Push-URL (optional)<input id="rmm-kuma_push_url" placeholder="https://kuma.example.ch/api/push/…"></label>
+    <label>NinjaOne: benutzerdefiniertes Feld<input id="rmm-ninja_field" placeholder="linprintStatus"></label></div>
+   <div><button onclick="rmmSave()">Speichern …</button></div></section>
   <section class="card" id="sec-card"><h2>Sicherheit &amp; Druckverhalten</h2>
    <div class="form" style="padding:0;max-height:none">
     <div class="inl"><label>Druck-API nur für diese PCs/Netze (leer = alle)<input id="sec-allow" placeholder="z.B. 192.168.1.0/24, empfang-pc"></label>
@@ -6493,7 +7084,7 @@ const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,ac
 let AUD="";
 const AUD_TXT={LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
  PRINTER_UPDATED:"Drucker geändert",STATION_SAVED:"Arbeitsplatz gespeichert",STATION_DELETED:"Arbeitsplatz entfernt",SETTINGS_CHANGED:"Einstellung geändert",
- QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert",UPDATE_STARTED:"Update gestartet",UPDATE_ROLLEDBACK:"Update zurückgerollt",SERVICE_RESTART:"LinPrint neu gestartet",TICKET_SENT:"Ticket gesendet",PC_RENAME:"PC benannt",PC_ASSIGN:"PC zugeordnet",PC_IGNORE:"PC ignoriert",PC_UNIGNORE:"PC wieder erfasst",PC_REMOVE:"PC entfernt",DEVICE_REBOOT:"Gerät neu gestartet"};
+ QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert",UPDATE_STARTED:"Update gestartet",UPDATE_ROLLEDBACK:"Update zurückgerollt",SERVICE_RESTART:"LinPrint neu gestartet",TICKET_SENT:"Ticket gesendet",CERT_CA_ENABLED:"Eigene Zertifizierungsstelle aktiviert",CERT_CA_DISABLED:"Zurück auf bisheriges Zertifikat",CERT_RENEWED:"Zertifikat erneuert",PC_RENAME:"PC benannt",PC_ASSIGN:"PC zugeordnet",PC_IGNORE:"PC ignoriert",PC_UNIGNORE:"PC wieder erfasst",PC_REMOVE:"PC entfernt",DEVICE_REBOOT:"Gerät neu gestartet"};
 function audDetails(e){const d=e.details||{};if(e.category==="PRINT")
   return [d.printer,d.format&&d.format.toUpperCase(),d.copies&&d.copies+"×",d.station,d.warning,d.error].filter(Boolean).map(esc).join(" · ");
  return Object.entries(d).filter(([k])=>k!=="path").map(([k,v])=>`<span class="small">${esc(k)}:</span> ${esc(typeof v==="object"?JSON.stringify(v):v)}`).join(" · ")}
@@ -6538,6 +7129,47 @@ async function restartAsk(t){let rk={};try{rk=(await api("/ui/api/update")).risk
  if(!await cfAskType(dev?"Gerät neu starten":"LinPrint neu starten",`<div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div>`,dev?"reboot":"restart",dev?"Gerät neu starten":"Neu starten"))return;
  try{await api("/ui/api/restart",{target:t});if(dev){toast(T("Gerät startet neu – Seite lädt automatisch neu"));setTimeout(function w(){fetch("/ui/api/state").then(x=>x.ok?location.reload():setTimeout(w,4000)).catch(()=>setTimeout(w,4000))},30000)}else waitRestart()}
  catch(e){toast(e.message,false)}}
+/* ---- Sicherheitscheck, gehärteter Modus, Zertifizierungsstelle, Browser, Überwachung ---- */
+let SEC=null;
+async function loadSec(){try{SEC=await api("/ui/api/security/check");secRender();caRender();rmmRender()}catch(e){}}
+function secRender(){if(!SEC||!$("sc"))return;swSet("sc-hard",SEC.hardened);const sy={ok:'<span class="st ok">✓</span>',warn:'<span class="st warn">!</span>',info:'<span class="st" style="color:var(--acc)">i</span>'};
+ const n=SEC.checks.filter(c=>c.level==="ok").length;
+ const fixBtn=c=>c.fix==="dhcp_ack"?`<button onclick="dhcpAck()">${esc(T("Ist reserviert – nicht mehr anzeigen"))}</button>`:c.fix==="cert:ca"&&SEC.cert.mode!=="ca"?`<button onclick="pgShow('ca-card',true)">${esc(T("Einrichten…"))}</button>`:
+  c.fix==="lna"?`<button onclick="pgShow('ca-card',true)">${esc(T("Anleitung"))}</button>`:c.fix.startsWith("feature:")?`<button onclick="pgShow('fx-card',true)">${esc(T("Funktionen"))}</button>`:c.fix.startsWith("security:")?`<button onclick="pgShow('sec-card',true)">${esc(T("Ändern"))}</button>`:"";
+ $("sc").innerHTML=`<p class="small">${esc(T("{0} von {1} Punkten sicher eingestellt").replace("{0}",n).replace("{1}",SEC.checks.length))}</p>`+table(SEC.checks,c=>`<tr><td style="width:26px">${sy[c.level]}</td><td><b>${esc(T(c.title))}</b><div class="small">${esc(c.detail)}</div></td><td class="act">${c.level==="ok"?"":fixBtn(c)}</td></tr>`,["","Punkt"])}
+function hardAsk(){const on=!SEC.hardened;const li=on?(SEC.plan.length?SEC.plan:[T("Alles ist schon sicher eingestellt.")]):[T("Die einzelnen Einstellungen bleiben, wie sie sind – nur die Web-Konsole ist wieder möglich.")];
+ cfAsk(on?"Gehärteten Modus einschalten":"Gehärteten Modus ausschalten",`<div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div><p class="small">${esc(T("Der Dienst startet kurz neu."))}</p>`,"Bestätigen",on,true)
+ .then(async o=>{if(!o)return;try{const r=await api("/ui/api/security/harden",{on});toast(T("Übernommen"));if(r.restart)waitRestart();else loadSec()}catch(e){toast(e.message,false)}})}
+function dhcpAck(){cfAsk("DHCP-Hinweis",T("Die IP-Adresse dieses Geräts ist im Router fest reserviert. Hinweis nicht mehr anzeigen?"),"Nicht mehr anzeigen").then(o=>o&&api("/ui/api/security/dhcp_ack",{}).then(loadSec))}
+function caRender(){if(!SEC||!$("ca"))return;const c=SEC.cert,ca=c.mode==="ca",L=SEC.lna;
+ const row=(k,v,cp)=>`<span>${esc(T(k))}</span><span><code>${esc(v)}</code>${cp?` <button class="small" onclick='copyTxt(${J(v)},this)'>${ic("copy")}</button>`:""}</span>`;
+ $("ca").innerHTML=`<div class="alert ${ca?"ok":""}" style="margin-bottom:12px">${ca?esc(T("Eigene Zertifizierungsstelle aktiv – das Stammzertifikat gilt nur für dieses Gerät. Erneuerungen laufen automatisch, die PCs müssen nichts mehr tun.")):
+  esc(T("Zurzeit selbst signiertes Zertifikat: nach jeder Erneuerung müssen alle PCs neu importieren. Mit der eigenen Zertifizierungsstelle nur noch einmal."))}</div>
+ <div class="kv" style="grid-template-columns:170px 1fr">${row("Seite für die PCs",c.page,1)}${row("Datei",c.file,1)}${row("Fingerabdruck",c.fingerprint||"–")}
+  ${row("Ohne Admin (PowerShell)",c.ps_user,1)}${row("Alle Benutzer (Admin)",c.certutil,1)}${row("Per RMM (PowerShell)",c.rmm,1)}<span>GPO</span><span class="small">${esc(T(c.gpo))}</span></div>
+ <div class="btns" style="margin-top:12px"><button onclick="window.open('/zertifikat','_blank','noopener')">${esc(T("Seite öffnen"))}</button>
+  ${ca?`<button class="del" onclick="caAsk(false)">${esc(T("Zurück auf bisheriges Zertifikat…"))}</button>`:`<button class="pri" onclick="caAsk(true)">${esc(T("Auf eigene Zertifizierungsstelle umstellen…"))}</button>`}</div>
+ <h3 class="sub" style="margin-top:18px">${esc(T("Browser: Zugriff aufs lokale Netzwerk"))}</h3>
+ <p class="hint">${esc(T("Ab Chrome/Edge {0} fragt der Browser beim ersten Druck aus einem Portal im Internet: „Geräte in Ihrem lokalen Netzwerk suchen und eine Verbindung herstellen“. Einmal „Zulassen“ – oder für alle PCs per Richtlinie {1}.").replace("{0}",L.min_version).replace("{1}",L.policy))}</p>
+ <div class="kv" style="grid-template-columns:170px 1fr"><span>${esc(T("Portale"))}</span><span>${L.origins.length?L.origins.map(esc).join(", "):esc(T("noch keines erkannt"))}</span>
+  <span>${esc(T("Betroffene PCs"))}</span><span>${L.affected_pcs}</span></div>
+ <div class="btns" style="margin-top:8px"><button onclick='copyTxt(SEC.lna.reg,this)'>${ic("copy")} ${esc(T("Richtlinie als .reg kopieren"))}</button></div>`}
+function caAsk(on){cfAsk(on?"Eigene Zertifizierungsstelle":"Bisheriges Zertifikat",on?`<div class="hint">• ${esc(T("Ein Stammzertifikat wird erstellt, das nur für dieses Gerät gilt (Name Constraints) – es kann keine anderen Webseiten beglaubigen."))}<br>
+ • ${esc(T("Die PCs tragen das Stammzertifikat EINMAL ein (Seite /zertifikat, RMM oder GPO). Danach erneuert LinPrint selbst."))}<br>
+ • ${esc(T("Bis dahin zeigen die Browser eine Zertifikatswarnung – am besten zuerst per RMM/GPO verteilen."))}<br>• ${esc(T("Der Dienst startet kurz neu."))}</div>`:
+ `<div class="hint">${esc(T("Das bisherige selbst signierte Zertifikat wird wieder verwendet. Der Dienst startet kurz neu."))}</div>`,on?"Umstellen":"Zurück",true,true)
+ .then(async o=>{if(!o)return;try{const r=await api("/ui/api/cert/ca",{on});toast(T("Übernommen"));if(r.restart)waitRestart();else loadSec()}catch(e){toast(e.message,false)}})}
+function rmmRender(){if(!SEC||!$("rmm"))return;const r=SEC.rmm,L=["OK","Warnung","Kritisch"],cl=["ok","warn","error"];
+ const ag=k=>r.agents[k]?`<span class="tag">${esc(T("Agent gefunden"))}</span>`:"";
+ $("rmm").innerHTML=`<div class="kv" style="grid-template-columns:170px 1fr"><span>${esc(T("Aktueller Status"))}</span><span class="st ${cl[r.level]}">${esc(T(L[r.level]))} – ${esc(r.text)}</span>
+  <span>NinjaOne</span><span>${esc(T(r.ninjaone==="true"?"Ein":"Aus"))} ${ag("ninjaone")}</span><span>Action1</span><span>${esc(T(r.action1==="true"?"Ein":"Aus"))} ${ag("action1")} <span class="small">${esc(T("Skript:"))} <code>linprint rmm status</code> (Exit 0/1/2)</span></span>
+  <span>Checkmk</span><span>${esc(T(r.checkmk==="true"?"Ein":"Aus"))} ${ag("checkmk")} <span class="small">${esc(T("einmalig:"))} <code>sudo linprint rmm checkmk-install</code></span></span>
+  <span>Uptime Kuma</span><span>${esc(T(r.kuma==="true"?"Ein":"Aus"))} <span class="small">HTTP-Monitor: <code>${esc(r.health)}</code></span></span></div>`;
+ for(const k of ["kuma_push_url","ninja_field"]){const e=$("rmm-"+k);if(e&&document.activeElement!==e)e.value=r[k]||""}}
+function rmmSave(){const d={kuma_push_url:$("rmm-kuma_push_url").value.trim(),ninja_field:$("rmm-ninja_field").value.trim()},r=SEC.rmm,ch=[];
+ if(d.kuma_push_url!==(r.kuma_push_url||""))ch.push(["Uptime Kuma Push-URL",r.kuma_push_url||"–",d.kuma_push_url||"–"]);if(d.ninja_field!==(r.ninja_field||""))ch.push(["NinjaOne-Feld",r.ninja_field||"–",d.ninja_field||"–"]);
+ if(!ch.length)return toast(T("Keine Änderung"));cfAsk("Änderungen bestätigen",`<table>${ch.map(([k,a,b])=>`<tr><td>${esc(T(k))}</td><td class="o" style="width:auto">${esc(a)}</td><td class="a">→</td><td class="n" style="width:auto">${esc(b)}</td></tr>`).join("")}</table>`,"Bestätigen",false,true)
+ .then(async o=>{if(!o)return;try{await api("/ui/api/rmm",d);toast(T("Gespeichert"));loadSec()}catch(e){toast(e.message,false)}})}
 /* ---- Support-Ticket ---- */
 function tkData(){return {subject:$("tk-subject").value,text:$("tk-text").value,urgency:$("tk-urgency").value,callback:$("tk-callback").value,author:$("tk-author").value,
  with_info:$("tk-info").checked,with_doctor:$("tk-doctor").checked,with_errors:$("tk-errors").checked}}
@@ -6566,6 +7198,7 @@ function pcRender(){if(!PCS)return;const q=($("pc-q").value||"").toLowerCase().t
   <td class="num">${p.prints||0}</td><td class="small">${esc(p.cert||"–")}</td>
   <td><select onchange='pcAssign(${id},this)' data-old="${esc(p.station||"")}">${stOpts(p.station||"")}</select>${!p.station&&p.station_effective?`<div class="small">${esc(T("per IP:"))} ${esc(p.station_effective)}</div>`:""}</td>
   <td class="act">${more(`<button onclick='pcEdit(this.closest("tr").querySelector(".pcn"),${id})'>${esc(T("Name vergeben"))}</button>
+   <button onclick="pgShow('ca-card',true)">${esc(T("Zertifikat verteilen…"))}</button>
    <button onclick='pcDo(${id},"${p.ignored?"unignore":"ignore"}")'>${esc(T(p.ignored?"Wieder erfassen":"Ignorieren"))}</button><hr>
    <button class="del" onclick='pcDo(${id},"remove")'>${esc(T("Entfernen"))}</button>`)}</td></tr>`},
   ["Name","IP","MAC","Erkannt über","Browser","Zuletzt","Drucke","Zertifikat","Arbeitsplatz"])}
@@ -6663,8 +7296,8 @@ const NAV=[["Übersicht",[["top-grid","Standarddrucker & Dienst"],["q-card","War
  ["Drucker",[["raw-card","Etikettendrucker"],["search-card","Drucker suchen"],["pv-card","Etikett prüfen"],["sys-card","Büro-/Dokumentdrucker"]]],
  ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["pc-card","PCs"],["stats-card","Statistik"]]],
  ["Praxis",[["px-card","Praxis-Stammdaten"],["tk-card","Support-Ticket"]]],
- ["Einstellungen",[["fx-card","Funktionen"],["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["spg-card","Statusseite"],["bk-card","Sicherung"],["upd-card","Update"]]],
- ["Diagnose",[["tls-card","Zertifikat & Browser"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]],
+ ["Einstellungen",[["fx-card","Funktionen"],["sc-card","Sicherheitscheck"],["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["rmm-card","Überwachung (RMM)"],["spg-card","Statusseite"],["bk-card","Sicherung"],["upd-card","Update"]]],
+ ["Diagnose",[["tls-card","Zertifikat & Browser"],["ca-card","Zertifikat verteilen"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]],
  ["Info",[["info-card","Info"]]]];
 function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
  $("side").innerHTML=NAV.map(([g,items],i)=>`<details data-g="${i}"${closed.includes(i)?"":" open"}><summary>${esc(g)}</summary>${items.map(([id,l])=>`<a href="#${id}" data-id="${id}">${esc(l)}</a>`).join("")}</details>`).join("");
@@ -6673,7 +7306,7 @@ function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-
  const obs=new IntersectionObserver(es=>{es.forEach(x=>{if(x.isIntersecting){$("side").querySelectorAll("a").forEach(a=>a.classList.toggle("on",a.dataset.id===x.target.id))}})},{rootMargin:"-10% 0px -75% 0px"});
  NAV.forEach(([,items])=>items.forEach(([id])=>{const el=$(id);if(el)obs.observe(el)}));
  const place=()=>{const h=document.querySelector("header").getBoundingClientRect().bottom;$("side").style.top=Math.max(12,h+12)+"px";
-  $("side").querySelectorAll("a").forEach(a=>{const el=$(a.dataset.id);a.classList.toggle("off",!el||getComputedStyle(el).display==="none")})};
+  $("side").querySelectorAll("a").forEach(a=>{const el=$(a.dataset.id);a.classList.toggle("off",!el||(getComputedStyle(el).display==="none"&&!el.classList.contains("pg-hide")))})};
  addEventListener("scroll",place,{passive:true});addEventListener("resize",place);setInterval(place,2000);place()}
 navInit();
 /* Hauptseite in Kategorien (auf-/zuklappbar, Zustand pro Browser gespeichert) */
@@ -6893,7 +7526,7 @@ function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn(
  const d=$("side").querySelector(`details[data-g="${g}"]`);if(d)d.open=true;
  const h="#"+(id||"g"+g);if(push&&location.hash!==h)history.pushState(null,"",h);
  try{localStorage.setItem("lp-page",id||"g"+g)}catch(e){}
- window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo();if(id==="pc-card"||(NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
+ window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo();if(["sc-card","rmm-card","ca-card","tls-card"].includes(id)||(!id&&["Einstellungen","Diagnose"].includes(NAV[g][0])))loadSec();if(id==="pc-card"||(NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
 $("side").addEventListener("click",e=>{const sm=e.target.closest("summary"),a=e.target.closest("a");
  if(a&&a.id==="nav-ver"){e.preventDefault();e.stopImmediatePropagation();return pgShow("info-card",true)}
  if(!pgOn())return;
@@ -7168,6 +7801,10 @@ FEATURES = [
     ("discovery_background", "features", "discovery_background", "Drucken", "Druckersuche im Hintergrund",
      "Nur eigenes Netz, schonend, pausiert beim Drucken", "bool"),
     ("pc_capture", "features", "pc_capture", "Daten & Updates", "PC-Erfassung", "MAC und Rechnername für PC-Liste und Statistik", "bool"),
+    ("rmm_ninjaone", "rmm", "ninjaone", "Überwachung", "NinjaOne", "Status als benutzerdefiniertes Feld (linprintStatus)", "bool"),
+    ("rmm_action1", "rmm", "action1", "Überwachung", "Action1", "Statusdatei für Action1-Skripte (rmm/status.json)", "bool"),
+    ("rmm_checkmk", "rmm", "checkmk", "Überwachung", "Checkmk", "Local Check „LinPrint“ mit Messwerten", "bool"),
+    ("kuma", "rmm", "kuma", "Überwachung", "Uptime Kuma", "/health von aussen erreichbar, optional Push-URL", "bool"),
     ("update_check", "update", "check", "Daten & Updates", "Automatisch nach Updates suchen", "Einzige Verbindung zu GitHub", "bool"),
 ]
 FEATURE_KEYS = {f[0]: f for f in FEATURES}
@@ -7377,7 +8014,7 @@ def device_info(cfg):
             fp = ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))
     except (OSError, ValueError):
         pass
-    hardened = (not cfg.getbool("network", "http_enabled")) and bool(cfg.get("security", "api_allow"))
+    hardened = is_hardened(cfg)
     return {"version": VERSION, "channel": cfg.get("update", "channel", "stable") if cfg.cp.has_option("update", "channel") else "stable",
             "update": {"available": bool(UPDATE.get("available")), "latest": UPDATE.get("latest")},
             "model": _read("/proc/device-tree/model") or platform.machine(),
@@ -7434,7 +8071,7 @@ CONSOLE_ALLOWED = {
     "ipconfig", "port", "show", "backup", "sdcard", "reprint", "alerts", "update", "downgrade", "rollback", "doctor",
     "discover", "probe", "printers", "add-printer", "add-cups", "drivers", "remove-printer", "default", "zebra",
     "config", "capture", "test", "cert", "firewall", "web", "praxis", "preview", "version", "help", "info", "feature",
-    "cups", "restart", "reboot", "pc", "ticket",
+    "cups", "restart", "reboot", "pc", "ticket", "rmm", "security",
 }
 
 
@@ -7750,6 +8387,19 @@ def serve(cfg, debug=False):
                 if now - last["update"] >= 12 * 3600 and cfg.getbool("update", "check") and cfg.get("update", "repo"):
                     check_update(cfg)
                     last["update"] = now
+                if now - last.setdefault("rmm", 0) >= 60:
+                    last["rmm"] = now
+                    if any(cfg.getbool("rmm", k) for k in ("ninjaone", "action1", "checkmk")):
+                        threading.Thread(target=rmm_write_files, args=(cfg,), daemon=True).start()
+                    if cfg.getbool("rmm", "kuma") and cfg.get("rmm", "kuma_push_url"):
+                        threading.Thread(target=kuma_push, args=(cfg,), daemon=True).start()
+                if now - last.setdefault("ca", now - 86400 + 300) >= 86400:
+                    last["ca"] = now
+                    try:
+                        if ca_renew_if_due(cfg):
+                            restart_self_later(3)   # neues Zertifikat laden
+                    except Exception as e:
+                        log.warning("Zertifikat-Erneuerung: %s", e)
                 if now - last.setdefault("disc", now - 6 * 3600 + 180) >= 6 * 3600:   # 3 Min. nach Start, dann alle 6 h
                     last["disc"] = now
                     threading.Thread(target=background_discovery, args=(cfg,), name="discovery-bg", daemon=True).start()
@@ -7789,6 +8439,7 @@ def serve(cfg, debug=False):
                         sd_notify("WATCHDOG=1")
     threading.Thread(target=housekeeping, name="housekeeping", daemon=True).start()
 
+    SERVE_CFG[0] = cfg
     log.info("LinPrint %s gestartet (ROOTDIR=%s)", VERSION, cfg.root)
     sd_notify(f"READY=1\nSTATUS=LinPrint {VERSION} läuft")
     try:
@@ -11000,6 +11651,37 @@ def cmd_cert(cfg, args, quiet=False):
         if ac == "active" and is_root():
             systemctl("restart", "linprint")
         return
+    if action == "ca":
+        need_root("cert ca")
+        print(color("1", "\n  Eigene Zertifizierungsstelle"))
+        print("     · Ein Stammzertifikat, das nur für dieses Gerät gilt (Name Constraints), wird erstellt bzw. verwendet.")
+        print("     · Die PCs müssen das Stammzertifikat EINMAL eintragen – danach erneuert LinPrint selbst, ohne neuen Import.")
+        print(color("33", "     · Bis dahin melden die Browser eine Zertifikatswarnung (auch wenn das alte Zertifikat schon eingetragen war)."))
+        if not getattr(args, "yes", False) and not ask_confirm("  Umstellen?"):
+            raise SystemExit("Abgebrochen – nichts verändert.")
+        sans = ca_enable(cfg, getpass.getuser())
+        ok("Umgestellt – Serverzertifikat für " + ", ".join(sans))
+        action = "share"
+        if service_state()[1] == "active":
+            systemctl("restart", "linprint")
+    if action == "self":
+        need_root("cert self")
+        if not getattr(args, "yes", False) and not ask_confirm("  Zurück auf das bisherige (selbst signierte) Zertifikat?"):
+            raise SystemExit("Abgebrochen – nichts verändert.")
+        ca_disable(cfg, getpass.getuser())
+        ok("Bisheriges Zertifikat wieder aktiv")
+        if service_state()[1] == "active":
+            systemctl("restart", "linprint")
+        return
+    if action == "share":
+        d = cert_distribution(cfg)
+        print(color("1", f"\n  Zertifikat verteilen ({'eigene Zertifizierungsstelle' if d['mode'] == 'ca' else 'selbst signiert'})\n"))
+        for k, v in (("Seite für PCs", d["page"]), ("Datei", d["file"]), ("SHA-256", d["fingerprint"]),
+                     ("Ohne Admin", d["ps_user"]), ("Alle Benutzer", d["certutil"] + "   (als Administrator)"),
+                     ("RMM (PowerShell)", d["rmm"]), ("GPO", d["gpo"])):
+            print(f"  {color('38;5;110', (k + ':').ljust(18))} {v}")
+        print()
+        return
     if action == "trust":
         need_root("cert trust")
         d = trust_cert(cfg.cert_file)
@@ -11666,6 +12348,11 @@ def build_parser():
     p.add_argument("--diagnose", action="store_true", help="Diagnose anhängen")
     p.add_argument("--dry-run", action="store_true", help="nur anzeigen, nicht senden")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
+    p = add("rmm", "Überwachung: Status für RMM-Skripte (Exit 0/1/2), Schalter anzeigen, Checkmk einrichten")
+    p.add_argument("action", nargs="?", default="show", choices=["show", "status", "checkmk-install"])
+    p = add("security", "Sicherheitscheck, gehärteter Modus")
+    p.add_argument("action", nargs="?", default="check", choices=["check", "harden", "unharden", "dhcp-ok"])
+    p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
     p = add("pc", "PCs anzeigen, benennen, Arbeitsplatz zuordnen (erkannt über MAC/Rechnername)")
     p.add_argument("action", nargs="?", default="list", choices=["list", "rename", "assign", "ignore", "unignore", "remove"])
     p.add_argument("pc", nargs="?", help="PC: Name, Rechnername, IP oder MAC")
@@ -11710,8 +12397,8 @@ def build_parser():
     p.add_argument("--printer"); p.add_argument("--type", default="pdf", choices=["pdf", "zpl", "svg", "raw", "auto"])
     p.add_argument("--file"); p.add_argument("--copies", type=int, default=1)
     p = add("cert", "HTTPS-Zertifikat: Status, Browser-Vertrauen, neu erstellen")
-    p.add_argument("action", nargs="?", choices=["status", "renew", "trust", "clients", "export"],
-                   help="status (Standard), renew, trust, clients, export")
+    p.add_argument("action", nargs="?", choices=["status", "renew", "trust", "clients", "export", "ca", "self", "share"],
+                   help="status (Standard), renew, trust, clients, export, ca (eigene Zertifizierungsstelle), self (zurück), share (Verteilen)")
     p.add_argument("--out", help="bei 'export': Zieldatei")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
     p.add_argument("--trust", action="store_true", help="im System-Trust-Store eintragen")
@@ -12008,7 +12695,8 @@ def main(argv=None):
         "discover": lambda: cmd_discover(cfg, args), "probe": lambda: cmd_probe(cfg, args),
         "printers": lambda: cmd_printers(cfg, args), "add-printer": lambda: cmd_add_printer(cfg, args),
         "add-cups": lambda: cmd_add_cups(cfg, args), "drivers": lambda: cmd_drivers(cfg, args),
-        "pc": lambda: cmd_pc(cfg, args), "ticket": lambda: cmd_ticket(cfg, args), "cups": lambda: cmd_cups(cfg, args), "restart": lambda: cmd_restart(cfg, args),
+        "pc": lambda: cmd_pc(cfg, args), "ticket": lambda: cmd_ticket(cfg, args),
+        "rmm": lambda: cmd_rmm(cfg, args), "security": lambda: cmd_security(cfg, args), "cups": lambda: cmd_cups(cfg, args), "restart": lambda: cmd_restart(cfg, args),
         "reboot": lambda: (setattr(args, "device", True), cmd_restart(cfg, args)),
         "remove-printer": lambda: cmd_remove_printer(cfg, args), "default": lambda: cmd_default(cfg, args),
         "zebra": lambda: cmd_zebra(cfg, args), "config": lambda: cmd_config(cfg, args),
