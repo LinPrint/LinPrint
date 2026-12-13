@@ -7487,6 +7487,10 @@ body.simple #b-dbg{display:none!important}#con.max{top:calc(var(--hh,57px) + 16p
 #side details[open]>summary .chv::before{transform:rotate(45deg)}
 #side summary::before{display:none!important}
 /* ---- 2.0.4 ---- */
+/* „⋯“ gleich hoch wie die Knöpfe daneben */
+.pacts,.bigbtns{align-items:stretch}.pacts>details.menu.more,.bigbtns>details.menu.more{display:flex;align-self:stretch}
+.pacts>details.menu.more>summary,.bigbtns>details.menu.more>summary{height:auto;min-height:100%;box-sizing:border-box;padding-left:14px;padding-right:14px}
+@media(max-width:700px){td.act details.menu.more{display:flex;align-self:stretch}td.act details.menu.more>summary{min-height:36px;height:100%;box-sizing:border-box}}
 /* Übersicht: alle Kacheln gleich gross (erweitert und vereinfacht) */
 .ovg{grid-auto-rows:1fr;align-items:stretch}.ovg .pt{height:100%;box-sizing:border-box}.ovg .kp{margin-top:auto}.ovg .kp div{display:flex;flex-direction:column;justify-content:center;min-height:52px}
 .tiles{display:grid;grid-template-columns:1fr;grid-auto-rows:1fr}.tiles>.prow{height:100%;box-sizing:border-box}
