@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.2.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.2.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.2.pdf)** · Release-Notizen [2.0.2](docs/RELEASE_NOTES_2.0.2.md)
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.2.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.2.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.2.pdf)** · Release-Notizen [2.0.3](docs/RELEASE_NOTES_2.0.3.md) · [2.0.2](docs/RELEASE_NOTES_2.0.2.md)
 
 </div>
 
@@ -36,9 +36,9 @@ die Adresse der Weboberfläche und das Admin-Passwort.
 **Als Debian-Paket** (ab 2.0, z.B. für NinjaOne – ohne Fragen, Zugangsdaten in `/root/linprint-zugang.txt`):
 
 ```bash
-wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.2_all.deb
-sudo apt install -y ./linprint_2.0.2_all.deb
-# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.2_all.deb
+wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.3_all.deb
+sudo apt install -y ./linprint_2.0.3_all.deb
+# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.3_all.deb
 ```
 
 **Ohne git** (ZIP von GitHub):
@@ -67,6 +67,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ## Inhalt
 
+- [Neu in 2.0.3](#neu-in-203)
 - [Neu in 2.0.2](#neu-in-202)
 - [Was ist LinPrint?](#was-ist-linprint)
 - [Funktionen](#funktionen)
@@ -90,6 +91,17 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 - [Credits & Lizenz](#credits--lizenz)
 
 ---
+
+## Neu in 2.0.3
+
+Feinschliff und Fehlerbehebungen – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.3.md).
+
+- **Navigation** mit sechs Bereichen und Symbolen, ohne Scrollbalken · **Übersicht** mit Kachel pro Drucker (IP, Statistik, Link zur Druckeroberfläche – https/Port wird erkannt, von Hand: `sudo linprint printer-web NAME URL`)
+- **Web-Konsole** freischwebend, als Tab oder angedockt (`linprint config set general.console_mode …`), Gross-/Kleinschreibung egal, Einstellungen ohne `sudo`
+- **Sicherheit + Check**, **Zertifikate + Verteilen** (neu auch macOS/Linux, PEM `.crt`), **Logs + Systemlog** jeweils auf einer Seite
+- **Diagnose exportieren** (`linprint doctor --export DATEI`), **Anmeldungen im Log**, **Debugging-Modus** mit Notizen (`linprint notes`), **Ports** im WebUI
+- **Behoben:** Seite sprang nach oben, Info auf dem Handy, PCs nach Testdruck, Etiketten/Seiten-Zählung
+- **Überwachung (RMM) standardmässig aus** – auch nach dem Update
 
 ## Neu in 2.0.2
 
@@ -908,7 +920,7 @@ In der Shell fragt `update`/`downgrade`/`rollback` mit [j/N] nach; für RMM-Skri
 **Update mit dem Debian-Paket** (z.B. als NinjaOne-Skript):
 
 ```bash
-sudo apt install -y ./linprint_2.0.2_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
+sudo apt install -y ./linprint_2.0.3_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
 sudo linprint update --yes                      # oder direkt von GitHub (nimmt das .deb, falls installiert als Paket)
 ```
 
@@ -929,7 +941,7 @@ sudo linprint config set update.repo ''    # Updates ausschalten
 ```
 
 Eine neue Version veröffentlichen: `VERSION` in `linprint.py` erhöhen, committen, dann
-`git tag v2.0.2 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
+`git tag v2.0.3 && git push origin main --tags`. Der Workflow `.github/workflows/release.yml` prüft,
 testet und erstellt das Release mit `linprint.py`, `linprint_VERSION_all.deb` und den Prüfsummen. Vor dem Ersetzen werden
 Prüfsumme, Syntax und Versionsnummer kontrolliert; die alte Version bleibt als `linprint.py.bak`.
 
@@ -954,7 +966,7 @@ Alle Befehle laufen ohne Rückfragen und ohne Terminal; der Exit-Code zeigt Erfo
 
 | Aufgabe | Skript (als root) |
 |---|---|
-| Installieren | `apt-get install -y ./linprint_2.0.2_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
+| Installieren | `apt-get install -y ./linprint_2.0.3_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
 | Update | `linprint update --yes` oder `apt-get install -y ./linprint_X.Y.Z_all.deb` |
 | Bestimmte Version | `linprint update --version 2.0.0 --yes` |
 | Zustand für RMM (ab 2.0.2) | `linprint rmm status` → `OK/WARN/CRIT – Text`, Exit **0/1/2** |
