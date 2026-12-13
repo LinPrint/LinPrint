@@ -29,6 +29,7 @@ import glob
 import hashlib
 import hmac
 import html
+import http.client
 import io
 import ipaddress
 import json
@@ -5194,6 +5195,90 @@ def sole_printer(cfg):
     return raw[0]["name"] if len(raw) == 1 else None
 
 
+WEB_URLS = {}            # ip → (url, zeitpunkt): erkannte Adresse der Druckeroberfläche
+WEB_URL_LOCK = threading.Lock()
+
+
+def _probe_web(ip):
+    """Weboberfläche eines Druckers finden: https (443) vor http (80), sonst übliche Spezialports.
+    Folgt einer Weiterleitung (viele Drucker leiten http → https oder auf einen anderen Port um)."""
+    for scheme, port in (("https", 443), ("http", 80), ("https", 8443), ("http", 8080), ("http", 631)):
+        try:
+            with socket.create_connection((ip, port), timeout=0.8):
+                pass
+        except OSError:
+            continue
+        url = f"{scheme}://{ip}/" if port in (80, 443) else f"{scheme}://{ip}:{port}/"
+        if scheme == "http":
+            try:
+                conn = http.client.HTTPConnection(ip, port, timeout=1.5)
+                conn.request("HEAD", "/")
+                r = conn.getresponse()
+                loc = r.getheader("Location") or ""
+                conn.close()
+                if r.status in (301, 302, 303, 307, 308) and loc.startswith(("https://", "http://")):
+                    url = loc if loc.endswith("/") or "?" in loc else loc
+            except (OSError, http.client.HTTPException):
+                pass
+        return url
+    return ""
+
+
+def printer_host(p):
+    """IP/Hostname eines Druckers – direkt oder aus der CUPS-Geräte-URI (ipp://10.0.0.5/…, socket://…:9100)."""
+    if p.get("ip"):
+        return p["ip"]
+    m = re.match(r"^[a-z]+://(?:[^@/]*@)?\[?([0-9A-Za-z.:-]+?)\]?(?::\d+)?(?:/|$)", p.get("device") or p.get("uri") or "")
+    return m.group(1) if m else ""
+
+
+def printer_web_url(cfg, p):
+    """Adresse der Druckeroberfläche: von Hand eingetragen, sonst erkannt (im Hintergrund, 1 Std. gemerkt)."""
+    manual = (p.get("web_url") or cfg.get("printer_web", p["name"], "") or "").strip()
+    if manual:
+        return manual
+    ip = printer_host(p)
+    if not ip or p.get("conn") == "usb":
+        return ""
+    with WEB_URL_LOCK:
+        hit = WEB_URLS.get(ip)
+        if hit and time.time() - hit[1] < 3600:
+            return hit[0]
+        WEB_URLS[ip] = (hit[0] if hit else "", time.time())   # sofort antworten, im Hintergrund prüfen
+
+    def work():
+        url = _probe_web(ip)
+        with WEB_URL_LOCK:
+            WEB_URLS[ip] = (url, time.time())
+    threading.Thread(target=work, daemon=True).start()
+    return hit[0] if hit else ""
+
+
+def overview_cards(cfg, printers):
+    """Kacheln der Übersicht: IP, Weboberfläche, heute/gestern, letzter Druck, Fehler heute (nur Metadaten)."""
+    names = [p["name"] for p in printers]
+    try:
+        summ = {x["name"]: x for x in STATS.summary(names)["printers"]}
+    except Exception:
+        summ = {}
+    today = datetime.date.today().isoformat()
+    with JOBS_LOCK:
+        jobs = [dict(j) for j in JOBS]
+    out = []
+    for p in printers:
+        st = summ.get(p["name"], {})
+        ser = st.get("series") or []
+        errs = sum(1 for j in jobs if j.get("printer") == p["name"] and j.get("status") == "error"
+                   and str(j.get("time", "")).startswith(today))
+        out.append({"name": p["name"], "type": p["type"], "host": printer_host(p), "web": printer_web_url(cfg, p),
+                    "unit": st.get("unit") or ("pages" if p["type"] == "system" else "labels"),
+                    "today": st.get("today", p.get("today", 0)), "yesterday": ser[-2] if len(ser) > 1 else 0,
+                    "series": ser[-14:], "errors": errs, "waiting": p.get("waiting", 0), "last": p.get("last_print"),
+                    "status": p["status"], "status_text": p.get("status_text", ""), "model": p.get("model", ""),
+                    "conn": p.get("conn", "")})
+    return out
+
+
 def single_printer_info(cfg, p):
     """Daten für die Einzeldrucker-Ansicht: heute, letzter Druck, wer druckt heute, Web-URL des Druckers."""
     name = p["name"]
@@ -5215,7 +5300,7 @@ def single_printer_info(cfg, p):
                for c in STATS.clients_summary(printer=name, days=1, cfg=cfg)[:8]]
     return {"name": name, "today": row.get("today", 0), "week": row.get("week", 0), "series": row.get("series", []),
             "last": last, "clients": clients, "odometer": ODOMETER.get(name),
-            "web": f"http://{p['ip']}/" if p.get("type") == "network" and p.get("ip") else ""}
+            "web": printer_web_url(cfg, p)}
 
 
 # ==========================================================================
@@ -6428,6 +6513,7 @@ class WebHandler(BaseHandler):
                 "svg": bool(shutil.which("rsvg-convert") or shutil.which("inkscape")),
                 "zplconv": bool(shutil.which("pdftoppm")),
                 "system": [p for p in printers if p["type"] == "system"],
+                "overview": overview_cards(self.cfg, printers),
                 "raw": [p for p in printers if p["type"] in ("network", "usb")],
                 "defaults": {"document": self.cfg.get("printers", "document"), "label": self.cfg.get("printers", "label")},
                 "net": {k: self.cfg.get("network", k) for k in DEFAULTS["network"]},
@@ -6753,7 +6839,14 @@ CSS = r"""
 @media(prefers-color-scheme:dark){:root[data-theme=auto]{--bg:#0f1318;--card:#171c23;--ink:#e3e8ef;--mute:#8d97a8;--line:#2a313c;--acc:#2dd4bf;--onacc:#062a26;--ok:#3fb950;--bad:#f85149;--warn:#d29922;
  --soft:#222934;--okbg:#12301c;--badbg:#3a1618;--warnbg:#33290f;--warnink:#e3b341;--accbg:#0f302c;--head:#0a0d11;--shadow:rgba(0,0,0,.6);color-scheme:dark}}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-button{font:inherit;border:1px solid var(--field,var(--line));background:var(--card);border-radius:6px;padding:5px 11px;cursor:pointer;color:var(--ink)}
+button{font:inherit;border:1px solid var(--field,var(--line));background:var(--card);border-radius:7px;padding:7px 14px;min-height:34px;cursor:pointer;color:var(--ink);line-height:1.2}
+/* vereinfachte Ansicht: die letzten 10 Drucke sichtbar, weitere mit Scrollbalken */
+.rscroll{max-height:560px;overflow:auto}.rscroll th{position:sticky;top:0;background:var(--card);z-index:1}
+@media(max-width:700px){.rscroll{max-height:none}.rscroll tr:nth-child(n+12){display:none}}
+/* Speichern einheitlich unten links in der Karte (Punkt 31) */
+.savebar{display:flex;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}@media(max-width:700px){.savebar button{flex:1}}
+.rs-btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.rs-btns .small{flex-basis:100%;color:var(--mute)}.rs-btns button{display:inline-flex;align-items:center;gap:6px}
+td.act details.menu>summary,.acts details.menu>summary{min-height:34px;min-width:34px;justify-content:center;padding:0 8px;border-radius:7px;border-color:var(--field,var(--line))}
 button:hover{border-color:var(--acc);color:var(--acc)}button.pri{background:var(--acc);color:var(--onacc);border-color:var(--acc)}
 .idle-warn{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;background:var(--card);color:var(--ink);border:2px solid var(--acc);
  border-radius:12px;box-shadow:0 8px 30px var(--shadow);padding:16px 22px;display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center;max-width:92vw}
@@ -6871,7 +6964,7 @@ tick();setInterval(tick,5000);refresh();setInterval(refresh,10000);
 
 LOGIN_HTML = r"""<!DOCTYPE html><html lang="{{lang}}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/favicon.svg"><title>{{t_title}}</title>""" + THEME_JS + r"""<style>""" + CSS + r"""
-body{display:flex;min-height:100vh;align-items:center;justify-content:center;background:var(--head)}
+body{display:flex;flex-direction:column;min-height:100vh;align-items:center;justify-content:center;background:var(--head);margin:0;padding:20px 0}
 .box{background:var(--card);border-radius:12px;padding:30px 32px;width:min(380px,92vw);box-shadow:0 20px 50px rgba(0,0,0,.35)}
 h1{margin:0;font-size:22px}h1 .brand b span{color:var(--acc)}.sub{color:var(--mute);font-size:13px;margin:4px 0 22px}
 label{display:block;font-size:12px;color:var(--mute);margin:0 0 4px}input{width:100%;margin-bottom:14px}
@@ -6993,9 +7086,13 @@ a.btn{display:inline-flex;align-items:center;border:1px solid var(--line);color:
 .who i{display:block;height:8px;border-radius:4px;background:var(--acc)}.who b{text-align:right}
 .steps{margin:6px 0 0;padding-left:22px;font-size:15px}.steps li{margin:4px 0}
 .meta{font-size:13px;color:var(--mute)}
-.setup{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-top:10px}
-.setup button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:12px 14px;border-radius:8px;height:100%}
-.setup button b{font-size:14px}.setup button span{font-size:12px;color:var(--mute);font-weight:400}.meta a{color:var(--acc)}
+.setup{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
+.setup button{display:flex;align-items:flex-start;gap:14px;text-align:left;padding:16px;border-radius:12px;min-height:88px;height:100%;white-space:normal}
+.setup button .ic{width:24px;height:24px;flex:none;color:var(--acc);margin-top:1px}.setup button .tx{display:flex;flex-direction:column;gap:3px}
+.setup button b{font-size:14.5px}.setup button .tx span{font-size:12.5px;color:var(--mute);font-weight:400;line-height:1.35}
+@media(max-width:900px){.setup{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.setup{grid-template-columns:1fr;gap:8px}.setup button{min-height:0;padding:11px 14px;align-items:center}.setup button .ic{width:20px;height:20px}
+ .setup button .tx span{font-size:12px}}.meta a{color:var(--acc)}
 .mine{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}.big-btn{padding:11px 16px!important;font-size:15px}
 .pers{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}.pers>.form{flex:1;min-width:260px}
 .logo-prev{width:170px;height:96px;border:1px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;background:#fff;padding:10px}
@@ -7007,6 +7104,9 @@ header .mode{font-weight:600}
 @media(max-width:700px){
  header{padding:10px 12px;gap:8px}header h1{font-size:17px}header .right{margin-left:0;width:100%;justify-content:flex-end;flex-wrap:wrap;gap:6px}
  header #meta{margin-right:auto}
+ /* Handy: oben nur das Nötige – Praxisname, Dienst-Chip und Text der Ansicht weglassen (Probleme zeigt die Glocke) */
+ header .brand small,header #svc-chip,#u-name{display:none}header .right{flex-wrap:nowrap;width:auto;margin-left:auto}
+ header{flex-wrap:nowrap}#b-mode button{padding:6px 9px;font-size:12.5px}header .hb,#u-menu summary{height:38px;min-width:38px}
  main{margin:10px auto;padding:0 8px;gap:10px}.card{padding:12px}.card h2{font-size:14px;gap:6px}
  .tw{overflow:visible}table,tbody,tr,td{display:block;width:100%}tr:has(th){display:none}
  tr{border-bottom:1px solid var(--line);padding:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}td{border:none;padding:0;min-width:0}
@@ -7047,6 +7147,35 @@ body.simple #b-con{display:none!important}
 #nt .it .x{border:0;background:none;color:var(--mute);font-size:16px;line-height:1;padding:2px 4px}
 #nt .pf{padding:9px 16px;font-size:12px;color:var(--mute);background:var(--soft)}
 #nt .empty{padding:18px 16px}
+/* 2.0.3: Seitenleiste in voller Höhe, breiter, mit Symbolen */
+@media(min-width:1200px){
+ html body:not(.simple) #side{left:0!important;top:var(--hh,57px)!important;bottom:0;width:256px;max-height:none!important;border-radius:0;border-width:0 1px 0 0;
+  padding:10px 10px 0;font-size:14px;display:flex!important;flex-direction:column;overflow:auto}
+ body:not(.simple) main,body:not(.simple) footer{margin-left:max(280px,calc((100vw - 1150px) / 2))}
+ body.pages main{margin:16px 20px 0 280px!important}
+}
+#side summary{padding:8px 10px 3px;font-size:11px;letter-spacing:.08em}
+#side a{display:flex!important;align-items:center;gap:11px;height:33px;padding:0 10px!important;border-radius:8px!important;border-left:0!important;position:relative;font-weight:500}
+#side a .ic{width:17px;height:17px;color:var(--mute);flex:none}#side a.on{background:var(--accbg)}#side a.on .ic{color:var(--acc)}
+#side a.on::before{content:"";position:absolute;left:-10px;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--acc)}
+#side a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nav-ver{margin-top:auto!important;padding:10px!important;height:auto!important}
+/* zusammengelegte Bereiche */
+.card .sub-card{border:0;padding:0;margin:0 0 16px;background:none;box-shadow:none}.card .sub-card>h2{font-size:14px}
+.tab-off{display:none!important}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 12px}.tabs button{border:0;background:none;border-radius:0;padding:8px 14px;color:var(--mute);font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--acc);border-bottom-color:var(--acc)}
+/* Übersicht: Druckerkacheln */
+.ovg{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+.ovg .pt{border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;cursor:pointer;background:var(--soft)}
+.ovg .pt.bad{border-left-color:var(--bad)}.ovg .pt:hover{border-color:var(--acc)}
+.ovg .t{display:flex;align-items:center;gap:8px}.ovg .t b{font-size:15.5px}.ovg .tag{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:6px;padding:1px 7px;color:var(--mute)}
+.ovg .st{margin-left:auto;font-weight:700;font-size:13px;text-align:right}.ovg .st.ok{color:var(--ok)}.ovg .st.bad{color:var(--bad)}
+.ovg .ip{color:var(--mute);font:12.5px ui-monospace,monospace}.ovg .ip a{color:var(--acc);font:600 13px system-ui,sans-serif;margin-left:6px;text-decoration:none}
+.ovg .kp{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.ovg .kp div{background:rgba(0,0,0,.12);border-radius:8px;padding:7px 9px;min-width:0}
+.ovg .kp b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ovg .kp span{color:var(--mute);font-size:11.5px}
+.ovg .spark{height:24px}
+@media(max-width:600px){.ovg{grid-template-columns:1fr}.ovg .kp b{font-size:14px}}
 /* Navigation: Version unten links */
 #nav-ver{display:block;margin:10px 8px 2px;padding-top:8px;border-top:1px solid var(--line);font-size:12px;color:var(--mute);text-decoration:none}
 #nav-ver:hover{color:var(--acc)}
@@ -7063,7 +7192,7 @@ body.simple #b-con{display:none!important}
  body.pages .cat.one .cat-b>:not(.pg-hide){flex:1;display:flex;flex-direction:column}
  body.pages .cat.one pre{max-height:calc(100vh - 230px);flex:1}
  body.pages #side summary.on{background:var(--accbg);color:var(--acc)}
- body.pages #side{top:calc(var(--hh,57px) + 16px)!important;bottom:16px;max-height:none}
+ body.pages #side{max-height:none}
 }
 #side .nb{margin-left:auto;font-size:10px;font-weight:700;padding:1px 7px;border-radius:999px;text-transform:none;letter-spacing:0}#side .nb:empty{display:none}
 #side .nb.bad{background:var(--badbg);color:var(--bad)}#side .nb.warn{background:var(--warnbg);color:var(--warnink,var(--warn))}
@@ -7150,12 +7279,13 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
    <div class="pop">
     <button id="b-acc" onclick="closeMenus();openAccount()"><i data-ic="key"></i><span>Konto &amp; Passwort</span></button>
     <label class="mi"><i data-ic="globe"></i><span>Sprache</span><select id="b-lang" onchange="setLang(this.value)"></select></label>
-    <button id="b-theme" onclick="cycleTheme()" title="Darstellung: grau / dunkel / hell / automatisch"></button>
+    <label class="mi"><i data-ic="sun"></i><span>Darstellung</span><select id="b-theme" onchange="setTheme(this.value)"></select></label>
     <hr><button id="b-out" onclick="location='/logout'"><i data-ic="logout"></i><span>Abmelden</span></button>
    </div></details></div></header>
 <nav id="side" aria-label="Navigation"></nav>
 <main>
- <div class="grid2 adv" id="top-grid">
+ <section class="card adv" id="ov-card"><h2>Übersicht</h2><p class="hint">Alle eingerichteten Drucker auf einen Blick – Klick auf eine Kachel öffnet den Drucker.</p><div id="ov" class="ovg"></div></section>
+<div class="grid2 adv" id="top-grid">
   <section class="card"><h2 data-t="defaults">Standarddrucker</h2>
    <div class="row">
     <label><span data-t="labelprinter">Etikettendrucker (ZPL/SVG)</span><select id="d-label"></select></label>
@@ -7282,8 +7412,8 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
    <label class="chk"><input type="checkbox" id="tk-doctor" checked> Diagnose anhängen</label>
    <label class="chk"><input type="checkbox" id="tk-errors" checked> Letzte Druckfehler anhängen (nur Zeit, Drucker, Fehler)</label>
    <div class="btns"><button class="pri" onclick="tkSend()">Vorschau &amp; senden …</button><button onclick="tkMail()">Im E-Mail-Programm öffnen</button></div></div></section>
- <section class="card adv" id="px-card"><h2><span>Praxis</span><span class="sp"></span><button class="pri" onclick="savePraxis()">Speichern</button></h2>
-  <p class="hint">Stammdaten der Praxis für den IT-Support (ab 2.1 auch für Support-Tickets). Der Praxisname erscheint auch neben dem Logo und auf der Statusseite. Keine Patientendaten.</p>
+ <section class="card adv" id="px-card"><h2><span>Praxis</span></h2>
+  <p class="hint">Stammdaten der Praxis für den IT-Support und für Support-Tickets. Der Praxisname erscheint auch neben dem Logo und auf der Statusseite. Keine Patientendaten.</p>
   <div class="form px" style="padding:0;max-height:none">
    <div class="two"><label>Praxisname<input id="px-name" maxlength="60" placeholder="z.B. Praxis am See"></label>
     <label>Ansprechperson<input id="px-contact" maxlength="120" placeholder="z.B. Frau Muster (MPA)"></label></div>
@@ -7294,7 +7424,8 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
     <label>GLPI-Entität / Standort<span class="pair"><input id="px-glpi_entity" maxlength="120" placeholder="Entität"><input id="px-glpi_location" maxlength="120" placeholder="Standort"></span></label></div>
   </div>
   <h3 class="sub"><span>Ärztinnen und Ärzte</span><span class="sp"></span><button onclick="pxAdd()">+ Hinzufügen</button></h3>
-  <div id="px-docs"></div></section>
+  <div id="px-docs"></div>
+  <div class="savebar"><button class="pri" onclick="savePraxis()">Speichern …</button></div></section>
  <section class="card adv" id="doc-card"><h2><span data-t="diag">Diagnose</span><span class="sp"></span><button onclick="loadDoctor()" data-t="run">Prüfen</button></h2><div id="doc"><p class="empty">–</p></div></section>
  <section class="card adv" id="audit-card"><h2><span>Logs</span><span class="sp"></span>
   <span class="btns"><button class="af pri" data-c="">Alle</button><button class="af" data-c="print">Drucker</button><button class="af" data-c="admin">Admin</button></span>
@@ -7422,6 +7553,16 @@ const IC={download:'<path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20h
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
  eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
  warn:'<path d="M12 3.5l9.5 17h-19z"/><path d="M12 10v4.5M12 17.5v.3"/>'};
+Object.assign(IC,{tag:'<path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="7.5" cy="7.5" r="1.5"/>',swap:'<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
+ pin:'<path d="M12 21s-7-6-7-11a7 7 0 0114 0c0 5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',home:'<path d="M3 11l9-7 9 7v9H3z"/>',
+ queue:'<path d="M4 6h16M4 12h16M4 18h10"/>',list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/>',printer:'<path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M7 14h10v7H7z"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/>',desk:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+ pc:'<rect x="4" y="4" width="16" height="11" rx="1"/><path d="M2 19h20"/>',chart:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',bld:'<path d="M4 21V5l8-3 8 3v16M9 21v-5h6v5"/>',
+ ticket:'<path d="M4 7h16v4a2 2 0 000 4v4H4v-4a2 2 0 000-4z"/>',status:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
+ sliders:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',lock:'<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/>',
+ bell:'<path d="M6 16V11a6 6 0 0112 0v5l2 2H4z"/><path d="M10 21h4"/>',pulse:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',net:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>',
+ cert:'<rect x="4" y="3" width="16" height="13" rx="2"/><path d="M9 21l3-3 3 3v-5H9z"/>',doc:'<path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
+ save:'<path d="M12 3v12M7 10l5 5 5-5M4 19h16"/>'});
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[n]||""}</svg>`;
 function icons(root){(root||document).querySelectorAll("i[data-ic]").forEach(e=>{e.outerHTML=ic(e.dataset.ic)})}
 icons();
@@ -7450,7 +7591,10 @@ async function tabStatus(){if(!S)return;const ps=[...(S.raw||[]),...(S.system||[
  const dot=`<circle cx="${vb[0]+w-r}" cy="${vb[1]+h-r}" r="${r}" fill="${lvl==="bad"?"#dc2626":"#f59e0b"}" stroke="#fff" stroke-width="${w*.05}"/>`;
  link.href="data:image/svg+xml,"+encodeURIComponent(FAV.replace(/<\/svg>\s*$/,dot+"</svg>"))}
 const THEMES={gray:["gray","Darstellung: Grau"],dark:["moon","Darstellung: Dunkel"],light:["sun","Darstellung: Hell"],auto:["auto","Darstellung: Automatisch"]};
-function showTheme(){const t=THEMES[document.documentElement.dataset.theme]||THEMES.gray;$("b-theme").innerHTML=ic(t[0])+`<span>${esc(T(t[1]))}</span>`}
+const THEME_NAMES={gray:"Grau",dark:"Dunkel",light:"Hell",auto:"Automatisch (System)"};
+function showTheme(){const c=document.documentElement.dataset.theme||"gray";   /* Auswahlliste wie bei der Sprache */
+ $("b-theme").innerHTML=Object.keys(THEMES).map(k=>`<option value="${k}"${k===c?" selected":""}>${esc(T(THEME_NAMES[k]))}</option>`).join("")}
+function setTheme(n){if(!THEMES[n])return;document.documentElement.dataset.theme=n;try{localStorage.setItem("lp-theme",n)}catch(e){}showTheme()}
 function cycleTheme(){const k=Object.keys(THEMES),c=document.documentElement.dataset.theme||"gray",n=k[(k.indexOf(c)+1)%k.length];
  document.documentElement.dataset.theme=n;try{localStorage.setItem("lp-theme",n)}catch(e){}showTheme()}
 const fmtLen=cm=>cm==null?"–":cm>=100000?(cm/100000).toFixed(2)+" km":(cm/100).toFixed(1)+" m";
@@ -7486,7 +7630,12 @@ const _confirm=window.confirm.bind(window);window.confirm=m=>_confirm(T(m));
 function setLang(l){document.cookie=`linprint_lang=${l};path=/;max-age=31536000;SameSite=Strict${location.protocol==="https:"?";Secure":""}`;location.reload()}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const J=v=>esc(JSON.stringify(v));
-function toast(msg,ok=true){const e=$("toast");e.textContent=msg;e.style.background=ok?"#1a7f37":"#cf222e";e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",ok?4000:9000)}
+function toast(msg,ok=true){const e=$("toast");e.textContent=msg;e.style.background=ok==="warn"?"#9a6700":ok?"#1a7f37":"#cf222e";e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",ok===true?4000:9000)}
+/* Meldung nach einem Druck: grün = gedruckt, gelb = wartet, rot = Fehler (Punkt 21/25) */
+function jobToast(j){if(!j)return toast(T("Gesendet"));const lab=j.unit==="pages"||j.type==="pdf"&&!(S.raw||[]).some(p=>p.name===j.printer)?T("Dokument gedruckt"):T("Etikett gedruckt");
+ if(j.status==="queued")return toast(T("Drucker nicht erreichbar – Auftrag wartet in der Warteschlange")+" ("+j.printer+")","warn");
+ if(j.status==="error")return toast(T("Druck fehlgeschlagen")+" – "+(j.message||j.printer),false);
+ toast("✓ "+lab+" – "+j.printer)}
 async function api(p,b){const r=await fetch(p,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{});
  if(r.status===401){location="/login";throw new Error("Bitte anmelden")}
  const j=await r.json().catch(()=>({}));if(!r.ok||j.ok===false)throw new Error(j.error||r.statusText);return j}
@@ -7495,8 +7644,10 @@ function defBtns(n){return `<button onclick='setDef("label",${J(n)})'>Als Standa
  <button onclick='setDef("document",${J(n)})'>Als Standard für Dokumente</button>`}
 async function setDef(k,n){if(await cfChange("Standarddrucker",[[k==="label"?"Standard Etikett":"Standard Dokument",S.defaults[k]||"",n]]))act(()=>api("/ui/api/defaults",{[k]:n}),"Gespeichert")}
 function tags(n){const d=S.defaults;return (n===d.label?`<span class="badge on">Standard Etikett</span>`:"")+(n===d.document?`<span class="badge on">Standard Dokument</span>`:"")}
+/* Link zur Weboberfläche des Druckers (LinPrint erkennt https/Port selbst, siehe printer_web_url) */
+function webLink(name){const o=(S&&S.overview||[]).find(x=>x.name===name);return o&&o.web?`<div class="small"><a href="${esc(o.web)}" target="_blank" rel="noopener" style="color:var(--acc)" title="${esc(T("Viele Drucker nutzen ein eigenes Zertifikat – eine Warnung im Browser beim ersten Öffnen ist normal."))}">${esc(T("Druckeroberfläche"))} ↗</a></div>`:""}
 function rawRow(p){const n=J(p.name);const where=p.conn==="usb"?`USB ${esc(p.device)}`:`${esc(p.ip)}:${esc(p.port)}`;
- return `<tr><td><b>${esc(p.name)}</b>${tags(p.name)}<div class="small">${esc(p.model||"")}</div></td><td>${where}<div class="small">${p.language==="zpl"?"ZPL":"unverändert"} · ${esc(p.dpi)} dpi</div></td>
+ return `<tr><td><b>${esc(p.name)}</b>${tags(p.name)}<div class="small">${esc(p.model||"")}</div></td><td>${where}<div class="small">${p.language==="zpl"?"ZPL":"unverändert"} · ${esc(p.dpi)} dpi</div>${webLink(p.name)}</td>
  <td class="st ${esc(p.status)}">${esc(p.status_text)}</td><td class="act">${p.language==="zpl"?`<button class="pri" onclick='openZebra(${n})'>Verwalten</button>`:""}
  <button onclick='testPrint(${n},"zpl")'>Testetikett</button>
  ${more(defBtns(p.name)+`<hr><button class="del" onclick='delPrinter(${n},"raw")'>Entfernen</button>`)}</td></tr>`}
@@ -7522,7 +7673,7 @@ async function cupsPoll(){let u=null;try{u=await api("/ui/api/cups/install")}cat
  if(u){CUPSP=u;sysRender();if(u.error){CUPSP=null;$("sys").innerHTML=cupsProgHTML(u);return}
   if(u.installed&&!u.running){CUPSP={...u,pct:100,step:T("Fertig – LinPrint startet kurz neu")};sysRender();setTimeout(()=>{CUPSP=null;load()},6000);return}}
  setTimeout(cupsPoll,1500)}
-function sysRow(p){const n=J(p.name);return `<tr><td><b>${esc(p.name)}</b>${tags(p.name)}</td><td class="small">${esc(p.uri)}</td><td class="st ${esc(p.status)}">${esc(p.status_text)}</td>
+function sysRow(p){const n=J(p.name);return `<tr><td><b>${esc(p.name)}</b>${tags(p.name)}</td><td class="small">${esc(p.uri)}${webLink(p.name)}</td><td class="st ${esc(p.status)}">${esc(p.status_text)}</td>
  <td class="act"><button onclick='testPrint(${n},"pdf")'>Testseite</button> ${more(defBtns(p.name)+`<hr><button class="del" onclick='delPrinter(${n},"system")'>Entfernen</button>`)}</td></tr>`}
 function table(list,row,head){return `<div class="tw"><table><tr>${head.map(h=>`<th>${h}</th>`).join("")}<th></th></tr>${list.map(row).join("")}</table></div>`}
 /* Abmeldung bei Inaktivität: nur Klicks/Eingaben zählen, automatische Aktualisierung nicht */
@@ -7534,7 +7685,7 @@ async function stayActive(){lastPing=Date.now();try{const r=await fetch("/ui/api
 setInterval(()=>{if(!IDLE_END)return;const left=Math.round((IDLE_END-Date.now())/1000),w=$("idle-warn");
  if(left<=0){location="/login?idle=1";return}
  if(left<=60){w.hidden=false;$("idle-sec").textContent=left}else w.hidden=true},1000);
-async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object.assign({},S.i18n||{});showMode();
+async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object.assign({},S.i18n||{});showMode();try{renderOv()}catch(e){}
  if(!$("b-lang").options.length)$("b-lang").innerHTML=Object.entries(S.langs).map(([k,v])=>`<option value="${k}" title="${v}">${k.toUpperCase()}</option>`).join("");
  $("b-lang").value=S.lang;
  if(LANG!==S.lang){LANG=S.lang;setTR(L.strings);document.documentElement.lang=LANG;
@@ -7573,8 +7724,9 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  <span>Speicher</span><span>${esc(S.storage)}</span>
  <span>PDF→ZPL / SVG</span><span>${yn(S.zplconv)} / ${yn(S.svg)}</span>
  <span>Mitschnitt</span><span>${capText()}</span>
- <span>Neustart</span><span class="btns"><button onclick="restartAsk('service')">${ic("refresh")} ${esc(T("LinPrint neu starten…"))}</button>
-  <button class="del" onclick="restartAsk('device')">${esc(T("Gerät neu starten…"))}</button></span>`;
+ <span>Neustart</span><span class="btns rs-btns"><button onclick="restartAsk('service')">${ic("refresh")} ${esc(T("LinPrint neu starten…"))}</button>
+  <button class="del" onclick="restartAsk('device')">${ic("pulse")} ${esc(T("Raspberry Pi neu starten…"))}</button>
+  <span class="small">${esc(T("LinPrint = nur der Druckdienst (wenige Sekunden) · Raspberry Pi = ganzes Gerät (ca. 1 Minute)"))}</span></span>`;
  const RP=S.reprint||{};
  renderSimple();renderBrand();renderPraxis();tkFill();netzBanner();clockCheck();
  const STX={ok:"gedruckt",queued:"wartet",error:"Fehler",expired:"verworfen",deleted:"gelöscht",pending:"läuft"};
@@ -7643,25 +7795,37 @@ function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==
    return `<div><span>${esc(nm)}<span class="small"> ${esc(c.ip&&c.ip!==nm?c.ip:"")}</span></span><i style="width:${Math.max(3,100*c.labels_period/mx)}%"></i><b>${c.labels_period}</b></div>`}).join("")}</div></div>`:""}
  ${S.system.length?`<p class="meta">Dokumentdrucker: ${S.system.map(x=>esc(x.name)+" ("+esc(x.status_text)+")").join(", ")}</p>`:""}
  </div>`}
+/* Übersicht: Kachel pro Drucker mit IP, Druckeroberfläche und kleiner Statistik */
+function renderOv(){const box=$("ov");if(!box||!S)return;const cs=S.overview||[];
+ if(!cs.length){box.innerHTML=`<p class="empty">${esc(T("Noch kein Drucker eingerichtet."))} <a href="#search-card" onclick="pgShow('search-card',true);return false">${esc(T("Drucker suchen"))}</a></p>`;return}
+ box.innerHTML=cs.map(c=>{const ok=["Available","Printing"].includes(c.status),pg=c.unit==="pages",mx=Math.max(...(c.series||[0]),1);
+  const d=c.yesterday?Math.round(100*(c.today-c.yesterday)/c.yesterday):null,last=c.last?String(c.last).slice(11,16)||String(c.last):"–";
+  const link=c.web?`<a href="${esc(c.web)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="${esc(T("Viele Drucker nutzen ein eigenes Zertifikat – eine Warnung im Browser beim ersten Öffnen ist normal."))}">${esc(T("Druckeroberfläche"))} ↗</a>`:(c.conn==="usb"?"":`<span class="small">${esc(T("keine Weboberfläche"))}</span>`);
+  return `<div class="pt ${ok?"":"bad"}" onclick="pgShow('${c.type==="system"?"sys-card":"raw-card"}',true)"><div class="t"><b>${esc(c.name)}</b><span class="tag">${esc(T(c.type==="system"?"Büro · CUPS":"Etikett"))}</span>
+   <span class="st ${ok?"ok":"bad"}">● ${esc(c.status_text||c.status)}</span></div>
+   <div class="ip">${esc(c.conn==="usb"?"USB":c.host||"–")}${c.model?" · "+esc(c.model):""} ${link}</div>
+   <div class="kp"><div><b>${c.today}</b><span>${esc(T(pg?"Seiten heute":"heute"))}</span></div><div><b>${d===null?"–":(d>0?"+":"")+d+"%"}</b><span>${esc(T("zu gestern"))}</span></div>
+   <div><b>${esc(last)}</b><span>${esc(T("letzter Druck"))}</span></div><div><b class="${c.errors?"bad":""}">${c.errors}</b><span>${esc(T("Fehler heute"))}</span></div></div>
+   <div class="spark">${(c.series||[]).map(v=>`<i class="${v?"":"z"}" style="height:${v?Math.max(8,100*v/mx):4}%" title="${v}"></i>`).join("")}</div></div>`}).join("")}
 const reprintLast=n=>{const j=S.jobs.find(j=>j.printer===n&&(S.reprint||{})[j.id]!=null);if(j)reprint(j.id,n)};
 function renderSetup(){const p=S.raw[0],box=$("simple-setup");box.style.display=S.raw.length<=1?"":"none";if(S.raw.length>1)return;
- const b=(t,s,f,dis)=>`<button onclick="${f}"${dis?" disabled":""}><b>${t}</b><span>${s}</span></button>`;
+ const b=(t,s,f,i)=>`<button onclick="${f}">${ic(i||"more")}<span class="tx"><b>${t}</b><span>${s}</span></span></button>`;
  $("setup-btns").innerHTML=(p?[
-  p.language==="zpl"?b("Druckqualität &amp; Etiketten","Druckdichte, Geschwindigkeit, Etikettenart",`openZebra(${esc(JSON.stringify(p.name))})`):"",
-  b("Drucker ersetzen","Neuen oder anderen Drucker suchen","simpleSearch()"),
-  b("Drucker-Adresse ändern","Neue IP, z.B. nach Wechsel des Netzwerks","changeAddr()"),
- ]:[b("Drucker suchen","Netzwerk und USB durchsuchen","simpleSearch()"),b("Manuell hinzufügen","IP-Adresse des Druckers eingeben","openAdd({suggest:'raw'})")]).join("")+
-  b("Passwort ändern","Anmeldung an dieser Seite","openAccount()")+
-  b("Sicherung herunterladen","Für den Austausch des Geräts","backup()")+
-  b(S.update&&S.update.available?"Update auf "+esc(S.update.latest):"Updates","Neue Version installieren","openUpdate()")}
+  p.language==="zpl"?b("Druckqualität &amp; Etiketten","Druckdichte, Geschwindigkeit, Etikettenart",`openZebra(${esc(JSON.stringify(p.name))})`,"tag"):"",
+  b("Drucker ersetzen","Neuen oder anderen Drucker suchen","simpleSearch()","swap"),
+  b("Drucker-Adresse ändern","Neue IP, z.B. nach Wechsel des Netzwerks","changeAddr()","pin"),
+ ]:[b("Drucker suchen","Netzwerk und USB durchsuchen","simpleSearch()","search"),b("Manuell hinzufügen","IP-Adresse des Druckers eingeben","openAdd({suggest:'raw'})","printer")]).join("")+
+  b("Passwort ändern","Anmeldung an dieser Seite","openAccount()","key")+
+  b("Sicherung herunterladen","Für den Austausch des Geräts","backup()","save")+
+  b(S.update&&S.update.available?"Update auf "+esc(S.update.latest):"Updates","Neue Version installieren","openUpdate()","refresh")}
 function changeAddr(){const p=S.raw[0];openAdd({suggest:"raw",label:true,ip:p.ip,suggested_name:p.name,raw_port:+p.port||9100,device:p.device||""});
  $("dlg-title").textContent="Drucker-Adresse ändern: "+p.name}
 function simpleSearch(){$("simple-search").innerHTML='<p class="hint" style="margin-top:14px">Suche läuft – Netzwerk und USB …</p>';startSearch()}
 function renderSimpleSearch(){const box=$("simple-search");if(!box||!document.body.classList.contains("simple")||!D||(!D.running&&!D.finished))return;
  const z=(D.results||[]).filter(d=>d.label||d.raw_port);
  box.innerHTML=`<h4 style="margin-top:16px">${D.running?"Suche läuft …":z.length+" Etikettendrucker gefunden"}</h4>`+(z.length?`<div class="setup">${z.map(d=>{const i=RES.indexOf(d);
-  return d.configured?`<button disabled><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · bereits eingerichtet</span></button>`
-   :`<button onclick="openAdd(RES[${i}])"><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · übernehmen…</span></button>`}).join("")}</div>`
+  return d.configured?`<button disabled>${ic("printer")}<span class="tx"><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · bereits eingerichtet</span></span></button>`
+   :`<button onclick="openAdd(RES[${i}])">${ic("printer")}<span class="tx"><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · übernehmen…</span></span></button>`}).join("")}</div>`
   :(D.running?"":'<p class="hint">Kein Etikettendrucker gefunden. Ist er eingeschaltet und am Netzwerk/USB? Sonst „Manuell hinzufügen“.</p>'))}
 function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Etikettendrucker":"Übersicht";renderSetup();
  const b=S.branding||{};$("st-link").style.display=b.status_page?"":"none";
@@ -7693,8 +7857,8 @@ function whyText(j){const m=String(j.message||""),w=String(j.warning||""),x=(m+"
  return (w||m).slice(0,90)}
 function renderRecent(){const RP=S.reprint||{},jobs=(S.jobs||[]).filter(j=>JST[j.status]),mine=jobs.find(j=>j.status==="ok"&&RP[j.id]&&j.client===S.my_ip);
  $("recent").innerHTML=(mine?`<div class="mine"><button class="pri big-btn" onclick='reprint(${J(mine.id)})'>↻ Mein letztes Etikett nochmals drucken</button><span class="small">${esc(hhmm(mine.time))} · ${esc(mine.printer)}</span></div>`:"")
- +(jobs.length?table(jobs.slice(0,8),j=>{const [ic,tx,cl]=JST[j.status];return `<tr><td>${esc(hhmm(j.time))}</td><td>${esc(j.station||j.client||"–")}</td><td>${esc(j.printer)}</td>
-  <td class="st ${cl}">${ic} <span>${tx}</span>${whyText(j)?`<div class="small why" title="${esc(j.message||"")}">${esc(whyText(j))}</div>`:""}</td><td class="act">${j.status==="ok"&&RP[j.id]?`<button onclick='reprint(${J(j.id)})'>Nochmals drucken</button>`:""}</td></tr>`},["Zeit","Arbeitsplatz","Drucker","Status"])
+ +(jobs.length?`<div class="rscroll">`+table(jobs.slice(0,30),j=>{const [ic,tx,cl]=JST[j.status];return `<tr><td>${esc(hhmm(j.time))}</td><td>${esc(j.station||j.client||"–")}</td><td>${esc(j.printer)}</td>
+  <td class="st ${cl}">${ic} <span>${tx}</span>${whyText(j)?`<div class="small why" title="${esc(j.message||"")}">${esc(whyText(j))}</div>`:""}</td><td class="act">${j.status==="ok"&&RP[j.id]?`<button onclick='reprint(${J(j.id)})'>Nochmals drucken</button>`:""}</td></tr>`},["Zeit","Arbeitsplatz","Drucker","Status"])+`</div>`
  :`<p class="empty">Noch keine Druckaufträge.</p>`)
  +`<p class="hint" style="margin-top:8px">${S.reprint_minutes?`Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte. „Nochmals drucken“ ist ${S.reprint_minutes} Minuten lang möglich.`:"Nur Zeit, Arbeitsplatz und Drucker – keine Inhalte."}</p>`}
 // ---- Praxis-Stammdaten ----
@@ -7768,7 +7932,7 @@ $("audit").addEventListener("click",e=>{const tr=e.target.closest("tr.lrow");if(
  tr.insertAdjacentHTML("afterend",`<tr class="ldet"><td colspan="6">${esc(typeof d==="string"?d:JSON.stringify(d,null,2))}</td></tr>`);tr.classList.add("open")});
 document.addEventListener("click",e=>{const b=e.target.closest(".af");if(b){AUD=b.dataset.c;loadAudit().catch(x=>toast(x.message,false))}});
 // ---- Erneut drucken / Vorschau ----
-const reprint=(id,pr)=>act(async()=>{const r=await api("/ui/api/reprint",{id,printer:pr});toast("Erneut gesendet an "+r.job.printer)});
+const reprint=(id,pr)=>act(async()=>{const r=await api("/ui/api/reprint",{id,printer:pr});jobToast(r.job)});
 function showPreview(r,title){$("p-title").textContent=title;$("p-body").innerHTML=`<p class="hint">So geht es an ${esc(r.printer||"den Drucker")} (${r.dpi} dpi). Weiss = nicht gedruckt.</p><div class="prev">`+
  r.pages.map((p,i)=>`<figure><img src="data:image/png;base64,${p.png}" width="${Math.min(p.w,760)}"><figcaption>Seite ${i+1}: ${p.w}×${p.h} Punkte · ${p.mm[0]}×${p.mm[1]} mm</figcaption></figure>`).join("")+`</div>`;pdlg.showModal()}
 async function previewJob(id){try{showPreview(await api("/ui/api/preview",{job:id}),"Vorschau des Auftrags")}catch(e){toast(e.message,false)}}
@@ -7788,7 +7952,7 @@ async function restartAsk(t){let rk={};try{rk=(await api("/ui/api/update")).risk
  const dev=t==="device",li=[dev?T("Das Gerät ist etwa 1 Minute nicht erreichbar – Drucken geht in dieser Zeit nicht."):T("Der Druckdienst ist einige Sekunden nicht erreichbar.")];
  if(rk.queue)li.push("⚠ "+T("{0} wartende Aufträge gehen beim Neustart verloren.").replace("{0}",rk.queue));
  li.push(T("„Nochmals drucken“ ist danach leer")+(rk.reprint?` (${rk.reprint})`:"")+".");
- if(!await cfAskType(dev?"Gerät neu starten":"LinPrint neu starten",`<div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div>`,dev?"reboot":"restart",dev?"Gerät neu starten":"Neu starten"))return;
+ if(!await cfAskType(dev?"Raspberry Pi neu starten":"LinPrint neu starten",`<div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div>`,dev?"reboot":"restart",dev?"Raspberry Pi neu starten":"Neu starten"))return;
  try{await api("/ui/api/restart",{target:t});if(dev){toast(T("Gerät startet neu – Seite lädt automatisch neu"));setTimeout(function w(){fetch("/ui/api/state").then(x=>x.ok?location.reload():setTimeout(w,4000)).catch(()=>setTimeout(w,4000))},30000)}else waitRestart()}
  catch(e){toast(e.message,false)}}
 /* ---- Sicherheitscheck, gehärteter Modus, Zertifizierungsstelle, Browser, Überwachung ---- */
@@ -7995,16 +8159,29 @@ function renderTls(){const t=ST.tls||[];const lab={trusted:'<span class="st ok">
   <td data-label="Browser">${esc(c.browser||"–")}</td><td data-label="Status">${lab[c.state]||""}${c.reason?`<div class="small">${esc(c.reason)}</div>`:""}</td>
   <td class="small" data-label="Zuletzt">${esc((c.ok||c.fail||"").replace("T"," "))}</td></tr>`,["PC","Browser","Status","Zuletzt"]):'<p class="empty">Noch keine HTTPS-Verbindungen von anderen PCs seit dem Start des Dienstes.</p>'}
 // ---- Navigation (links, aufklappbare Gruppen) ----
-const NAV=[["Übersicht",[["top-grid","Standarddrucker & Dienst"],["q-card","Warteschlange"],["jobs-card","Letzte Druckaufträge"]]],
- ["Drucker",[["raw-card","Etikettendrucker"],["search-card","Drucker suchen"],["pv-card","Etikett prüfen"],["sys-card","Büro-/Dokumentdrucker"]]],
- ["Arbeitsplätze",[["st-card","Arbeitsplätze"],["pc-card","PCs"],["stats-card","Statistik"]]],
- ["Praxis",[["px-card","Praxis-Stammdaten"],["tk-card","Support-Ticket"]]],
- ["Einstellungen",[["fx-card","Funktionen"],["sc-card","Sicherheitscheck"],["sec-card","Sicherheit"],["al-card","Benachrichtigungen"],["rmm-card","Überwachung (RMM)"],["spg-card","Statusseite"],["net-card","Netzwerk"],["bk-card","Sicherung"],["upd-card","Update"]]],
- ["Diagnose",[["tls-card","Zertifikat & Browser"],["ca-card","Zertifikat verteilen"],["doc-card","Diagnose"],["audit-card","Logs"],["log-card","Systemlog"]]],
- ["Info",[["info-card","Info"]]]];
+/* Navigation 2.0.3: sechs Kategorien wie in Enterprise-Anwendungen, mit Symbolen */
+const NAV=[["Übersicht",[["ov-card","Übersicht","home"],["top-grid","Dienst & Standarddrucker","sliders"],["q-card","Warteschlange","queue"],["jobs-card","Letzte Drucke","list"]]],
+ ["Drucker",[["raw-card","Etikettendrucker","tag"],["sys-card","Büro-Drucker (CUPS)","printer"],["search-card","Drucker suchen","search"]]],
+ ["Arbeitsplätze",[["st-card","Arbeitsplätze","desk"],["pc-card","PCs","pc"],["stats-card","Statistik","chart"]]],
+ ["Praxis",[["px-card","Praxis-Stammdaten","bld"],["spg-card","Statusseite","status"],["tk-card","Support-Ticket","ticket"]]],
+ ["Einstellungen",[["fx-card","Funktionen","sliders"],["sec-card","Sicherheit","lock"],["al-card","Benachrichtigungen","bell"],["rmm-card","Überwachung (RMM)","pulse"],["net-card","Netzwerk","net"]]],
+ ["System",[["bk-card","Sicherung","save"],["upd-card","Update","refresh"],["tls-card","Zertifikate","cert"],["doc-card","Diagnose","pulse"],["audit-card","Logs","doc"],["info-card","Info","info"]]]];
+/* Bereiche zusammenlegen (Sicherheit + Check, Zertifikate + Verteilen, Logs + Systemlog), „Etikett prüfen“ entfällt */
+function layoutInit(){const sub=(id,into,first)=>{const a=$(id),b=$(into);if(!a||!b)return;a.classList.add("sub-card");a.classList.remove("adv");
+  first?b.insertBefore(a,b.querySelector(":scope>h2")?b.querySelector(":scope>h2").nextSibling:b.firstChild):b.appendChild(a)};
+ sub("sc-card","sec-card",true);sub("ca-card","tls-card",false);
+ const pv=$("pv-card");if(pv)pv.style.display="none";
+ const au=$("audit-card"),lg=$("log-card");if(au&&lg){const h=au.querySelector("h2");
+  const tb=document.createElement("div");tb.className="tabs";tb.innerHTML=`<button class="on" data-tab="a">${esc(T("Aktivität"))}</button><button data-tab="s">${esc(T("Systemlog"))}</button>`;
+  [...au.children].forEach(c=>{if(c!==h)c.classList.add("tab-a")});h.classList.add("tab-a-h");h.after(tb);
+  lg.classList.add("sub-card","tab-s","tab-off");lg.classList.remove("adv");au.appendChild(lg);
+  tb.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;tb.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===t));const sys=t.dataset.tab==="s";
+   au.querySelectorAll(".tab-a").forEach(x=>x.classList.toggle("tab-off",sys));lg.classList.toggle("tab-off",!sys);h.querySelector(".btns")&&(h.querySelector(".btns").style.visibility=sys?"hidden":"");
+   if(sys)loadLogs()})}}
+layoutInit();
 function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
- $("side").innerHTML=NAV.map(([g,items],i)=>`<details data-g="${i}"${closed.includes(i)?"":" open"}><summary>${esc(g)}</summary>${items.map(([id,l])=>`<a href="#${id}" data-id="${id}">${esc(l)}</a>`).join("")}</details>`).join("");
- $("side").addEventListener("toggle",()=>{const c=[...$("side").querySelectorAll("details")].filter(d=>!d.open).map(d=>+d.dataset.g);try{localStorage.setItem("lp-nav",JSON.stringify(c))}catch(e){}},true);
+ $("side").innerHTML=NAV.map(([g,items],i)=>`<details data-g="${i}"${closed.includes(i)?"":" open"}><summary>${esc(g)}</summary>${items.map(([id,l,icn])=>`<a href="#${id}" data-id="${id}">${ic(icn||"more")}<span>${esc(T(l))}</span></a>`).join("")}</details>`).join("");
+ $("side").addEventListener("toggle",e=>{if(NAV_FIT)return;const c=[...$("side").querySelectorAll("details")].filter(d=>!d.open).map(d=>+d.dataset.g);try{localStorage.setItem("lp-nav",JSON.stringify(c))}catch(e){}},true);
  $("side").addEventListener("click",e=>{const a=e.target.closest("a");if(!a)return;e.preventDefault();const el=$(a.dataset.id);if(el){catOpenFor(el);window.scrollTo({top:el.getBoundingClientRect().top+scrollY-12,behavior:"smooth"})}});
  const obs=new IntersectionObserver(es=>{es.forEach(x=>{if(x.isIntersecting){$("side").querySelectorAll("a").forEach(a=>a.classList.toggle("on",a.dataset.id===x.target.id))}})},{rootMargin:"-10% 0px -75% 0px"});
  NAV.forEach(([,items])=>items.forEach(([id])=>{const el=$(id);if(el)obs.observe(el)}));
@@ -8012,6 +8189,16 @@ function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-
   $("side").querySelectorAll("a").forEach(a=>{const el=$(a.dataset.id);a.classList.toggle("off",!el||(getComputedStyle(el).display==="none"&&!el.classList.contains("pg-hide")))})};
  addEventListener("scroll",place,{passive:true});addEventListener("resize",place);setInterval(place,2000);place()}
 navInit();
+/* Punkt 9: kein Scrollbalken in der Navigation – passt sie nicht ins Fenster, bleiben nur die aktive und die zuletzt geöffnete Kategorie offen */
+let NAV_FIT=false,NAV_LAST=null;
+function navFit(){const sd=$("side");if(!sd||getComputedStyle(sd).display==="none")return;NAV_FIT=true;
+ let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
+ const ds=[...sd.querySelectorAll("details")];ds.forEach(d=>d.open=!closed.includes(+d.dataset.g));
+ if(sd.scrollHeight>sd.clientHeight+1){const act=sd.querySelector("a.on,summary.on"),ag=act?act.closest("details"):null;
+  ds.forEach(d=>{if(d!==ag&&d!==NAV_LAST&&sd.scrollHeight>sd.clientHeight+1)d.open=false})}
+ setTimeout(()=>NAV_FIT=false,0)}
+$("side").addEventListener("click",e=>{const d=e.target.closest("details");if(d&&e.target.closest(".chv,summary"))NAV_LAST=d;setTimeout(navFit,0)},true);
+addEventListener("resize",()=>{clearTimeout(navFit.t);navFit.t=setTimeout(navFit,150)});setTimeout(navFit,300);
 /* Hauptseite in Kategorien (auf-/zuklappbar, Zustand pro Browser gespeichert) */
 const CAT_DEFAULT_OPEN=[0,1];
 function catState(){try{const v=JSON.parse(localStorage.getItem("lp-cat")||"null");if(Array.isArray(v))return v}catch(e){}return CAT_DEFAULT_OPEN}
@@ -8038,7 +8225,7 @@ function catInfo(){if(!S)return;const set=(i,t,cl)=>{const e=$("cat-i-"+i);if(e)
  set(0,S.queue&&S.queue.length?`${S.queue.length} ${T("wartend")}`:"",S.queue&&S.queue.length?"warn":"");
  const st=(S.stations||[]).length;set(2,st?`${st} ${T("Arbeitsplätze")}`:"","");
  const px=S.praxis||{};set(3,px.name||"","");
- set(4,S.update&&S.update.available?`${T("Update")} ${S.update.latest}`:"",S.update&&S.update.available?"warn":"")}
+ set(5,S.update&&S.update.available?`${T("Update")} ${S.update.latest}`:"",S.update&&S.update.available?"warn":"")}
 catInit();
 async function odo(n,w){const txt=w==="head"?"Druckkopf-Zähler auf 0 setzen? (nur nach dem Einbau eines neuen Druckkopfs)":"Zähler „seit Reinigung“ auf 0 setzen?";
  if(!await cfAsk("Zähler zurücksetzen",txt,"Auf 0 setzen",true))return;try{await api("/ui/api/odometer",{name:n,reset:w});toast("Zähler zurückgesetzt");loadStats()}catch(e){toast(e.message,false)}}
@@ -8137,7 +8324,7 @@ function delPrinter(n,type){const li=[],q=(S.queue||[]).filter(x=>x.printer===n)
  li.push(T("Der Drucker selbst wird nicht verändert – er kann jederzeit wieder hinzugefügt werden."));
  cfAsk("Drucker entfernen",`<p><b>${esc(n)}</b></p><div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div>`,"Entfernen",true,true)
  .then(o=>o&&act(()=>api(type==="system"?"/ui/api/cups/delete":"/ui/api/printers/delete",{name:n}),"Entfernt"))}
-const testPrint=(n,k)=>act(async()=>{const r=await api("/ui/api/test",{printer:n,type:k,label:k!=="zpl"&&n===S.defaults.label});toast("Gesendet: "+r.job.message)});
+const testPrint=(n,k)=>act(async()=>{const r=await api("/ui/api/test",{printer:n,type:k,label:k!=="zpl"&&n===S.defaults.label});jobToast(r.job)});
 // ---- Mitschnitt ----
 function capText(){const u=S.capture_until*1000;return u>Date.now()?`<b style="color:#d9480f">aktiv</b> bis ${new Date(u).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"})} <button onclick="setCapture(0)">Stoppen</button>`
  :`aus <button onclick="setCapture(60)" title="Protokolliert alle Anfragen an die Druck-API (ohne Patientendaten)">60 Min. starten</button>`}
@@ -8224,7 +8411,7 @@ $("b-mode").addEventListener("click",e=>{const b=e.target.closest("button");if(b
 function pgOn(){return !SMALL()&&!document.body.classList.contains("simple")}
 /* Inhalte der einzelnen Bereiche bei Bedarf laden (auch ohne Seitenmodus, z.B. auf dem Handy) */
 function pgLoad(id,g){if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||(NAV[g]&&NAV[g][0]==="Info"&&!id))loadInfo();if(id==="net-card")loadNet();
- if(["sc-card","rmm-card","ca-card","tls-card","sec-card"].includes(id)||(!id&&NAV[g]&&["Einstellungen","Diagnose"].includes(NAV[g][0])))loadSec();if(id==="pc-card"||(NAV[g]&&NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
+ if(["sc-card","rmm-card","ca-card","tls-card","sec-card"].includes(id)||(!id&&NAV[g]&&["Einstellungen","System"].includes(NAV[g][0])))loadSec();if(id==="pc-card"||(NAV[g]&&NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
 let PG_CUR=null;
 function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn());if(!pgOn()){PG_CUR=null;if(push&&sel&&$(sel)){catOpenFor($(sel));$(sel).scrollIntoView({behavior:"smooth"});pgLoad(sel,-1)}return}
  let g=0,id=null;if(sel&&/^g\d+$/.test(sel)){g=+sel.slice(1)}else if(sel&&$(sel)){id=sel;const it=NAV.findIndex(([,items])=>items.some(x=>x[0]===sel));g=it<0?0:it}
@@ -8238,7 +8425,7 @@ function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn(
  const h="#"+(id||"g"+g);if(push&&location.hash!==h)history.pushState(null,"",h);
  try{localStorage.setItem("lp-page",id||"g"+g)}catch(e){}
  const key=id||"g"+g;if(key===PG_CUR&&!push)return;   /* gleiche Seite (z.B. automatische Aktualisierung): Scrollposition bleibt */
- PG_CUR=key;window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;pgLoad(id,g)}
+ PG_CUR=key;if(typeof navFit==="function")setTimeout(navFit,0);window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;pgLoad(id,g)}
 $("side").addEventListener("click",e=>{const sm=e.target.closest("summary"),a=e.target.closest("a");
  if(a&&a.id==="nav-ver"){e.preventDefault();e.stopImmediatePropagation();return pgShow("info-card",true)}
  if(!pgOn())return;
@@ -9355,6 +9542,12 @@ def internal_call(cfg, path, data=None):
     raise PrintError(f"Der LinPrint-Dienst ist nicht erreichbar ({last}) – läuft er? sudo systemctl start linprint")
 
 
+def _stc(p):
+    """Zustand eines Druckers in Farbe: grün bereit, gelb Warnung, rot Störung (ohne Farbe als Text)."""
+    c = {"Available": "32", "Printing": "32", "Warning": "33"}.get(p.get("status"), "31")
+    return color(c, p.get("status_text") or p.get("status") or "")
+
+
 def status_lines(cfg, summary):
     L = []
 
@@ -9366,13 +9559,21 @@ def status_lines(cfg, summary):
         ps = summary.get("printers", [])
         if not ps:
             row("warn", "Drucker", "noch keiner eingerichtet – linprint discover -i")
-        for i, p in enumerate(ps[:6]):
-            lvl = {"Available": "ok", "Warning": "warn", "Printing": "ok"}.get(p["status"], "error")
-            tags = " ".join(t for t, on in (("Etikett", p["name"] == summary.get("label")),
-                                            ("Dokument", p["name"] == summary.get("document"))) if on)
-            row(lvl, "Drucker" if i == 0 else "", f"{p['name']:<20} {p['status_text']:<22}" + color("2", tags))
-        if len(ps) > 6:
-            row("ok", "", color("2", f"… und {len(ps) - 6} weitere (linprint printers)"))
+        lv = lambda p: {"Available": "ok", "Warning": "warn", "Printing": "ok"}.get(p["status"], "error")
+        if len(ps) == 1:      # ein Drucker: wie bisher eine Zeile mit Punkt
+            p = ps[0]
+            row(lv(p), "Drucker", f"{p['name']:<20} {_stc(p)}")
+        elif ps:              # mehrere: ein Punkt für die Gesamtlage, Drucker mit Pfeil, getrennt nach Art
+            bad = sum(1 for p in ps if lv(p) == "error")
+            row("error" if bad == len(ps) else "warn" if bad else "ok", "Drucker",
+                f"{len(ps) - bad} bereit" + (f" · {bad} gestört" if bad else ""))
+            w = min(30, max(len(p["name"]) for p in ps))
+            for kind, lab in (("raw", "Etikett"), ("system", "Büro (CUPS)")):
+                grp = [p for p in ps if (p.get("type") == "system") == (kind == "system")]
+                for i, p in enumerate(grp[:8]):
+                    L.append(f"    {color('2', f'{lab if i == 0 else "":<13}')} → {p['name'][:30]:<{w}}  {_stc(p)}")
+                if len(grp) > 8:
+                    L.append(color("2", f"                    … und {len(grp) - 8} weitere (linprint printers)"))
         q = summary.get("queue", 0)
         row("warn" if q else "ok", "Warteschlange",
             (f"{q} Auftrag/Aufträge warten – linprint queue" if q else "leer") +
