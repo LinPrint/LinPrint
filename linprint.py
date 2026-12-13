@@ -62,7 +62,7 @@ from email.policy import HTTP as HTTP_POLICY
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "2.0.2"
+VERSION = "2.0.3"
 APP = "linprint"
 NAME = "LinPrint"
 AUTHOR = "Adrian Meier"
@@ -238,7 +238,7 @@ DEFAULTS = {
                "smtp_user": "", "smtp_password": "", "smtp_starttls": "true", "after_minutes": "10", "on_start": "true"},
     "general": {"rootdir": "", "UI_LANGUAGE": "de", "cli_banner": "true", "default_view": "auto",
                 "site_name": "", "logo_type": "", "status_page": "true", "status_actions": "false",
-                "ui_theme": "gray", "config_version": "2"},
+                "ui_theme": "gray", "config_version": "3"},
     "status": {"support_name": "", "support_phone": "", "support_email": "", "support_hours": "",
                "remote_label": "Fernwartung starten", "remote_url": "", "notice_text": "", "notice_until": "", "notice_enabled": "false",
                "show_author": "true"},
@@ -379,6 +379,13 @@ def find_root():
     return DEFAULT_ROOT if os.path.isdir(DEFAULT_ROOT) else here
 
 
+def _int(v, d=0):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return d
+
+
 class Config:
     def __init__(self, root):
         self.root = os.path.abspath(root)
@@ -412,13 +419,6 @@ class Config:
                 raw.read(self.ini_path, encoding="utf-8")
             except configparser.Error:
                 raw = None
-            if raw is not None:   # Überwachung: Schalter an, wenn der Agent schon installiert ist (nur einmal)
-                for k in ("ninjaone", "action1", "checkmk"):
-                    if not raw.has_option("rmm", k) and rmm_agent_present(k):
-                        cp.set("rmm", k, "true")
-                        self.migrated.append(f"rmm.{k}=true (Agent gefunden)")
-                if not raw.has_option("general", "config_version") and not raw.has_option("rmm", "kuma"):
-                    cp.set("rmm", "kuma", "true")   # bisher war /health immer erreichbar
             if raw is not None and not raw.has_option("general", "config_version"):
                 # Installation von vor 2.0.2: geänderte Standardwerte nicht stillschweigend übernehmen
                 for (sec, key), val in LEGACY_DEFAULTS.items():
@@ -434,6 +434,13 @@ class Config:
                     if use:
                         self.migrated.append("cups.enabled=true (CUPS war schon installiert)")
                 cp.set("general", "config_version", "2")
+            if raw is not None and _int(raw.get("general", "config_version", fallback="0")) < 3:
+                # 2.0.3: alle Überwachungs-Schalter standardmässig aus – nichts geht ohne bewusstes Einschalten nach aussen
+                for k in ("ninjaone", "action1", "checkmk", "kuma"):
+                    if cp.get("rmm", k, fallback="false") == "true":
+                        cp.set("rmm", k, "false")
+                        self.migrated.append(f"rmm.{k}=false (2.0.3: Überwachung standardmässig aus – bei Bedarf wieder einschalten)")
+                cp.set("general", "config_version", "3")
         if not cp.get("general", "rootdir"):
             cp.set("general", "rootdir", self.root)
         with self.lock:
@@ -1386,11 +1393,12 @@ def _pdf_pages(data):
 def count_unit(cfg, printer, kind):
     """Etiketten oder Seiten? Eigene Etikettendrucker, ZPL/RAW und der Standard-Etikettendrucker zählen Etiketten,
     alles andere (Büro-/Dokumentdrucker über CUPS) Seiten."""
-    if kind in ("zpl", "raw") or printer == cfg.get("printers", "label"):
-        return "labels"
-    if any(p["name"] == printer for p in cfg.manual_printers()):
-        return "labels"
-    return "pages"
+    mp = next((p for p in cfg.manual_printers() if p["name"] == printer), None)
+    if mp is None:                                   # CUPS-/Büro-Drucker → immer Seiten
+        return "labels" if kind == "zpl" else "pages"
+    if (mp.get("language") or "zpl") != "zpl" and kind == "pdf":   # direkter Drucker ohne ZPL (z.B. Büro-Drucker an 9100)
+        return "pages"
+    return "labels"
 
 
 def _deliver(cfg, printer, data, kind, copies, title):
@@ -2452,6 +2460,7 @@ def health(cfg):
 PCS_LOCK = threading.Lock()
 _PC_SEEN = {}          # IP → letzte Erkennung (Zeit), damit Auflösungen nicht bei jedem Druck laufen
 _PC_POOL = concurrent.futures.ThreadPoolExecutor(2, thread_name_prefix="pc")
+PC_ERR = {}   # letzter Fehler der PC-Erfassung (für Diagnose)
 
 
 def pcs_path(cfg):
@@ -2630,8 +2639,15 @@ def note_pc(cfg, ip, agent="", url_id="", printed=True):
                 p["prints"] = int(p.get("prints", 0)) + 1
             save_pcs(cfg, pcs)
         _PC_SEEN[(ip, url_id)] = now
+
+    def safe():
+        try:
+            work()
+        except Exception as e:      # z.B. pcs.json nicht schreibbar – sichtbar im Log statt still verloren
+            log.warning("PC-Erfassung fehlgeschlagen (%s): %s", ip, e)
+            PC_ERR.update(when=time.time(), error=str(e)[:200])
     try:
-        _PC_POOL.submit(work)
+        _PC_POOL.submit(safe)
     except RuntimeError:
         pass
 
@@ -2748,7 +2764,7 @@ def send_ticket(cfg, data, user="-"):
 def cmd_ticket(cfg, args):
     data = {"subject": args.subject, "text": args.text or (sys.stdin.read() if not sys.stdin.isatty() else ""),
             "urgency": args.urgency, "with_info": True, "with_doctor": args.diagnose, "with_errors": True,
-            "author": getpass.getuser()}
+            "author": actor()}
     try:
         t = build_ticket(cfg, data)
     except ValueError as e:
@@ -2760,7 +2776,7 @@ def cmd_ticket(cfg, args):
     if not args.yes and not ask_confirm("\n  Ticket senden?"):
         raise SystemExit("Nicht gesendet.")
     try:
-        send_ticket(cfg, data, getpass.getuser())
+        send_ticket(cfg, data, actor())
     except (PrintError, OSError) as e:
         raise SystemExit(f"Senden fehlgeschlagen: {e}")
     ok(f"Ticket gesendet an {t['to']}")
@@ -2781,13 +2797,13 @@ def cmd_pc(cfg, args):
                     f"{', '.join(p.get('via', [])) or '–':<20}{p.get('prints', 0):>7}  {p['station_effective'] or '–'}")
             print(color("2", line + "  (ignoriert)") if p.get("ignored") else line)
         return
-    need_root(f"pc {a}")
+    need_root(f"pc {a}", console=True)
     if not args.pc:
         raise SystemExit(f"Aufruf: linprint pc {a} PC   (PC = Name, Rechnername, IP oder MAC – Liste: linprint pc)")
     if a == "rename" and args.value is None:
         raise SystemExit(f"Aufruf: linprint pc {a} PC " + ("NAME" if a == "rename" else "ARBEITSPLATZ"))
     p = pc_action(cfg, a, args.pc, args.value or "")
-    log_audit(cfg, getpass.getuser(), "ADMIN", "PC_" + a.upper(), {"pc": p["id"], "value": args.value or "", "via": "shell"})
+    log_audit(cfg, actor(), "ADMIN", "PC_" + a.upper(), {"pc": p["id"], "value": args.value or "", "via": "shell"})
     ok({"rename": f"Name vergeben: {p.get('name')}", "assign": f"Arbeitsplatz: {p.get('station') or '–'}",
         "ignore": "wird ignoriert", "unignore": "wird wieder erfasst", "remove": "entfernt"}[a])
 
@@ -3079,7 +3095,7 @@ def cmd_security(cfg, args):
         cfg.set("security", "dhcp_ack", "true")
         cfg.save()
         ok("DHCP-Hinweis wird nicht mehr angezeigt")
-    log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"security": a, "via": "shell"})
+    log_audit(cfg, actor(), "ADMIN", "SETTINGS_CHANGED", {"security": a, "via": "shell"})
     if service_state()[1] == "active":
         systemctl("restart", "linprint")
 
@@ -5476,6 +5492,13 @@ def doctor(cfg):
     for k in ("document", "label"):
         v = cfg.get("printers", k)
         add("ok" if v else ("warn" if k == "label" else "ok"), {"label": "Standard Etikett", "document": "Standard Dokument"}[k], v or "nicht gesetzt")
+    if cfg.getbool("features", "pc_capture"):
+        if PC_ERR and time.time() - PC_ERR.get("when", 0) < 86400:
+            add("warn", "PC-Erfassung", f"Fehler: {PC_ERR.get('error')} → sudo linprint fix-permissions")
+        elif os.path.exists(cfg.config_dir) and not os.access(cfg.config_dir, os.W_OK):
+            add("warn", "PC-Erfassung", f"{cfg.config_dir} nicht beschreibbar → sudo linprint fix-permissions")
+        else:
+            add("ok", "PC-Erfassung", f"{len(load_pcs(cfg))} PC(s) erfasst")
     return res
 
 
@@ -6022,6 +6045,10 @@ class WebHandler(BaseHandler):
     def login_enabled(self):
         return self.cfg.getbool("security", "web_login")
 
+    def note_web_pc(self):
+        """Testdruck/Nochmals drucken aus der Weboberfläche: auch dieser PC erscheint unter „PCs“."""
+        note_pc(self.cfg, self.client_ip, self.headers.get("User-Agent", ""))
+
     def session_token(self):
         for part in self.headers.get("Cookie", "").split(";"):
             k, _, v = part.strip().partition("=")
@@ -6546,7 +6573,9 @@ class WebHandler(BaseHandler):
         elif path == "/ui/api/queue":
             result["message"] = queue_action(self.cfg, data)
         elif path == "/ui/api/reprint":
-            result["job"] = reprint_job(self.cfg, str(data.get("id", "")), data.get("printer") or None, source="webui", user=user)
+            self.note_web_pc()
+            result["job"] = reprint_job(self.cfg, str(data.get("id", "")), data.get("printer") or None, source="webui",
+                                        client_ip=self.client_ip, user=user)
         elif path == "/ui/api/preview":
             if data.get("job"):
                 it = REPRINT.get(str(data["job"]))
@@ -6565,7 +6594,7 @@ class WebHandler(BaseHandler):
             blob = base64.b64decode(str(data.get("data", "")), validate=True)
             result["job"] = print_document(self.cfg, blob, kind=data.get("kind") or None, printer=data.get("printer") or None,
                                            copies=data.get("copies", 1), title=str(data.get("title") or "")[:80], source="webui",
-                                           user=user)
+                                           client_ip=self.client_ip, user=user)
         elif path == "/ui/api/security":
             if "api_allow" in data:
                 self.cfg.set("security", "api_allow", validate_allowlist(str(data.get("api_allow", ""))))
@@ -6706,7 +6735,9 @@ class WebHandler(BaseHandler):
                 doc = make_test_pdf(["LinPrint Testdruck", f"Drucker: {printer}", f"Host: {socket.gethostname()}",
                                      f"Zeit: {datetime.datetime.now():%d.%m.%Y %H:%M:%S}"],
                                     size=(158, 90) if data.get("label") else (595, 842))
-            result["job"] = print_document(self.cfg, doc, kind=kind, printer=printer, source="webui", user=user)
+            self.note_web_pc()
+            result["job"] = print_document(self.cfg, doc, kind=kind, printer=printer, source="webui",
+                                           client_ip=self.client_ip, user=user)
         else:
             return self.send_json({"ok": False, "error": "not found"}, 404)
         self.send_json({"ok": True, **result})
@@ -7094,7 +7125,8 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
 #con .in{display:flex;align-items:center;gap:8px;padding:8px 16px 12px;font:13px ui-monospace,Menlo,Consolas,monospace;background:#14171b}
 #con .in .p{color:#4fd1bf;white-space:nowrap}#con .in input{flex:1;background:transparent;border:0;color:#e8ebf0;font:inherit;padding:2px 0;outline:none}
 #con-auth{padding:18px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:#d6dde6;font-size:13px}
-#con-auth input{background:#0f1318;color:#e8ebf0;border:1px solid #4a525d}
+#con-auth input{background:#0f1318;color:#e8ebf0;border:1px solid #4a525d} @media(max-width:700px){#con .hd .m{display:none}#con .hd b{white-space:nowrap}#con-out{font-size:11px}} #con-err{flex-basis:100%;color:#ff7b72;font-weight:600;min-height:1.2em}#con-err:empty{display:none}
+#con-out .logo.sm{font-size:9px;line-height:1.15}#con-out .logo{overflow:hidden;max-width:100%}
 .logbox{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:8px}
 .logbox table{margin:0}.logbox thead th{position:sticky;top:0;background:var(--card);z-index:1}
 .logbox tr.lrow{cursor:pointer}.logbox tr.lrow:hover td{background:var(--soft)}
@@ -7305,8 +7337,8 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
 <dialog id="cf-dlg" class="cf"></dialog>
 <div id="con"><div class="hd"><span style="font:700 13px ui-monospace,monospace;color:#4fd1bf">&gt;_</span><b>LinPrint-Konsole</b><span class="st">● verbunden</span><span class="m">schliesst nach 10 Min. ohne Eingabe</span><span class="sp"></span>
  <button title="Minimieren" onclick="$('con').classList.toggle('min');$('con').classList.remove('max')">▁</button><button title="Maximieren" onclick="$('con').classList.toggle('max');$('con').classList.remove('min')">▢</button><button title="Ausblenden (mit exit beenden)" onclick="conToggle()">×</button></div>
- <div id="con-auth"><span>Passwort zum Öffnen der Konsole:</span><input type="password" id="con-pw" autocomplete="current-password"><button class="pri" onclick="conOpen($('con-pw').value)">Öffnen</button></div>
- <pre id="con-out"></pre><div class="in" id="con-in-row"><span class="p" id="con-p"></span><input id="con-in" autocomplete="off" spellcheck="false" aria-label="Befehl"></div></div>
+ <div id="con-auth"><span>Passwort zum Öffnen der Konsole:</span><input type="password" id="con-pw" autocomplete="current-password"><button class="pri" onclick="conOpen($('con-pw').value)">Öffnen</button><div id="con-err" role="alert"></div></div>
+ <pre id="con-out"></pre><div class="in" id="con-in-row"><span class="p" id="con-p"></span><input id="con-in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="Befehl"></div></div>
 <footer>LinPrint <span id="ver"></span> · by Adrian Meier</footer>
 
 <dialog id="dlg"><form method="dialog" onsubmit="return false">
@@ -7604,8 +7636,8 @@ function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==
   ${zpl&&/Pausiert/.test(p.status_text||"")?`<button onclick='simpleAct(${n},"resume")'>Fortsetzen</button>`:""}
   ${S.jobs.find(j=>j.printer===p.name&&(S.reprint||{})[j.id]!=null)?`<button onclick='reprintLast(${n})'>Letztes Etikett nochmals</button>`:""}
   <button class="del ghost" onclick='delPrinter(${n},"raw")'>${esc(T("Drucker entfernen"))}</button></div>
- <div class="kpis"><div class="kpi"><div class="l">Heute gedruckt</div><div class="v">${o.today}</div><div class="s">Etiketten · 7 Tage: ${o.week}</div></div>
-  <div class="kpi"><div class="l">Letzter Druck</div><div class="v">${L?t(L.time):"–"}</div><div class="s">${L?esc(day(L.time)+(who?" · "+who:"")):"noch keiner"}</div></div>
+ <div class="kpis"><div class="kpi"><div class="l">Heute gedruckt</div><div class="v">${o.today}</div><div class="s">Etiketten auf ${esc(p.name)} · 7 Tage: ${o.week}</div></div>
+  <div class="kpi"><div class="l">Letzter Druck</div><div class="v">${L?t(L.time):"–"}</div><div class="s">${L?esc(day(L.time)+(who?" · "+who:"")):esc(T("noch keiner auf {0}").replace("{0}",p.name))}</div></div>
   <div class="kpi"><div class="l">Warteschlange</div><div class="v">${q?q+" warten":"leer"}</div><div class="s">${q?"werden automatisch gedruckt":"alles gedruckt"}</div></div></div>
  ${o.clients.length?`<div><h4>Wer druckt heute</h4><div class="who" style="margin-top:8px">${o.clients.map(c=>{const nm=c.station||(c.host||"").split(".")[0]||c.ip||c.key;
    return `<div><span>${esc(nm)}<span class="small"> ${esc(c.ip&&c.ip!==nm?c.ip:"")}</span></span><i style="width:${Math.max(3,100*c.labels_period/mx)}%"></i><b>${c.labels_period}</b></div>`}).join("")}</div></div>`:""}
@@ -7924,15 +7956,18 @@ async function loadStats(){const sel=$("st-printer"),pr=sel.value||"",days=$("st
 function renderStats(){if(!ST)return;if(SV==="client")return renderClients();
  const rows=ST.printers.filter(p=>p.total||ST.odometer[p.name]);
  if(!rows.length){$("stats").innerHTML='<p class="empty">Noch keine Etiketten gedruckt.</p>';$("st-act").innerHTML="";return}
- $("stats").innerHTML=table(rows,p=>{const mx=Math.max(...p.series,1),o=ST.odometer[p.name];
+ const rowFn=(p,zebra)=>{const mx=Math.max(...p.series,1),o=ST.odometer[p.name];
   const sp=`<div class="spark" title="letzte 14 Tage">${p.series.map((v,i)=>`<i class="${v?"":"z"}" style="height:${v?Math.max(8,100*v/mx):4}%" title="${v}"></i>`).join("")}</div>`;
   let head='<span class="small">–</span>';if(o){const km=(o.head_new_cm||0)/100000,w=ST.head_warn_km,pc=w?Math.min(100,100*km/w):0;
    head=`Druckkopf: <b>${fmtLen(o.head_new_cm)}</b><div class="small">seit Reinigung ${fmtLen(o.head_clean_cm)} · gesamt ${fmtLen(o.total_cm)}${o.labels!=null?" · "+o.labels+" Etiketten":""}</div>
    ${w?`<div class="meter" title="${km.toFixed(1)} von ${w} km"><div class="${pc>=100?"b":pc>=85?"w":""}" style="width:${pc}%"></div></div>`:""}
    <div class="acts" style="margin-top:4px"><button onclick='odo(${J(p.name)},"clean")'>Reinigung erfasst</button><button onclick='odo(${J(p.name)},"head")'>Neuer Druckkopf</button></div>`}
   const ends=ST.clients.filter(c=>c.printers[p.name]).length;
-  return `<tr><td data-label="Drucker"><b>${esc(p.name)}</b> <span class="tag">${esc(T(p.unit==="pages"?"Seiten":"Etiketten"))}</span>${ends?`<div class="small"><a href="#" onclick='return byPrinter(${J(p.name)})'>${ends} Arbeitsplätze/PCs →</a></div>`:""}</td><td class="num" data-label="Heute">${p.today}</td><td class="num" data-label="7 Tage">${p.week}</td><td class="num" data-label="30 Tage">${p.month}</td><td class="num" data-label="Gesamt">${p.total}</td><td>${sp}</td><td>${head}</td></tr>`},
-  ["Drucker","Heute","7 Tage","30 Tage","Gesamt","Verlauf","Zähler (Zebra)"]);
+  return `<tr><td data-label="Drucker"><b>${esc(p.name)}</b> <span class="tag">${esc(T(p.unit==="pages"?"Seiten":"Etiketten"))}</span>${ends?`<div class="small"><a href="#" onclick='return byPrinter(${J(p.name)})'>${ends} Arbeitsplätze/PCs →</a></div>`:""}</td><td class="num" data-label="Heute">${p.today}</td><td class="num" data-label="7 Tage">${p.week}</td><td class="num" data-label="30 Tage">${p.month}</td><td class="num" data-label="Gesamt">${p.total}</td><td>${sp}</td>${zebra?`<td>${head}</td>`:""}</tr>`};
+ /* Etiketten (mit Zebra-Zähler) und Büro-Drucker (Seiten) getrennt – Seiten haben keinen Druckkopf-Zähler */
+ const rl=rows.filter(p=>p.unit!=="pages"),rp=rows.filter(p=>p.unit==="pages");
+ $("stats").innerHTML=(rl.length?`<h4>${esc(T("Etikettendrucker"))}</h4>`+table(rl,p=>rowFn(p,true),["Drucker","Heute","7 Tage","30 Tage","Gesamt","Verlauf","Zähler (Zebra)"]):"")+
+  (rp.length?`<h4 style="margin-top:16px">${esc(T("Büro-/Dokumentdrucker (Seiten)"))}</h4>`+table(rp,p=>rowFn(p,false),["Drucker","Heute","7 Tage","30 Tage","Gesamt","Verlauf"]):"");
  const h=(ST.activity||{}).hours||[],mx=Math.max(...h,1);
  $("st-act").innerHTML=h.some(v=>v)?`<h4 style="margin-top:14px">Stosszeiten (Etiketten pro Stunde, 30 Tage)</h4>
   <div class="hours">${h.map((v,i)=>`<i class="${v?"":"z"}" style="height:${v?Math.max(6,100*v/mx):3}%" title="${i}–${i+1} Uhr: ${v}"></i>`).join("")}</div>
@@ -8187,7 +8222,11 @@ const SMALL=()=>!matchMedia("(min-width:1200px)").matches;
 $("b-mode").addEventListener("click",e=>{const b=e.target.closest("button");if(b&&!b.classList.contains("on"))toggleMode()});
 /* ---- Seitenmodus (Desktop): links gewählt = rechts angezeigt (Variante A) ---- */
 function pgOn(){return !SMALL()&&!document.body.classList.contains("simple")}
-function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn());if(!pgOn()){if(push&&sel&&$(sel)){catOpenFor($(sel));$(sel).scrollIntoView({behavior:"smooth"})}return}
+/* Inhalte der einzelnen Bereiche bei Bedarf laden (auch ohne Seitenmodus, z.B. auf dem Handy) */
+function pgLoad(id,g){if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||(NAV[g]&&NAV[g][0]==="Info"&&!id))loadInfo();if(id==="net-card")loadNet();
+ if(["sc-card","rmm-card","ca-card","tls-card","sec-card"].includes(id)||(!id&&NAV[g]&&["Einstellungen","Diagnose"].includes(NAV[g][0])))loadSec();if(id==="pc-card"||(NAV[g]&&NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
+let PG_CUR=null;
+function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn());if(!pgOn()){PG_CUR=null;if(push&&sel&&$(sel)){catOpenFor($(sel));$(sel).scrollIntoView({behavior:"smooth"});pgLoad(sel,-1)}return}
  let g=0,id=null;if(sel&&/^g\d+$/.test(sel)){g=+sel.slice(1)}else if(sel&&$(sel)){id=sel;const it=NAV.findIndex(([,items])=>items.some(x=>x[0]===sel));g=it<0?0:it}
  if(!NAV[g])g=0;
  document.querySelectorAll("main .cat").forEach(c=>{const on=+c.dataset.g===g;c.classList.toggle("pg-on",on);c.classList.toggle("one",on&&!!id);c.classList.remove("closed")});
@@ -8198,7 +8237,8 @@ function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn(
  const d=$("side").querySelector(`details[data-g="${g}"]`);if(d)d.open=true;
  const h="#"+(id||"g"+g);if(push&&location.hash!==h)history.pushState(null,"",h);
  try{localStorage.setItem("lp-page",id||"g"+g)}catch(e){}
- window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||NAV[g][0]==="Info")loadInfo();if(id==="net-card")loadNet();if(["sc-card","rmm-card","ca-card","tls-card"].includes(id)||(!id&&["Einstellungen","Diagnose"].includes(NAV[g][0])))loadSec();if(id==="pc-card"||(NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
+ const key=id||"g"+g;if(key===PG_CUR&&!push)return;   /* gleiche Seite (z.B. automatische Aktualisierung): Scrollposition bleibt */
+ PG_CUR=key;window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;pgLoad(id,g)}
 $("side").addEventListener("click",e=>{const sm=e.target.closest("summary"),a=e.target.closest("a");
  if(a&&a.id==="nav-ver"){e.preventDefault();e.stopImmediatePropagation();return pgShow("info-card",true)}
  if(!pgOn())return;
@@ -8211,6 +8251,9 @@ matchMedia("(min-width:1200px)").addEventListener("change",()=>pgShow(location.h
  const v=document.createElement("a");v.id="nav-ver";v.href="#info-card";v.dataset.id="nav-ver";$("side").appendChild(v);
  let start=location.hash.slice(1);if(!start){try{start=localStorage.getItem("lp-page")||"g0"}catch(e){start="g0"}}pgShow(start);
  if(pgOn())setTimeout(()=>window.scrollTo(0,0),50)})();
+/* Ohne Seitenmodus (Handy, schmale Fenster): Bereiche laden, sobald sie sichtbar werden */
+(function(){const seen=new Set();const ob=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting&&!pgOn()&&!seen.has(e.target.id)){seen.add(e.target.id);pgLoad(e.target.id,-1)}}));
+ ["info-card","pc-card","doc-card","net-card","sc-card","ca-card","rmm-card","tls-card"].forEach(i=>{const el=$(i);if(el)ob.observe(el)})})();
 const _catInfo=catInfo;catInfo=function(){_catInfo();if(!S)return;NAV.forEach((_,i)=>{const src=$("cat-i-"+i),n=$("nb-"+i);if(!n)return;
  const cl=src?(src.className.match(/\b(bad|warn)\b/)||[])[1]:"";n.textContent=cl?src.textContent:"";n.className="nb"+(cl?" "+cl:"")})};
 /* ---- Glocke ---- */
@@ -8369,23 +8412,28 @@ function conToggle(){if(!S||!S.web_console)return toast(T("Web-Konsole ist ausge
  if(CON.open){if(!CON.ok)conAuth();else $("con-in").focus()}}
 function conAuth(){$("con-auth").style.display="flex";$("con-in-row").style.display="none";$("con-out").style.display="none";
  if(!S.login){conOpen("");return}$("con-pw").value="";setTimeout(()=>$("con-pw").focus(),30)}
-async function conOpen(pw){try{await api("/ui/api/console/open",{password:pw});CON.ok=true;$("con-auth").style.display="none";$("con-out").style.display="";$("con-in-row").style.display="flex";
- $("con-out").innerHTML="";const b=await api("/ui/api/console/banner"),wide=$("con").clientWidth>820;
- conOut(`<div class="logo">${ansi((wide?b.wide:b.narrow).join("\n"))}</div>\n${ansi(b.summary.join("\n"))}\n\n`);
+/* Kopf der Konsole (Logo + Kurzstatus) – beim Öffnen und nach „clear“; schmales Fenster → kleines Logo */
+async function conBanner(){const b=await api("/ui/api/console/banner"),w=$("con-out").clientWidth||$("con").clientWidth,wide=w>860;
+ conOut(`<div class="logo${wide?"":" sm"}">${ansi((wide?b.wide:b.narrow).join("\n"))}</div>\n${ansi(b.summary.join("\n"))}\n\n`)}
+async function conOpen(pw){$("con-err").textContent="";try{await api("/ui/api/console/open",{password:pw});CON.ok=true;$("con-auth").style.display="none";$("con-out").style.display="";$("con-in-row").style.display="flex";
+ $("con-out").innerHTML="";await conBanner();
  let first=true;try{first=!localStorage.getItem("lp-con-hint");localStorage.setItem("lp-con-hint","1")}catch(e){}
  conOut(`<span style="color:#8d97a8">${esc(T(first?"↑/↓ Verlauf · Tab ergänzt · clear leert · help zeigt alle Befehle · exit beendet":"„help“ zeigt alle Befehle · „exit“ beendet die Konsole"))}</span>\n\n`);
- $("con-in").focus()}catch(e){toast(e.message,false);$("con-pw").select()}}
+ $("con-in").focus()}catch(e){const wrong=/passwort|password|falsch|401|403/i.test(e.message);
+  $("con-err").textContent=wrong?T("Passwort falsch"):e.message;$("con-pw").select()}}
 async function conExit(){if(CON.job)await conCancel();try{await api("/ui/api/console/exit",{})}catch(e){}CON.ok=false;CON.open=false;CON.hist=[];
  $("con").classList.remove("open","max","min");$("b-con").classList.remove("on");$("con-out").innerHTML="";toast(T("LinPrint-Konsole beendet"))}
 async function conRun(line){const t=line.trim();conOut(conPrompt()+esc(line)+"\n");if(!t)return;CON.hist.push(t);CON.hi=CON.hist.length;
- if(t==="exit"||t==="quit")return conExit();if(t==="clear"){$("con-out").innerHTML="";return}
- if(t==="banner"){try{const b=await api("/ui/api/console/banner");conOut(`<div class="logo">${ansi(b.wide.join("\n"))}</div>\n`)}catch(e){}return}
+ const tl=t.toLowerCase();if(tl==="exit"||tl==="quit")return conExit();if(tl==="clear"){$("con-out").innerHTML="";conBanner().catch(()=>{});return}
+ if(tl==="banner"){try{const b=await api("/ui/api/console/banner");conOut(`<div class="logo">${ansi(b.wide.join("\n"))}</div>\n`)}catch(e){}return}
  try{const r=await api("/ui/api/console/run",{cmd:t});if(!r.job)return;CON.job=r.job;CON.pos=0;CON.raw="";
   CON.el=document.createElement("span");$("con-out").appendChild(CON.el);conPoll()}catch(e){conOut(`<span style="color:#ff7b72">✗ ${esc(e.message)}</span>\n`);if(/abgelaufen|nicht geöffnet/.test(e.message)){CON.ok=false;conAuth()}}}
 async function conPoll(){if(!CON.job)return;try{const r=await api(`/ui/api/console/poll?job=${CON.job}&pos=${CON.pos}`);
-  if(r.out){CON.raw+=r.out;CON.pos=r.pos;CON.el.innerHTML=ansi(CON.raw);$("con-out").scrollTop=$("con-out").scrollHeight}
+  CON.err=0;if(r.out){CON.raw+=r.out;CON.pos=r.pos;CON.el.insertAdjacentHTML("beforeend",ansi(r.out));const o=$("con-out");if(o.scrollHeight-o.scrollTop-o.clientHeight<120)o.scrollTop=o.scrollHeight}
   if(r.done){if(CON.raw&&!CON.raw.endsWith("\n"))conOut("\n");CON.job=null;$("con-p").innerHTML=conPrompt();return}
-  $("con-p").innerHTML="";CON.timer=setTimeout(conPoll,300)}catch(e){CON.job=null;conOut(`<span style="color:#ff7b72">✗ ${esc(e.message)}</span>\n`)}}
+  $("con-p").innerHTML="";CON.timer=setTimeout(conPoll,300)}catch(e){CON.err=(CON.err||0)+1;   /* kurze Netz-Aussetzer (z.B. beim Seitenwechsel) nicht als Abbruch werten */
+  if(CON.err<6&&!/abgelaufen|nicht geöffnet|unbekannt/i.test(e.message)){CON.timer=setTimeout(conPoll,600*CON.err);return}
+  CON.job=null;CON.err=0;conOut(`<span style="color:#ff7b72">✗ ${esc(e.message)}</span>\n`);$("con-p").innerHTML=conPrompt()}}
 async function conCancel(){if(!CON.job)return;clearTimeout(CON.timer);const j=CON.job;try{await api("/ui/api/console/cancel",{job:j})}catch(e){}conOut("^C\n");setTimeout(conPoll,600)}
 function conComplete(inp){const v=inp.value,parts=v.split(/\s+/);let opts;
  if(parts.length<=1)opts=CMDS.filter(c=>c.startsWith(parts[0]));else opts=(SUBS[parts[0]]||[]).filter(c=>c.startsWith(parts[parts.length-1]));
@@ -8393,7 +8441,7 @@ function conComplete(inp){const v=inp.value,parts=v.split(/\s+/);let opts;
 $("con-in").addEventListener("keydown",e=>{const i=e.target;
  if(e.key==="Enter"){e.preventDefault();const v=i.value;i.value="";if(CON.job){conOut(esc(v)+"\n");api("/ui/api/console/input",{job:CON.job,text:v}).catch(()=>{});return}conRun(v);return}
  if(e.key==="c"&&e.ctrlKey){e.preventDefault();if(CON.job)conCancel();else{conOut(conPrompt()+esc(i.value)+"^C\n");i.value=""}return}
- if(e.key==="l"&&e.ctrlKey){e.preventDefault();$("con-out").innerHTML="";return}
+ if(e.key==="l"&&e.ctrlKey){e.preventDefault();$("con-out").innerHTML="";conBanner().catch(()=>{});return}
  if(e.key==="d"&&e.ctrlKey){e.preventDefault();conExit();return}
  if(e.key==="Tab"){e.preventDefault();if(!CON.job)conComplete(i);return}
  if(e.key==="ArrowUp"&&CON.hist.length){e.preventDefault();CON.hi=Math.max(0,CON.hi-1);i.value=CON.hist[CON.hi]||""}
@@ -8482,11 +8530,11 @@ FEATURES = [
     ("discovery_background", "features", "discovery_background", "Drucken", "Druckersuche im Hintergrund",
      "Nur eigenes Netz, schonend, pausiert beim Drucken", "bool"),
     ("pc_capture", "features", "pc_capture", "Daten & Updates", "PC-Erfassung", "MAC und Rechnername für PC-Liste und Statistik", "bool"),
+    ("update_check", "update", "check", "Daten & Updates", "Automatisch nach Updates suchen", "Einzige Verbindung zu GitHub", "bool"),
     ("rmm_ninjaone", "rmm", "ninjaone", "Überwachung", "NinjaOne", "Status als benutzerdefiniertes Feld (linprintStatus)", "bool"),
     ("rmm_action1", "rmm", "action1", "Überwachung", "Action1", "Statusdatei für Action1-Skripte (rmm/status.json)", "bool"),
     ("rmm_checkmk", "rmm", "checkmk", "Überwachung", "Checkmk", "Local Check „LinPrint“ mit Messwerten", "bool"),
     ("kuma", "rmm", "kuma", "Überwachung", "Uptime Kuma", "/health von aussen erreichbar, optional Push-URL", "bool"),
-    ("update_check", "update", "check", "Daten & Updates", "Automatisch nach Updates suchen", "Einzige Verbindung zu GitHub", "bool"),
 ]
 FEATURE_KEYS = {f[0]: f for f in FEATURES}
 
@@ -8747,6 +8795,12 @@ def status_lines_safe(cfg):
 
 
 # Befehle, die die Web-Konsole ausführen darf (alles andere → SSH)
+CONSOLE_SUBWORDS = {   # Unterbefehle, die in der Web-Konsole klein geschrieben werden (Gross-/Kleinschreibung egal)
+    "on", "off", "list", "show", "set", "get", "status", "add", "remove", "rename", "ignore", "unignore", "merge", "create",
+    "restore", "clean", "head", "test", "renew", "ca", "self", "trust", "confirm", "rollback", "template", "channel", "send",
+    "calibrate", "feed", "pause", "resume", "cancel", "config", "info", "summary", "enable", "disable", "check", "install",
+    "counter-clean", "counter-head", "clear", "flush", "redirect", "station", "cert", "assign",
+}
 CONSOLE_ALLOWED = {
     "status", "queue", "station", "stats", "top", "analyse", "most", "last", "printer", "ping", "net", "ifconfig",
     "ipconfig", "port", "show", "backup", "sdcard", "reprint", "alerts", "update", "downgrade", "rollback", "doctor",
@@ -8791,10 +8845,19 @@ class Console:
             args = shlex.split(line)
         except ValueError as e:
             raise ValueError(f"Eingabe nicht lesbar: {e}")
+        if args and args[0].lower() in ("sudo", "linprint"):
+            args[0] = args[0].lower()
+            if args[0] == "sudo" and len(args) > 1:
+                args[1] = args[1].lower()
         if args[:2] == ["sudo", "linprint"]:
             args = args[2:]
         elif args[:1] == ["linprint"]:
             args = args[1:]
+        if args:   # Befehl und Unterbefehl klein (Handys schreiben das erste Wort gross); Werte bleiben exakt
+            args[0] = args[0].lower()
+            if len(args) > 1 and args[1].lower() in CONSOLE_SUBWORDS:
+                args[1] = args[1].lower()
+            args = [a.lower() if i and a.lower() in ("on", "off") else a for i, a in enumerate(args)]
         if not args:
             return {"job": None}
         if args[0] not in CONSOLE_ALLOWED:
@@ -8802,7 +8865,8 @@ class Console:
         if s.get("job") and not self.jobs.get(s["job"], {}).get("done", True):
             self._kill(s["job"])
         env = {**os.environ, "LINPRINT_COLOR": "1", "LINPRINT_NO_BANNER": "1", "COLUMNS": "110", "PYTHONUNBUFFERED": "1",
-               "TERM": "xterm-256color", "LINPRINT_CONSOLE": "1", "LINPRINT_INTERNAL_TOKEN": INTERNAL_TOKEN}
+               "TERM": "xterm-256color", "LINPRINT_CONSOLE": "1", "LINPRINT_INTERNAL_TOKEN": INTERNAL_TOKEN,
+               "LINPRINT_CONSOLE_USER": str(user)[:40]}
         proc = subprocess.Popen([sys.executable, SCRIPT_PATH, "--root", cfg.root] + args, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         jid = uuid.uuid4().hex[:12]
@@ -9599,9 +9663,30 @@ def cmd_alerts(cfg, args):
 # CLI-Befehle
 # ==========================================================================
 
-def need_root(action):
-    if not is_root():
-        raise SystemExit(f"'{action}' benötigt root-Rechte – bitte mit sudo ausführen:  sudo linprint {action}")
+def in_web_console():
+    return os.environ.get("LINPRINT_CONSOLE") == "1"
+
+
+def need_root(action, console=False):
+    """Root nötig. console=True: in der Web-Konsole (angemeldeter Admin, läuft als Dienst-Benutzer) erlaubt –
+    gilt nur für reine Einstellungen, die der Dienst selbst schreiben darf."""
+    if is_root() or (console and in_web_console()):
+        return
+    if in_web_console():
+        raise SystemExit(f"„{action}“ braucht Root-Rechte und geht in der Web-Konsole nicht – "
+                         f"bitte in der Weboberfläche ändern oder per SSH:  sudo linprint {action}")
+    raise SystemExit(f"'{action}' benötigt root-Rechte – bitte mit sudo ausführen:  sudo linprint {action}")
+
+
+def actor():
+    """Wer handelt: in der Web-Konsole der angemeldete Admin, sonst der Shell-Benutzer."""
+    u = os.environ.get("LINPRINT_CONSOLE_USER") if in_web_console() else ""
+    return f"{u} (Web-Konsole)" if u else getpass.getuser()
+
+
+def sudo_hint():
+    """In der Web-Konsole ohne „sudo“ (gibt es dort nicht)."""
+    return "" if in_web_console() else "sudo "
 
 
 WEB_MODES = ("on", "status", "off")
@@ -9728,7 +9813,7 @@ def cmd_praxis(cfg, args):
         print("\n".join(praxis_lines(d)))
         print(color("2", "\n  Ändern: sudo linprint praxis set FELD WERT  ·  sudo linprint praxis arzt add|remove …"))
         return
-    need_root(f"praxis {args.action}")
+    need_root(f"praxis {args.action}", console=True)
     if args.action == "set":
         if len(args.values) < 1:
             raise SystemExit("Beispiel: sudo linprint praxis set telefon \"044 123 45 67\"  (leerer Wert löscht)")
@@ -9771,7 +9856,7 @@ def cmd_logo(cfg, args):
         print("Praxis-Logo: " + (f"gesetzt ({info['type']}, {_bytes(os.path.getsize(logo_path(cfg)))})" if info else "keins (LinPrint-Logo)"))
         print(color("2", "Ändern: sudo linprint logo set DATEI (PNG/JPG/WebP/SVG, max. 512 KB) · sudo linprint logo remove"))
         return
-    need_root(f"logo {args.action}")
+    need_root(f"logo {args.action}", console=True)
     if args.action == "set":
         if not args.file:
             raise SystemExit("Datei angeben: sudo linprint logo set /pfad/logo.png")
@@ -9808,13 +9893,14 @@ WEB_MODE_TEXT = {"on": "an", "status": "aus – nur Statusseite (ohne Login)", "
 def cmd_feature(cfg, args):
     """Funktionen-Schalter in der Shell – dieselben wie in der Weboberfläche unter „Funktionen“."""
     if not args.name:
-        group = None
-        for f in features_state(cfg):
+        group, fs = None, features_state(cfg)
+        order = list(dict.fromkeys(f["group"] for f in fs))      # jede Gruppe nur einmal, in der Reihenfolge des ersten Auftretens
+        for f in sorted(fs, key=lambda f: order.index(f["group"])):
             if f["group"] != group:
                 group = f["group"]
                 print(color("1", f"\n  {group}"))
             print(f"  {_dot('ok' if f['on'] else '')} {f['key']:<22} {'Ein' if f['on'] else 'Aus':<4} {f['label']}")
-        print(color("2", "\n  Ändern: sudo linprint feature NAME on|off"))
+        print(color("2", f"\n  Ändern: {sudo_hint()}linprint feature NAME on|off"))
         return
     key = args.name.replace("-", "_")
     if key not in FEATURE_KEYS:
@@ -9824,7 +9910,7 @@ def cmd_feature(cfg, args):
     if not args.state:
         print(f"{key}: {'Ein' if feature_on(cfg, key) else 'Aus'}")
         return
-    need_root(f"feature {key} {args.state}")
+    need_root(f"feature {key} {args.state}", console=True)
     on = args.state == "on"
     if feature_on(cfg, key) == on:
         print(f"{FEATURE_KEYS[key][4]} ist bereits {'ein' if on else 'aus'}.")
@@ -9832,8 +9918,8 @@ def cmd_feature(cfg, args):
     if not args.yes and not ask_confirm(f"{FEATURE_KEYS[key][4]}: {'Aus → Ein' if on else 'Ein → Aus'} – übernehmen?"):
         print("Abgebrochen – nichts verändert.")
         return
-    apply_features(cfg, {key: on}, getpass.getuser())
-    log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"feature": key, "on": on, "via": "shell"})
+    apply_features(cfg, {key: on}, actor())
+    log_audit(cfg, actor(), "ADMIN", "SETTINGS_CHANGED", {"feature": key, "on": on, "via": "shell"})
     ok(f"{FEATURE_KEYS[key][4]}: {'Ein' if on else 'Aus'}")
 
 
@@ -10497,7 +10583,7 @@ def cmd_restart(cfg, args):
             raise SystemExit((r or {}).get("error") or "Neustart nicht möglich – sudo linprint restart" + (" --device" if dev else ""))
         ok("Neustart ausgelöst" + (" – das Gerät startet neu." if dev else " – LinPrint ist in wenigen Sekunden wieder da."))
         return
-    log_audit(cfg, getpass.getuser(), "ADMIN", "DEVICE_REBOOT" if dev else "SERVICE_RESTART", {"via": "shell"})
+    log_audit(cfg, actor(), "ADMIN", "DEVICE_REBOOT" if dev else "SERVICE_RESTART", {"via": "shell"})
     if dev:
         ok("Gerät startet neu …")
         subprocess.run(["systemctl", "reboot"])
@@ -10537,7 +10623,7 @@ def cmd_cups(cfg, args):
         install_cups_helper(cfg)
         cfg.set("cups", "enabled", "true")
         cfg.save()
-        log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"cups": "on", "via": "shell"})
+        log_audit(cfg, actor(), "ADMIN", "SETTINGS_CHANGED", {"cups": "on", "via": "shell"})
         ok("Büro-/Dokumentdrucker (CUPS): Ein")
     else:
         if args.purge:
@@ -10553,7 +10639,7 @@ def cmd_cups(cfg, args):
             env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
             subprocess.run(["apt-get", "purge", "-y"] + CUPS_PACKAGES, env=env)
             subprocess.run(["apt-get", "autoremove", "-y"], env=env)
-        log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"cups": "off", "purge": bool(args.purge), "via": "shell"})
+        log_audit(cfg, actor(), "ADMIN", "SETTINGS_CHANGED", {"cups": "off", "purge": bool(args.purge), "via": "shell"})
         ok("Büro-/Dokumentdrucker (CUPS): Aus" + (" – CUPS deinstalliert" if args.purge else " (CUPS bleibt installiert)"))
     if service_state()[1] == "active":
         systemctl("restart", "linprint")
@@ -10587,7 +10673,7 @@ def cmd_add_cups(cfg, args):
         cfg.set("printers", "document", name)
         cfg.save()
         print(f"  {color('32', '✓')} Standard für Dokumente: {name}")
-    log_audit(cfg, getpass.getuser(), "ADMIN", "PRINTER_CREATED", {"name": name, "uri": uri, "via": "shell"})
+    log_audit(cfg, actor(), "ADMIN", "PRINTER_CREATED", {"name": name, "uri": uri, "via": "shell"})
 
 
 def cmd_drivers(cfg, args):
@@ -11071,7 +11157,7 @@ def cmd_update(cfg, args):
         need_root("update --channel")
         cfg.set("update", "channel", args.channel)
         cfg.save()
-        log_audit(cfg, getpass.getuser(), "ADMIN", "SETTINGS_CHANGED", {"update.channel": args.channel, "via": "shell"})
+        log_audit(cfg, actor(), "ADMIN", "SETTINGS_CHANGED", {"update.channel": args.channel, "via": "shell"})
         ok(f"Update-Kanal: {'Test (auch Vorabversionen)' if args.channel == 'test' else 'Stabil'}")
         if not getattr(args, "check", False):
             return
@@ -11108,7 +11194,7 @@ def cmd_update(cfg, args):
         try:
             new = install_release(cfg, rel, progress=True)
         except (PrintError, OSError, ValueError, SyntaxError) as e:
-            record_update(cfg, VERSION, want, "shell", "failed", str(e), getpass.getuser())
+            record_update(cfg, VERSION, want, "shell", "failed", str(e), actor())
             raise SystemExit(f"Installation fehlgeschlagen: {e}")
         _restart_after_install(cfg, new)
         return
@@ -11129,7 +11215,7 @@ def cmd_update(cfg, args):
     try:
         new = install_release(cfg, {"tag": info["latest"], "url": info["url"], "sha_url": info.get("sha_url", "")}, progress=True)
     except (PrintError, OSError, ValueError, SyntaxError) as e:
-        record_update(cfg, VERSION, info["latest"], "shell", "failed", str(e), getpass.getuser())
+        record_update(cfg, VERSION, info["latest"], "shell", "failed", str(e), actor())
         raise SystemExit(f"Update fehlgeschlagen: {e}")
     _restart_after_install(cfg, new)
 
@@ -11186,7 +11272,7 @@ def cmd_rollback(cfg, args):
         os.remove(os.path.join(cfg.root, UPDATE_PENDING))
     except OSError:
         pass
-    record_update(cfg, cur, old, "rollback", "ok", user=getpass.getuser())
+    record_update(cfg, cur, old, "rollback", "ok", user=actor())
     _restart_after_install(cfg, old)
 
 
@@ -12380,7 +12466,7 @@ def cmd_cert(cfg, args, quiet=False):
         print(color("33", "     · Bis dahin melden die Browser eine Zertifikatswarnung (auch wenn das alte Zertifikat schon eingetragen war)."))
         if not getattr(args, "yes", False) and not ask_confirm("  Umstellen?"):
             raise SystemExit("Abgebrochen – nichts verändert.")
-        sans = ca_enable(cfg, getpass.getuser())
+        sans = ca_enable(cfg, actor())
         ok("Umgestellt – Serverzertifikat für " + ", ".join(sans))
         action = "share"
         if service_state()[1] == "active":
@@ -12389,7 +12475,7 @@ def cmd_cert(cfg, args, quiet=False):
         need_root("cert self")
         if not getattr(args, "yes", False) and not ask_confirm("  Zurück auf das bisherige (selbst signierte) Zertifikat?"):
             raise SystemExit("Abgebrochen – nichts verändert.")
-        ca_disable(cfg, getpass.getuser())
+        ca_disable(cfg, actor())
         ok("Bisheriges Zertifikat wieder aktiv")
         if service_state()[1] == "active":
             systemctl("restart", "linprint")
@@ -13445,7 +13531,7 @@ def main(argv=None):
     if args.cmd in ("service", "capture", "sdcard", "motd", "web", "praxis", "logo", "queue", "station", "backup", "zebra", "net", "port") and \
             getattr(args, "action", "") in ("status", "list", "show", "clients", "create", "info", "logs", "test"):
         cli_action = None
-    cli_user = "cli:" + (os.environ.get("SUDO_USER") or getpass.getuser())
+    cli_user = "cli:" + (os.environ.get("SUDO_USER") or actor())
     if (args.cmd == "default" and not (args.label or args.document)) or \
             (args.cmd == "update" and (args.check or args.list)) or (args.cmd == "cert" and args.action in (None, "status", "clients", "export")
                                                                       and not (args.trust or args.san)):

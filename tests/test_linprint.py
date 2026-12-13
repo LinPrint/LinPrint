@@ -1140,11 +1140,20 @@ class V202SecurityTests(Base):
         self.assertEqual(json.load(open(os.path.join(self.cfg.root, "rmm", "status.json")))["level"], 0)
         self.assertFalse(lp.feature_on(self.cfg, "kuma"))              # Neuinstallation: aus
 
-    def test_legacy_keeps_health(self):
+    def test_legacy_rmm_off(self):
+        """2.0.3: Überwachung ist auch nach dem Update standardmässig aus (einmalige Umstellung)."""
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
         with open(os.path.join(d, "linprint.ini"), "w") as f:
             f.write("[general]\nsite_name = Alt\n")
-        self.assertTrue(lp.Config(d).getbool("rmm", "kuma"))
+        self.assertFalse(lp.Config(d).getbool("rmm", "kuma"))
+        with open(os.path.join(d, "linprint.ini"), "w") as f:
+            f.write("[general]\nconfig_version = 2\n[rmm]\naction1 = true\nkuma = true\n")
+        c = lp.Config(d)
+        self.assertFalse(c.getbool("rmm", "action1")); self.assertFalse(c.getbool("rmm", "kuma"))
+        self.assertTrue(any("rmm.action1=false" in m for m in c.migrated))
+        with open(os.path.join(d, "linprint.ini"), "w") as f:     # danach bewusst eingeschaltet → bleibt an
+            f.write("[general]\nconfig_version = 3\n[rmm]\naction1 = true\n")
+        self.assertTrue(lp.Config(d).getbool("rmm", "action1"))
 
     def test_hardened(self):
         self.cfg.set("network", "http_enabled", "true"); self.cfg.set("network", "https_enabled", "true")
