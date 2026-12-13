@@ -276,7 +276,7 @@ DEFAULTS = {
         "cert_mode": "self",
         "dhcp_ack": "false",
     },
-    "features": {"discovery_background": "true", "pc_capture": "true"},
+    "features": {"discovery_background": "true", "pc_capture": "true", "debug_mode": "false"},
     "cups": {"enabled": "false"},
     "ticket": {"email": ""},
     "rmm": {"ninjaone": "false", "action1": "false", "checkmk": "false", "kuma": "false", "kuma_push_url": "",
@@ -316,6 +316,7 @@ CONFIG_DOCS = {
     "update.channel": ("Update-Kanal: stable (nur freigegebene Versionen) oder test (auch Vorabversionen)", "str", False),
     "ticket.email": ("Support-Ticket: Empfänger-Adresse (leer = E-Mail des Supports auf der Statusseite)", "str", False),
     "cups.enabled": ("Büro-/Dokumentdrucker über CUPS (true/false) – einschalten mit: sudo linprint cups on", "bool", False),
+    "features.debug_mode": ("Debugging-Modus: Notizen-Symbol in der Weboberfläche, ausführlicheres Log (true/false)", "bool", False),
     "features.pc_capture": ("PC-Erfassung: MAC und Rechnername für die PC-Liste (true/false)", "bool", False),
     "general.UI_LANGUAGE": ("Sprache der Weboberfläche: de, en, fr, it", "choice:de,en,fr,it", False),
     "logging.level": ("Detailgrad des Logs: DEBUG, INFO, WARNING, ERROR", "choice:DEBUG,INFO,WARNING,ERROR", False),
@@ -458,7 +459,8 @@ class Config:
         old_net = dict(self.cp.items("network"))
         self.load()
         log.info("Konfiguration neu geladen")
-        logging.getLogger().setLevel(getattr(logging, self.get("logging", "level", "INFO").upper(), logging.INFO))
+        logging.getLogger().setLevel(logging.DEBUG if self.getbool("features", "debug_mode")      # Debugging-Modus: ausführlicheres Log
+                                     else getattr(logging, self.get("logging", "level", "INFO").upper(), logging.INFO))
         if dict(self.cp.items("network")) != old_net:
             log.warning("Netzwerk-/Port-Einstellungen geändert – wirksam nach: sudo systemctl restart linprint")
 
@@ -2200,7 +2202,7 @@ def read_audit(cfg, category=None, limit=100):
         try:
             db.row_factory = sqlite3.Row
             sql, args = "SELECT * FROM audit_logs", []
-            if category in ("PRINT", "ADMIN"):
+            if category in ("PRINT", "ADMIN", "AUTH"):
                 sql, args = sql + " WHERE category = ?", [category]
             rows = db.execute(sql + " ORDER BY id DESC LIMIT ?", args + [max(1, min(int(limit), 1000))]).fetchall()
         finally:
@@ -3273,6 +3275,7 @@ def cert_distribution(cfg):
     scheme = "https" if cfg.getbool("network", "https_enabled") else "http"
     base = f"{scheme}://{ip}:{port}"
     name = "linprint-ca.cer" if cert_mode(cfg) == "ca" else "linprint.cer"
+    pem = name[:-4] + ".crt"
     return {"mode": cert_mode(cfg), "fingerprint": fp, "page": f"{base}/zertifikat", "file": f"{base}/zertifikat/{name}",
             "name": name,
             "ps_user": f"Import-Certificate -FilePath .\\{name} -CertStoreLocation Cert:\\CurrentUser\\Root",
@@ -3281,7 +3284,19 @@ def cert_distribution(cfg):
             "rmm": (f"$f=\"$env:TEMP\\{name}\"; Invoke-WebRequest -Uri '{base}/zertifikat/{name}' -OutFile $f "
                     f"-SkipCertificateCheck; certutil -addstore -f Root $f"),
             "gpo": "Gruppenrichtlinie: Computerkonfiguration → Richtlinien → Windows-Einstellungen → Sicherheitseinstellungen "
-                   "→ Richtlinien für öffentliche Schlüssel → Vertrauenswürdige Stammzertifizierungsstellen → Importieren"}
+                   "→ Richtlinien für öffentliche Schlüssel → Vertrauenswürdige Stammzertifizierungsstellen → Importieren",
+            # 2.0.3: macOS und Linux (PEM-Datei .crt); Download über http(s) → vorher Fingerabdruck vergleichen
+            "file_pem": f"{base}/zertifikat/{pem}", "name_pem": pem,
+            "mac": (f"curl -fsSLko /tmp/{pem} {base}/zertifikat/{pem} && "
+                    f"sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain /tmp/{pem}"),
+            "linux_deb": (f"curl -fsSLk {base}/zertifikat/{pem} | sudo tee /usr/local/share/ca-certificates/{pem} >/dev/null && "
+                          "sudo update-ca-certificates"),
+            "linux_rpm": (f"curl -fsSLk {base}/zertifikat/{pem} | sudo tee /etc/pki/ca-trust/source/anchors/{pem} >/dev/null && "
+                          "sudo update-ca-trust"),
+            "linux_suse": (f"curl -fsSLk {base}/zertifikat/{pem} | sudo tee /etc/pki/trust/anchors/{pem} >/dev/null && "
+                           "sudo update-ca-certificates"),
+            "nss": f"certutil -d sql:$HOME/.pki/nssdb -A -t \"C,,\" -n LinPrint -i /tmp/{pem}",
+            "verify": f"openssl x509 -noout -fingerprint -sha256 -in /tmp/{pem}"}
 
 
 CERT_PAGE = r"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -3299,6 +3314,9 @@ h1{font-size:22px}code,.fp{font:13px ui-monospace,monospace;background:#e8edf1;p
 <li>Fertig stellen, Sicherheitswarnung mit <i>Ja</i> bestätigen (Fingerabdruck vergleichen). Browser neu starten.</li></ol>
 <small>Für alle Benutzer eines PCs: <i>Lokaler Computer</i> wählen (Administrator nötig). Für viele PCs: per RMM oder Gruppenrichtlinie (Anleitung in der LinPrint-Verwaltung).</small></div>
 <div class="box"><b>Firefox</b>: Einstellungen → Datenschutz &amp; Sicherheit → Zertifikate anzeigen → Zertifizierungsstellen → Importieren.</div>
+<div class="box"><b>macOS</b> (Terminal, Administrator):<br><code>{{mac}}</code><br><small>Oder: {{name_pem}} herunterladen, doppelklicken → Schlüsselbund „System“ → Zertifikat öffnen → „Immer vertrauen“.</small></div>
+<div class="box"><b>Linux</b> – Debian/Ubuntu:<br><code>{{linux_deb}}</code><br>Fedora/RHEL:<br><code>{{linux_rpm}}</code><br>openSUSE/SLES:<br><code>{{linux_suse}}</code><br>
+<small>Chrome und Firefox unter Linux haben einen eigenen Speicher: <code>{{nss}}</code><br>Vorher den Fingerabdruck vergleichen: <code>{{verify}}</code></small></div>
 <p><small>{{note}}</small></p></body></html>"""
 
 
@@ -3797,6 +3815,7 @@ SHELL_EQUIV = {
     "/ui/api/cups/delete": "remove-printer", "/ui/api/cups/install": "cups on", "/ui/api/defaults": "default",
     "/ui/api/features": "feature", "/ui/api/odometer": "zebra counter-clean|counter-head", "/ui/api/praxis": "praxis",
     "/ui/api/printers/add": "add-printer", "/ui/api/printers/delete": "remove-printer", "/ui/api/queue": "queue",
+    "/ui/api/ports": "port set",
     "/ui/api/rmm": "config set rmm.…", "/ui/api/security": "config set security.… · net", "/ui/api/security/dhcp_ack": "security dhcp-ok",
     "/ui/api/security/harden": "security harden|unharden", "/ui/api/stations/delete": "station remove",
     "/ui/api/stations/fallback": "config set printers.unknown_fallback", "/ui/api/stations/save": "station add",
@@ -4119,7 +4138,14 @@ UPDATE = {"available": False, "latest": "", "checked": "", "notes": "", "url": "
 
 
 def _vtuple(v):
-    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
+    """Versionsvergleich: 2.0.3-rc1 < 2.0.3-rc2 < 2.0.3 < 2.0.4 (Vorabversionen mit -rc/-beta/-test)."""
+    v = (v or "").strip().lstrip("vV")
+    m = re.match(r"^(\d+(?:\.\d+){0,2})(?:[-.~]?(rc|beta|b|test|pre)\.?(\d*))?", v, re.I)
+    if not m:
+        return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
+    nums = [int(x) for x in m.group(1).split(".")] + [0, 0]
+    pre = (0, int(m.group(3) or 0)) if m.group(2) else (1, 0)
+    return tuple(nums[:3]) + pre
 
 
 def _http_get(url, limit=10 * 1024 * 1024, accept="*/*"):
@@ -5446,6 +5472,75 @@ def trust_cert(path):
 # Diagnose
 # ==========================================================================
 
+def debug_notes_path(cfg):
+    return os.path.join(cfg.config_dir, "debug-notes.json")
+
+
+def debug_notes(cfg):
+    d = _jread(debug_notes_path(cfg), [])
+    return d if isinstance(d, list) else []
+
+
+def debug_note_action(cfg, action, user, nid="", text=""):
+    """Debugging-Modus: Notizen erfassen, bearbeiten, löschen (max. 200, je 2000 Zeichen)."""
+    text = str(text or "").strip()[:2000]
+    with PCS_LOCK:
+        notes = debug_notes(cfg)
+        if action == "add":
+            if not text:
+                raise ValueError("Notiz ist leer")
+            notes.insert(0, {"id": uuid.uuid4().hex[:10], "time": datetime.datetime.now().isoformat(timespec="seconds"),
+                             "user": str(user)[:40], "text": text})
+            del notes[200:]
+        elif action == "edit":
+            n = next((n for n in notes if n.get("id") == nid), None)
+            if not n:
+                raise ValueError("Notiz nicht gefunden")
+            n.update(text=text, edited=datetime.datetime.now().isoformat(timespec="seconds"))
+        elif action == "delete":
+            notes = [n for n in notes if n.get("id") != nid]
+        elif action == "clear":
+            notes = []
+        else:
+            raise ValueError("Unbekannte Aktion")
+        _jwrite(debug_notes_path(cfg), notes)
+    return notes
+
+
+def diagnose_report(cfg):
+    """Diagnose als Text (Weboberfläche „Exportieren“, Shell: linprint doctor --export DATEI).
+    Enthält Prüfungen, Geräte-/Versionsangaben, Funktionen, Debug-Notizen und das Ende des Systemlogs –
+    keine Druckinhalte, keine Passwörter, keine Schlüssel."""
+    L = [f"LinPrint-Diagnose · {datetime.datetime.now():%d.%m.%Y %H:%M} · {socket.gethostname()} · LinPrint {VERSION}", ""]
+    L.append("== Prüfungen ==")
+    for c in doctor(cfg):
+        L.append(f"[{c['level']:<5}] {c['check']}: {c['detail']}")
+    L += ["", "== Gerät =="]
+    try:
+        info = device_info(cfg)
+        for k in ("version", "channel", "model", "os", "kernel", "python", "storage", "mem_mb", "mem_free_mb", "disk",
+                  "hostname", "ips", "iface", "uptime", "hardened", "web_mode"):
+            L.append(f"{k}: {info.get(k, '')}")
+    except Exception as e:
+        L.append(f"(nicht verfügbar: {e})")
+    L += ["", "== Funktionen =="]
+    for f in features_state(cfg):
+        L.append(f"{f['key']:<22} {'Ein' if f['on'] else 'Aus'}")
+    notes = debug_notes(cfg)
+    if notes:
+        L += ["", "== Debug-Notizen =="]
+        for n in notes:
+            L.append(f"{n.get('time', '')} {n.get('user', '')}: {n.get('text', '')}")
+    L += ["", "== Systemlog (letzte 300 Zeilen) =="]
+    try:
+        with open(cfg.log_file, encoding="utf-8", errors="replace") as f:
+            L += f.read().splitlines()[-300:]
+    except OSError:
+        L.append("(kein Systemlog)")
+    text = "\n".join(L) + "\n"
+    return re.sub(r"(?i)(password|passwort|token|secret|api_key)(\s*[=:]\s*)\S+", r"\1\2***", text)
+
+
 def doctor(cfg):
     res = []
 
@@ -6096,7 +6191,7 @@ class ApiHandler(BaseHandler):
 
 ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/account": "USER_UPDATED",
-    "/ui/api/printers/add": "PRINTER_CREATED", "/ui/api/cups/add": "PRINTER_CREATED",
+    "/ui/api/printers/add": "PRINTER_CREATED", "/ui/api/cups/add": "PRINTER_CREATED", "/ui/api/ports": "SETTINGS_CHANGED",
     "/ui/api/printers/delete": "PRINTER_DELETED", "/ui/api/cups/delete": "PRINTER_DELETED",
     "/ui/api/defaults": "PRINTER_UPDATED", "/ui/api/zebra/settings": "PRINTER_UPDATED",
     "/ui/api/zebra/action": "PRINTER_UPDATED", "/ui/api/zebra/send": "PRINTER_UPDATED",
@@ -6209,10 +6304,22 @@ class WebHandler(BaseHandler):
             d = cert_distribution(self.cfg)
             page = (CERT_PAGE.replace("{{host}}", html.escape(socket.gethostname())).replace("{{name}}", d["name"])
                     .replace("{{fp}}", d["fingerprint"] or "–")
+                    .replace("{{name_pem}}", d["name_pem"])
+                    .replace("{{mac}}", html.escape(d["mac"])).replace("{{linux_deb}}", html.escape(d["linux_deb"]))
+                    .replace("{{linux_rpm}}", html.escape(d["linux_rpm"])).replace("{{linux_suse}}", html.escape(d["linux_suse"]))
+                    .replace("{{nss}}", html.escape(d["nss"])).replace("{{verify}}", html.escape(d["verify"]))
                     .replace("{{what}}", "Stammzertifikat (gilt nur für dieses Gerät)" if d["mode"] == "ca" else "Zertifikat")
                     .replace("{{note}}", "Das Stammzertifikat ist auf die Adressen dieses Geräts beschränkt (Name Constraints) – "
                                          "es kann keine anderen Webseiten beglaubigen." if d["mode"] == "ca" else ""))
             return self.send_body(200, page.encode(), "text/html; charset=utf-8", {"X-Content-Type-Options": "nosniff"})
+        if path.startswith("/zertifikat/") and path.endswith(".crt"):   # PEM für macOS/Linux
+            fp, der = cert_fingerprint(trust_anchor(self.cfg))
+            if not der:
+                return self.send_body(404, b"Kein Zertifikat vorhanden", "text/plain; charset=utf-8")
+            pem_txt = ("-----BEGIN CERTIFICATE-----\n" + "\n".join(textwrap.wrap(base64.b64encode(der).decode(), 64))
+                       + "\n-----END CERTIFICATE-----\n").encode()
+            return self.send_body(200, pem_txt, "application/x-pem-file",
+                                  {"Content-Disposition": f'attachment; filename="{cert_distribution(self.cfg)["name_pem"]}"'})
         if path.startswith("/zertifikat/") and path.endswith(".cer"):
             fp, der = cert_fingerprint(trust_anchor(self.cfg))
             if not der:
@@ -6236,9 +6343,12 @@ class WebHandler(BaseHandler):
             if q.get("lang") in UI_LANGS:
                 return self.login_page(lang=q["lang"], set_lang=True)
             if not self.current_user() or not self.login_enabled():
+                if q.get("idle") == "1":
+                    self.audit_auth("LOGOUT", "–", {"reason": "automatisch nach Inaktivität"})
                 return self.login_page(idle=q.get("idle") == "1")
             return self.redirect("/")
         if path == "/logout":
+            self.audit_auth("LOGOUT", self.current_user() or "–", {"reason": "Abmelden"})
             return self.redirect("/login", self.cookie("", 0))
         user = self.current_user()
         if (not user and path == "/" and self.cfg.getbool("general", "status_page")
@@ -6284,7 +6394,7 @@ class WebHandler(BaseHandler):
                                    "activity": STATS.hours_summary(30), "tls": tls_clients(self.cfg),
                                    "origins": recent_origins()})
         if path == "/ui/api/audit":
-            cat = {"print": "PRINT", "admin": "ADMIN"}.get(q.get("category", "").lower())
+            cat = {"print": "PRINT", "admin": "ADMIN", "auth": "AUTH"}.get(q.get("category", "").lower())
             return self.send_json({"entries": read_audit(self.cfg, cat, 100)})
         if path == "/ui/api/usb":
             return self.send_json({"devices": usb_lp_devices()})
@@ -6328,7 +6438,7 @@ class WebHandler(BaseHandler):
             except (PrintError, ValueError, OSError) as e:
                 return self.send_json({"reachable": False, "error": str(e)})
         if path == "/ui/api/audit/export":
-            cat = {"print": "PRINT", "admin": "ADMIN"}.get(q.get("category", "").lower())
+            cat = {"print": "PRINT", "admin": "ADMIN", "auth": "AUTH"}.get(q.get("category", "").lower())
             buf = io.StringIO()
             w = csv.writer(buf, delimiter=";")
             w.writerow(["Zeit", "Benutzer", "Bereich", "Aktion", "Details", "Status"])
@@ -6340,6 +6450,13 @@ class WebHandler(BaseHandler):
             name = f"linprint-audit-{socket.gethostname()}-{datetime.date.today().isoformat()}.csv"
             return self.send_body(200, ("\ufeff" + buf.getvalue()).encode("utf-8"), "text/csv; charset=utf-8",
                                   {"Content-Disposition": f'attachment; filename="{name}"'})
+        if path == "/ui/api/debug/notes":
+            return self.send_json({"notes": debug_notes(self.cfg), "on": self.cfg.getbool("features", "debug_mode")})
+        if path == "/ui/api/doctor/export":   # Punkt 4: Diagnose als Datei für den Support (keine Druckinhalte, keine Passwörter)
+            data = diagnose_report(self.cfg).encode("utf-8")
+            log_audit(self.cfg, user, "ADMIN", "LOGS_EXPORTED", {"what": "diagnose"})
+            name = f"linprint-diagnose-{socket.gethostname()}-{datetime.datetime.now():%Y%m%d-%H%M}.txt"
+            return self.send_body(200, data, "text/plain; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
         if path == "/ui/api/logs/export":
             data = b""
             for f in sorted(glob.glob(self.cfg.log_file + "*"), reverse=True):  # ältere Rotationen zuerst
@@ -6370,6 +6487,7 @@ class WebHandler(BaseHandler):
         if path == "/login":
             return self.handle_login()
         if path == "/logout":
+            self.audit_auth("LOGOUT", self.current_user() or "–", {"reason": "Abmelden"})
             return self.redirect("/login", self.cookie("", 0))
         user = self.current_user()
         if not user:
@@ -6393,6 +6511,14 @@ class WebHandler(BaseHandler):
                 log_audit(self.cfg, user, "ADMIN", action, {"path": path, **data, "error": str(e)}, "ERROR")
             self.send_json({"ok": False, "error": str(e)}, 400)
 
+    def audit_auth(self, action, user, details=None, status="SUCCESS"):
+        """Anmeldungen im Log (Punkt 16): Benutzer, Zeit, IP und Browser – nie ein Passwort."""
+        try:
+            log_audit(self.cfg, user, "AUTH", action, {"ip": self.client_ip, "browser": ua_info(self.headers.get("User-Agent", "")),
+                                                      **(details or {})}, status)
+        except Exception as e:
+            log.debug("Audit Anmeldung: %s", e)
+
     def handle_login(self):
         if self.maybe_redirect_https():
             return
@@ -6406,10 +6532,12 @@ class WebHandler(BaseHandler):
         if good_user and stored and hmac.compare_digest(user, good_user) and check_password(pw, stored):
             GUARD.success(self.client_ip)
             log.info("Login: %s von %s", user, self.client_ip)
+            self.audit_auth("LOGIN", user)
             hours = int(self.cfg.get("security", "session_hours", "12"))
             return self.redirect("/", self.cookie(make_session(self.cfg, user), hours * 3600))
         GUARD.failed(self.client_ip)
         log.warning("Fehlgeschlagener Login für '%s' von %s", user[:40], self.client_ip)
+        self.audit_auth("LOGIN_FAILED", user[:40] or "–", status="ERROR")
         time.sleep(1)
         self.login_page("Benutzername oder Passwort falsch.", 401)
 
@@ -6548,6 +6676,7 @@ class WebHandler(BaseHandler):
                 "whats_new": WHATS_NEW.get(VERSION, []), "sizes": update_sizes(),
                 "web_console": web_console_on(self.cfg), "theme_default": ui_theme(self.cfg),
                 "console_mode": self.cfg.get("general", "console_mode", "floating"),
+                "debug": self.cfg.getbool("features", "debug_mode"),
                 "status_cfg": {k: self.cfg.get("status", k) for k in DEFAULTS["status"]},
                 "notice_templates": NOTICE_TEMPLATES}
 
@@ -6815,6 +6944,19 @@ class WebHandler(BaseHandler):
         elif path == "/ui/api/console/exit":
             CONSOLE.close(self.session_token())
             log_audit(self.cfg, user, "ADMIN", "CONSOLE_EXIT", {"ip": self.client_ip})
+        elif path == "/ui/api/ports":
+            name, port = str(data.get("name", "")), data.get("port")
+            old = port_check(self.cfg, name, port)
+            key = PORT_NAMES[name][0]
+            self.cfg.set("network", key, str(int(port)))
+            self.cfg.save()
+            result.update(restart=True, change=f"{key}: {old} -> {port}")
+            restart_self_later(2.5)
+        elif path == "/ui/api/debug/notes":
+            if not self.cfg.getbool("features", "debug_mode"):
+                raise ValueError("Debugging-Modus ist aus – unter Funktionen einschalten")
+            result["notes"] = debug_note_action(self.cfg, str(data.get("action", "")), user, str(data.get("id", "")),
+                                                data.get("text", ""))
         elif path == "/ui/api/test":
             printer, kind = data.get("printer"), data.get("type", "pdf")
             if kind == "zpl":
@@ -6847,6 +6989,7 @@ button{font:inherit;border:1px solid var(--field,var(--line));background:var(--c
 @media(max-width:700px){.rscroll{max-height:none}.rscroll tr:nth-child(n+12){display:none}}
 /* Speichern einheitlich unten links in der Karte (Punkt 31) */
 .savebar{display:flex;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}@media(max-width:700px){.savebar button{flex:1}}
+.chk-steps{margin:6px 0 0;padding-left:0;list-style:none;display:grid;gap:3px}.chk-steps li.ok{color:var(--ok)}.chk-steps li.bad{color:var(--bad)}.chk-steps li.run{color:var(--mute)}
 .rs-btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.rs-btns .small{flex-basis:100%;color:var(--mute)}.rs-btns button{display:inline-flex;align-items:center;gap:6px}
 td.act details.menu>summary,.acts details.menu>summary{min-height:34px;min-width:34px;justify-content:center;padding:0 8px;border-radius:7px;border-color:var(--field,var(--line))}
 button:hover{border-color:var(--acc);color:var(--acc)}button.pri{background:var(--acc);color:var(--onacc);border-color:var(--acc)}
@@ -7254,7 +7397,13 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
 #con-st:not(.on){display:none}
 body.con-only>*:not(#con){display:none!important}body.con-only #con-mode{display:none}body.con-only #con{display:flex!important;inset:0!important;width:auto!important;height:auto!important;border-radius:0;resize:none}
 @media(max-width:700px){#con.float{left:6px!important;top:auto!important;right:6px!important;bottom:6px!important;width:auto;height:70vh;resize:none}#con .hd select{display:none}}
-#con.open{display:flex}#con.max{top:calc(var(--hh,57px) + 16px);height:auto}#con.min{height:44px}
+#con.open{display:flex}
+.dbgw{position:fixed;right:16px;top:calc(var(--hh,57px) + 12px);width:min(420px,94vw);max-height:calc(100vh - var(--hh,57px) - 30px);background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 40px var(--shadow);z-index:44;display:flex;flex-direction:column}
+.dbgw[hidden]{display:none}.dbgw .hd{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}.dbgw .hd button{min-height:30px;padding:4px 9px}
+.dbgw .bd{padding:12px;overflow:auto;display:flex;flex-direction:column;gap:8px}.dbgw textarea{width:100%}
+.dbgw .dn{border-top:1px solid var(--line);padding:8px 0}.dbgw .dm{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--mute)}.dbgw .dm button{min-height:26px;padding:2px 8px;border:0;background:none}
+.dbgw .dt{white-space:pre-wrap;font-size:13px;margin-top:2px}
+body.simple #b-dbg{display:none!important}#con.max{top:calc(var(--hh,57px) + 16px);height:auto}#con.min{height:44px}
 #con .hd{height:44px;flex:none;display:flex;align-items:center;gap:10px;padding:0 10px 0 14px;background:var(--card);border-bottom:1px solid var(--line);font-size:13px;color:var(--ink)}
 #con .hd .st{color:#56c271;font-size:12px}#con .hd .m{color:var(--mute);font-size:12px}#con .hd .sp{flex:1}
 #con .hd button{border:0;background:none;color:var(--mute);padding:4px 7px}#con .hd button:hover{color:var(--ink)}
@@ -7282,6 +7431,7 @@ body.con-only>*:not(#con){display:none!important}body.con-only #con-mode{display
 <header><h1>{{brand}}</h1><span class="chip" id="svc-chip">…</span><span class="chip q" id="q-chip" style="display:none"></span>
  <button class="chip upd" id="upd-chip" style="display:none" onclick="openUpdate()"></button>
  <div class="right"><button class="hb" id="b-con" title="LinPrint-Konsole" onclick="conToggle()" style="display:none">&gt;_</button>
+  <button class="hb" id="b-dbg" title="Debugging-Notizen" onclick="dbgToggle()" style="display:none"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9a4 4 0 018 0v5a4 4 0 01-8 0z"/><path d="M12 9v9M4 13h4M16 13h4M5 7l3 2M19 7l-3 2M5 19l3-2M19 19l-3-2M10 5l-1-2M14 5l1-2"/></svg></button>
   <button class="hb" id="b-bell" title="Meldungen" onclick="ntToggle()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="n" id="nt-n" hidden></span><span class="d" id="nt-d" hidden></span></button>
   <span class="seg"><span class="sw2" id="b-mode"><button data-m="simple">Vereinfacht</button><button data-m="advanced">Erweitert</button></span></span>
   <details class="menu um" id="u-menu"><summary title="Konto, Sprache, Darstellung"><i data-ic="user"></i><span id="u-name">Menü</span><i data-ic="chev"></i></summary>
@@ -7357,7 +7507,10 @@ body.con-only>*:not(#con){display:none!important}body.con-only #con-mode{display
    <div id="net-static"><div class="two"><label>IP-Adresse / Präfix<input id="net-ip" placeholder="192.168.1.50/24"></label><label>Gateway<input id="net-gw" placeholder="192.168.1.1"></label></div>
     <div class="two"><label>DNS (durch Komma getrennt)<input id="net-dns" placeholder="192.168.1.1, 1.1.1.1"></label><label>Hostname (optional)<input id="net-host" placeholder="linprint-empfang"></label></div></div>
    <div><button class="pri" onclick="netAsk()">Übernehmen …</button></div></div>
-  <p class="small" style="margin-top:12px">Ohne Bildschirm: Datei <code>linprint-netz.txt</code> auf die Boot-Partition legen (Vorlage: <code>linprint net template</code>). Shell: <code>sudo linprint net set ip 192.168.1.50/24 --gateway 192.168.1.1</code></p></section>
+  <p class="small" style="margin-top:12px">Ohne Bildschirm: Datei <code>linprint-netz.txt</code> auf die Boot-Partition legen (Vorlage: <code>linprint net template</code>). Shell: <code>sudo linprint net set ip 192.168.1.50/24 --gateway 192.168.1.1</code></p>
+  <h3 class="sub" style="margin-top:18px">Ports</h3>
+  <p class="hint">Auf welchen Ports LinPrint lauscht. <b>Druck-API nur ändern, wenn der neue Port auch im Befundportal bzw. auf den Arbeitsplätzen eingetragen wird</b> – sonst wird nicht mehr gedruckt. Shell: <code>sudo linprint port</code></p>
+  <div id="ports"></div></section>
  <section class="card adv" id="ca-card"><h2>Zertifikat verteilen</h2><div id="ca"><p class="empty">…</p></div></section>
  <section class="card adv" id="tls-card"><h2><span>HTTPS-Zertifikat &amp; Browser</span><span class="sp"></span><a class="small" href="/linprint.crt">Zertifikat herunterladen</a><button onclick="loadStats()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
   <p class="hint">Welche PCs/Browser dem LinPrint-Zertifikat vertrauen (seit Dienststart). „Warnung weggeklickt“ oder „abgelehnt“: Zertifikat auf dem PC importieren – Anleitung in der Konsole: <code>linprint cert</code></p>
@@ -7435,9 +7588,10 @@ body.con-only>*:not(#con){display:none!important}body.con-only #con-mode{display
   <h3 class="sub"><span>Ärztinnen und Ärzte</span><span class="sp"></span><button onclick="pxAdd()">+ Hinzufügen</button></h3>
   <div id="px-docs"></div>
   <div class="savebar"><button class="pri" onclick="savePraxis()">Speichern …</button></div></section>
- <section class="card adv" id="doc-card"><h2><span data-t="diag">Diagnose</span><span class="sp"></span><button onclick="loadDoctor()" data-t="run">Prüfen</button></h2><div id="doc"><p class="empty">–</p></div></section>
+ <section class="card adv" id="doc-card"><h2><span data-t="diag">Diagnose</span><span class="sp"></span><button onclick="loadDoctor()" data-t="run">Prüfen</button>
+  <button onclick="location='/ui/api/doctor/export'" title="Diagnose als Textdatei für den Support – ohne Druckinhalte und Passwörter"><i data-ic="download"></i> Exportieren</button></h2><div id="doc"><p class="empty">–</p></div></section>
  <section class="card adv" id="audit-card"><h2><span>Logs</span><span class="sp"></span>
-  <span class="btns"><button class="af pri" data-c="">Alle</button><button class="af" data-c="print">Drucker</button><button class="af" data-c="admin">Admin</button></span>
+  <span class="btns"><button class="af pri" data-c="">Alle</button><button class="af" data-c="print">Drucker</button><button class="af" data-c="admin">Admin</button><button class="af" data-c="auth">Anmeldungen</button></span>
   <button onclick="loadAudit()" title="Aktualisieren"><i data-ic="refresh"></i></button>
   <button onclick="location='/ui/api/audit/export'+(AUD?'?category='+AUD:'')" title="Als CSV-Datei exportieren (Excel)"><i data-ic="download"></i> Exportieren</button></h2>
   <p class="hint">Druckaufträge und Admin-Änderungen – nur Metadaten, nie Druckinhalte oder Passwörter. Zeile anklicken für alle Details.</p>
@@ -7475,6 +7629,10 @@ body.con-only>*:not(#con){display:none!important}body.con-only #con-mode{display
 <div id="nt"></div>
 <div id="chg"><b id="chg-n"></b><span class="lst" id="chg-l"></span><span class="sp"></span><button onclick="fxDiscard()">Verwerfen</button><button class="pri" onclick="fxConfirm()">Übernehmen …</button></div>
 <dialog id="cf-dlg" class="cf"></dialog>
+<div id="dbg" class="dbgw" hidden><div class="hd"><b>Debugging-Notizen</b><span class="sp"></span><button title="Als Datei exportieren (mit Diagnose)" onclick="location='/ui/api/doctor/export'"><i data-ic="download"></i></button><button title="Schliessen" onclick="dbgToggle(false)">×</button></div>
+ <div class="bd"><p class="hint">Was beim Testen auffällt – mit Zeit und Benutzer gespeichert. Bitte <b>keine Patientendaten</b> notieren.</p>
+ <textarea id="dbg-t" rows="3" maxlength="2000" placeholder="z.B. 10:42 Empfang: Etikett halb gedruckt, Rolle neu eingelegt"></textarea>
+ <div class="savebar" style="margin-top:8px;padding-top:0;border:0"><button class="pri" onclick="dbgAdd()">Notiz speichern</button></div><div id="dbg-l"></div></div></div>
 <div id="con"><div class="hd"><span style="font:700 13px ui-monospace,monospace;color:#4fd1bf">&gt;_</span><b>LinPrint-Konsole</b><span class="st" id="con-st" title="Schliesst nach 10 Min. ohne Eingabe">● verbunden</span><span class="sp"></span>
  <select id="con-mode" title="Darstellung der Konsole" onchange="conMode(this.value)"><option value="floating">Freischwebend</option><option value="tab">Neuer Tab</option><option value="docked">Angedockt</option></select>
  <button title="Minimieren" onclick="$('con').classList.toggle('min');$('con').classList.remove('max')">▁</button><button title="Maximieren" onclick="$('con').classList.toggle('max');$('con').classList.remove('min')">▢</button><button title="Ausblenden (mit exit beenden)" onclick="conToggle()">×</button></div>
@@ -7695,7 +7853,7 @@ async function stayActive(){lastPing=Date.now();try{const r=await fetch("/ui/api
 setInterval(()=>{if(!IDLE_END)return;const left=Math.round((IDLE_END-Date.now())/1000),w=$("idle-warn");
  if(left<=0){location="/login?idle=1";return}
  if(left<=60){w.hidden=false;$("idle-sec").textContent=left}else w.hidden=true},1000);
-async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object.assign({},S.i18n||{});showMode();try{renderOv()}catch(e){}
+async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object.assign({},S.i18n||{});showMode();try{renderOv();renderPorts()}catch(e){}
  if(!$("b-lang").options.length)$("b-lang").innerHTML=Object.entries(S.langs).map(([k,v])=>`<option value="${k}" title="${v}">${k.toUpperCase()}</option>`).join("");
  $("b-lang").value=S.lang;
  if(LANG!==S.lang){LANG=S.lang;setTR(L.strings);document.documentElement.lang=LANG;
@@ -7817,6 +7975,13 @@ function renderOv(){const box=$("ov");if(!box||!S)return;const cs=S.overview||[]
    <div class="kp"><div><b>${c.today}</b><span>${esc(T(pg?"Seiten heute":"heute"))}</span></div><div><b>${d===null?"–":(d>0?"+":"")+d+"%"}</b><span>${esc(T("zu gestern"))}</span></div>
    <div><b>${esc(last)}</b><span>${esc(T("letzter Druck"))}</span></div><div><b class="${c.errors?"bad":""}">${c.errors}</b><span>${esc(T("Fehler heute"))}</span></div></div>
    <div class="spark">${(c.series||[]).map(v=>`<i class="${v?"":"z"}" style="height:${v?Math.max(8,100*v/mx):4}%" title="${v}"></i>`).join("")}</div></div>`}).join("")}
+/* Punkt 28: Ports in der Weboberfläche (rotes Fenster, Dienst startet neu) */
+const PORTS=[["api-http","api_port_http","Druck-API (HTTP)"],["api-https","api_port_https","Druck-API (HTTPS)"],["web-http","web_port_http","Weboberfläche (HTTP)"],["web-https","web_port_https","Weboberfläche (HTTPS)"]];
+function renderPorts(){const b=$("ports");if(!b||!S||!S.net)return;if(b.querySelector("input:focus"))return;
+ b.innerHTML=`<div class="kv">${PORTS.map(([n,k,l])=>`<span>${esc(T(l))}</span><span class="inl" style="max-width:320px"><input type="number" min="1024" max="65535" id="pt-${n}" value="${esc(S.net[k])}"><button onclick='portAsk(${J(n)},${J(k)},${J(l)})'>${esc(T("Ändern …"))}</button></span>`).join("")}</div>`}
+function portAsk(n,k,l){const v=$("pt-"+n).value.trim();if(v===String(S.net[k]))return toast(T("Keine Änderung"),"warn");
+ const api_=n.startsWith("api");cfAskType(T("Port ändern"),`<p><b>${esc(T(l))}</b>: ${esc(S.net[k])} → <b>${esc(v)}</b></p><div class="hint">• ${esc(T("Der Dienst startet kurz neu."))}<br>${api_?"• <b>"+esc(T("Das Befundportal und alle Arbeitsplätze müssen danach den neuen Port verwenden – sonst wird nicht mehr gedruckt."))+"</b><br>":""}• ${esc(T("Firewall: auf dem Pi ggf. sudo linprint firewall ausführen."))}</div>`,"port",T("Port ändern"))
+ .then(o=>o&&api("/ui/api/ports",{name:n,port:+v}).then(r=>{toast(T("Port geändert – Dienst startet neu"));if(r.restart)waitRestart()}).catch(e=>toast(e.message,false)))}
 const reprintLast=n=>{const j=S.jobs.find(j=>j.printer===n&&(S.reprint||{})[j.id]!=null);if(j)reprint(j.id,n)};
 function renderSetup(){const p=S.raw[0],box=$("simple-setup");box.style.display=S.raw.length<=1?"":"none";if(S.raw.length>1)return;
  const b=(t,s,f,i)=>`<button onclick="${f}">${ic(i||"more")}<span class="tx"><b>${t}</b><span>${s}</span></span></button>`;
@@ -7918,7 +8083,7 @@ function goSearch(){try{localStorage.setItem("lp-mode","advanced")}catch(e){}sho
 const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,action:a});toast(a==="calibrate"?"Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor":"Fortgesetzt")});
 // ---- Audit-Log ----
 let AUD="";
-const AUD_TXT={LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
+const AUD_TXT={LOGIN:"Angemeldet",LOGIN_FAILED:"Fehlversuch",LOGOUT:"Abgemeldet",LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
  PRINTER_UPDATED:"Drucker geändert",STATION_SAVED:"Arbeitsplatz gespeichert",STATION_DELETED:"Arbeitsplatz entfernt",SETTINGS_CHANGED:"Einstellung geändert",
  QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert",UPDATE_STARTED:"Update gestartet",UPDATE_ROLLEDBACK:"Update zurückgerollt",SERVICE_RESTART:"LinPrint neu gestartet",TICKET_SENT:"Ticket gesendet",NETWORK_CHANGE:"Netzwerk geändert",NETWORK_CONFIRMED:"Netzwerk bestätigt",CERT_CA_ENABLED:"Eigene Zertifizierungsstelle aktiviert",CERT_CA_DISABLED:"Zurück auf bisheriges Zertifikat",CERT_RENEWED:"Zertifikat erneuert",PC_RENAME:"PC benannt",PC_ASSIGN:"PC zugeordnet",PC_IGNORE:"PC ignoriert",PC_UNIGNORE:"PC wieder erfasst",PC_REMOVE:"PC entfernt",DEVICE_REBOOT:"Gerät neu gestartet"};
 function audDetails(e){const d=e.details||{};if(e.category==="PRINT")
@@ -7930,7 +8095,7 @@ async function loadAudit(){const r=await api("/ui/api/audit"+(AUD?"?category="+A
 function audRender(){const all=AUD_E,show=all.slice(0,AUD_N);
  $("audit").innerHTML=show.length?`<table><thead><tr><th>${esc(T("Zeit"))}</th><th>${esc(T("Benutzer"))}</th><th>${esc(T("Bereich"))}</th><th>${esc(T("Aktion"))}</th><th>${esc(T("Details"))}</th><th>${esc(T("Status"))}</th></tr></thead><tbody>`+
   show.map((e,i)=>`<tr class="lrow" data-i="${i}"><td>${esc(e.created_at.replace("T"," "))}</td><td>${esc(e.username)}</td>
-  <td><span class="badge ${e.category==="PRINT"?"lab":""}">${e.category==="PRINT"?"Drucker":"Admin"}</span></td><td>${esc(AUD_TXT[e.action]||e.action)}</td>
+  <td><span class="badge ${e.category==="PRINT"?"lab":e.category==="AUTH"?"on":""}">${e.category==="PRINT"?"Drucker":e.category==="AUTH"?"Anmeldung":"Admin"}</span></td><td>${esc(AUD_TXT[e.action]||e.action)}</td>
   <td class="small lsum">${audDetails(e)}</td><td class="st ${e.status==="SUCCESS"?"ok":"error"}">${e.status==="SUCCESS"?"OK":"Fehler"}</td></tr>`).join("")+`</tbody></table>`
   :`<p class="empty" style="padding:12px">Noch keine Einträge.</p>`;
  $("audit-more").innerHTML=all.length?`<span>${esc(T("{0} von {1} Einträgen").replace("{0}",show.length).replace("{1}",all.length))}</span><span>`+
@@ -7982,7 +8147,8 @@ function caRender(){if(!SEC||!$("ca"))return;const c=SEC.cert,ca=c.mode==="ca",L
  $("ca").innerHTML=`<div class="alert ${ca?"ok":""}" style="margin-bottom:12px">${ca?esc(T("Eigene Zertifizierungsstelle aktiv – das Stammzertifikat gilt nur für dieses Gerät. Erneuerungen laufen automatisch, die PCs müssen nichts mehr tun.")):
   esc(T("Zurzeit selbst signiertes Zertifikat: nach jeder Erneuerung müssen alle PCs neu importieren. Mit der eigenen Zertifizierungsstelle nur noch einmal."))}</div>
  <div class="kv" style="grid-template-columns:170px 1fr">${row("Seite für die PCs",c.page,1)}${row("Datei",c.file,1)}${row("Fingerabdruck",c.fingerprint||"–")}
-  ${row("Ohne Admin (PowerShell)",c.ps_user,1)}${row("Alle Benutzer (Admin)",c.certutil,1)}${row("Per RMM (PowerShell)",c.rmm,1)}<span>GPO</span><span class="small">${esc(T(c.gpo))}</span></div>
+  ${row("Ohne Admin (PowerShell)",c.ps_user,1)}${row("Alle Benutzer (Admin)",c.certutil,1)}${row("Per RMM (PowerShell)",c.rmm,1)}<span>GPO</span><span class="small">${esc(T(c.gpo))}</span>
+  ${c.mac?row("macOS (Terminal)",c.mac,1)+row("Linux Debian/Ubuntu",c.linux_deb,1)+row("Linux Fedora/RHEL",c.linux_rpm,1)+row("Linux openSUSE/SLES",c.linux_suse,1)+row("Chrome/Firefox unter Linux",c.nss,1)+row("Fingerabdruck prüfen",c.verify,1):""}</div>
  <div class="btns" style="margin-top:12px"><button onclick="window.open('/zertifikat','_blank','noopener')">${esc(T("Seite öffnen"))}</button>
   ${ca?`<button class="del" onclick="caAsk(false)">${esc(T("Zurück auf bisheriges Zertifikat…"))}</button>`:`<button class="pri" onclick="caAsk(true)">${esc(T("Auf eigene Zertifizierungsstelle umstellen…"))}</button>`}</div>
  <h3 class="sub" style="margin-top:18px">${esc(T("Browser: Zugriff aufs lokale Netzwerk"))}</h3>
@@ -8333,7 +8499,7 @@ function delPrinter(n,type){const li=[],q=(S.queue||[]).filter(x=>x.printer===n)
  if(type==="system")li.push(T("Die CUPS-Warteschlange wird gelöscht."));
  li.push(T("Der Drucker selbst wird nicht verändert – er kann jederzeit wieder hinzugefügt werden."));
  cfAsk("Drucker entfernen",`<p><b>${esc(n)}</b></p><div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div>`,"Entfernen",true,true)
- .then(o=>o&&act(()=>api(type==="system"?"/ui/api/cups/delete":"/ui/api/printers/delete",{name:n}),"Entfernt"))}
+ .then(o=>o&&act(()=>api(type==="system"?"/ui/api/cups/delete":"/ui/api/printers/delete",{name:n}),"✓ "+T("Drucker entfernt")+" – "+n))}
 const testPrint=(n,k)=>act(async()=>{const r=await api("/ui/api/test",{printer:n,type:k,label:k!=="zpl"&&n===S.defaults.label});jobToast(r.job)});
 // ---- Mitschnitt ----
 function capText(){const u=S.capture_until*1000;return u>Date.now()?`<b style="color:#d9480f">aktiv</b> bis ${new Date(u).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"})} <button onclick="setCapture(0)">Stoppen</button>`
@@ -8403,10 +8569,20 @@ function openAdd(d){ADD=d||{};const cupsOk=S.lpadmin&&S.cups_enabled;
  $("f-uris").innerHTML=Object.values(u).map(x=>`<option value="${esc(x)}">`).join("");setModels([],"everywhere");
  $("f-dq").value=(d.model||"").split(/[ ,]/).slice(0,2).join(" ");$("f-desc").value=d.title||"";$("f-loc").value="";
  $("f-def").value=(d.label&&!S.defaults.label)?"label":"";$("dlg-title").textContent=d.title?"Hinzufügen: "+d.title:"Drucker manuell hinzufügen";setKind();dlg.showModal()}
-async function submitAdd(){const k=radio("kind"),b=$("f-ok");b.disabled=true;b.textContent="Wird eingerichtet…";
+/* Punkt 23: in der vereinfachten Ansicht nur hinzufügen, wenn der Drucker erreichbar ist – Prüfschritte sichtbar */
+async function reachSteps(){const ip=$("f-ip").value.trim(),port=$("f-port").value.trim()||"9100",e=$("f-test");
+ const st=[[T("Adresse eingegeben"),!!ip]];const draw=(x)=>e.innerHTML=`<ol class="chk-steps">${x.map(([t,v])=>`<li class="${v===true?"ok":v===false?"bad":"run"}">${v===true?ic("check"):v===false?ic("x"):"…"} ${esc(t)}</li>`).join("")}</ol>`;
+ if(!ip){draw(st);return false}st.push([T("Netzwerk: Drucker antwortet auf Port {0}").replace("{0}",port),null]);draw(st);
+ let d=null;try{d=(await api("/ui/api/probe",{ip:ip+":"+port})).device}catch(x){}
+ st[1][1]=!!(d&&d.reachable);if(!st[1][1]){st.push([T("Drucker nicht erreichbar – eingeschaltet? Netzwerkkabel? IP richtig?"),false]);draw(st);return false}
+ st.push([d.model?T("Drucker erkannt: {0}").replace("{0}",d.model):T("Drucker antwortet (Modell unbekannt)"),true]);draw(st);
+ if(d.model&&!$("f-name").value)$("f-name").value=d.suggested_name||"";return true}
+async function submitAdd(){const k=radio("kind"),b=$("f-ok");
+ if(k==="raw"&&radio("conn")!=="usb"&&document.body.classList.contains("simple")&&!(await reachSteps()))return toast(T("Drucker nicht erreichbar – nicht hinzugefügt"),false);
+ b.disabled=true;b.textContent="Wird eingerichtet…";
  try{const def=$("f-def").value;
   if(k==="raw"){const r=await api("/ui/api/printers/add",{name:$("f-name").value,conn:radio("conn"),ip:$("f-ip").value,port:$("f-port").value,device:$("f-dev").value,
-   usb_id:ADD.usb_id||"",model:ADD.model||"",language:$("f-lang").value,dpi:$("f-dpi").value,set_default:def});toast(`Hinzugefügt (${r.printer.dpi} dpi)`)}
+   usb_id:ADD.usb_id||"",model:ADD.model||"",language:$("f-lang").value,dpi:$("f-dpi").value,set_default:def});toast(`✓ ${T("Drucker hinzugefügt")} – ${r.printer.name||$("f-name").value} (${r.printer.dpi} dpi)`)}
   else{const r=await api("/ui/api/cups/add",{name:$("f-name").value,uri:$("f-uri").value,model:$("f-model").value,description:$("f-desc").value,location:$("f-loc").value,set_default:def});toast("Angelegt als "+r.name)}
   dlg.close();await load();if(D&&D.results.length)poll()}catch(e){toast(e.message,false)}finally{b.disabled=false;b.textContent="Hinzufügen"}}
 /* ================= 2.0.2: Navigation, Glocke, Funktionen, Info, Web-Konsole ================= */
@@ -8619,6 +8795,14 @@ function conMode(m){if(m==="tab"){window.open(location.pathname+"?konsole=1","li
  h.addEventListener("pointerup",()=>{if(!d)return;d=null;try{localStorage.setItem("lp-con-pos",JSON.stringify([parseInt(c.style.left),parseInt(c.style.top)]))}catch(e){}});
  if(/[?&]konsole=1/.test(location.search)){document.body.classList.add("con-only");document.title="LinPrint – Konsole";
   const go=()=>{if(S){if(!CON.open)conToggle()}else setTimeout(go,300)};setTimeout(go,300)}})();
+/* Debugging-Modus: Notizen (Punkt 17) */
+function dbgToggle(o){const w=$("dbg");const show=o===undefined?w.hidden:o;w.hidden=!show;$("b-dbg").classList.toggle("on",show);if(show){dbgLoad();setTimeout(()=>$("dbg-t").focus(),50)}}
+async function dbgLoad(){try{const r=await api("/ui/api/debug/notes");dbgRender(r.notes)}catch(e){toast(e.message,false)}}
+function dbgRender(ns){$("dbg-l").innerHTML=ns.length?ns.map(n=>`<div class="dn"><div class="dm">${esc(String(n.time).replace("T"," ").slice(0,16))} · ${esc(n.user)}${n.edited?" · "+esc(T("bearbeitet")):""}
+ <span class="sp"></span><button title="${esc(T("Bearbeiten"))}" onclick='dbgEdit(${J(n.id)})'>✎</button><button class="del" title="${esc(T("Löschen"))}" onclick='dbgDel(${J(n.id)})'>×</button></div><div class="dt" id="dn-${esc(n.id)}">${esc(n.text)}</div></div>`).join(""):`<p class="empty">${esc(T("Noch keine Notizen."))}</p>`}
+async function dbgAdd(){const t=$("dbg-t").value.trim();if(!t)return;try{const r=await api("/ui/api/debug/notes",{action:"add",text:t});$("dbg-t").value="";dbgRender(r.notes);toast(T("Notiz gespeichert"))}catch(e){toast(e.message,false)}}
+async function dbgEdit(id){const el=$("dn-"+id),t=prompt(T("Notiz bearbeiten"),el?el.textContent:"");if(t===null)return;try{const r=await api("/ui/api/debug/notes",{action:"edit",id,text:t});dbgRender(r.notes)}catch(e){toast(e.message,false)}}
+function dbgDel(id){cfAsk("Notiz löschen",`<p>${esc(T("Diese Notiz wird gelöscht."))}</p>`,"Löschen",true).then(o=>o&&api("/ui/api/debug/notes",{action:"delete",id}).then(r=>dbgRender(r.notes)).catch(e=>toast(e.message,false)))}
 function conToggle(){if(!S||!S.web_console)return toast(T("Web-Konsole ist ausgeschaltet"),false);if(!CON.open&&conModeGet()==="tab"&&!document.body.classList.contains("con-only")){window.open(location.pathname+"?konsole=1","linprint-konsole");return}CON.open=!CON.open;$("con").classList.toggle("open",CON.open);$("b-con").classList.toggle("on",CON.open);
  if(CON.open){conApply();if(!CON.ok)conAuth();else $("con-in").focus()}}
 function conAuth(){$("con-st").classList.remove("on");$("con-auth").style.display="flex";$("con-in-row").style.display="none";$("con-out").style.display="none";
@@ -8678,7 +8862,7 @@ function setHH(){const h=document.querySelector("header");if(h)document.document
 setHH();addEventListener("resize",setHH);
 /* ---- bei jedem Laden ---- */
 function ui202(){whatsNew();ntRender();if(!document.activeElement.closest("#fx"))fxRender();spgFill();$("nav-ver").textContent="v"+S.version;
- $("b-con").style.display=S.web_console?"":"none";if(!S.web_console&&CON.open){CON.open=false;$("con").classList.remove("open")}
+ $("b-con").style.display=S.web_console?"":"none";$("b-dbg").style.display=S.debug?"":"none";if(!S.debug&&!$("dbg").hidden)dbgToggle(false);if(!S.web_console&&CON.open){CON.open=false;$("con").classList.remove("open")}
  $("con-p").innerHTML=CON.job?"":conPrompt();
  if(document.body.classList.contains("pages")!==pgOn())pgShow(location.hash.slice(1)||"g0")}
 
@@ -8733,6 +8917,8 @@ FEATURES = [
     ("status_page", "general", "status_page", "Oberfläche", "Statusseite ohne Login", "Startseite mit Ampel und Support-Kontakt", "bool"),
     ("status_actions", "general", "status_actions", "Oberfläche", "Aktionen auf der Statusseite", "Testetikett und „Fortsetzen“ ohne Anmeldung", "bool"),
     ("web_console", "security", "web_console", "Oberfläche", "Web-Konsole", "„>_“ oben rechts – nur LinPrint-Befehle, Passwort beim Öffnen", "bool"),
+    ("debug_mode", "features", "debug_mode", "Oberfläche", "Debugging-Modus",
+     "Symbol neben „>_“ für Notizen beim Testen, ausführlicheres Systemlog – keine Patientendaten notieren", "bool"),
     ("reprint", "jobs", "reprint_minutes", "Drucken", "„Nochmals drucken“", "Letzte Aufträge 10 Min. im Arbeitsspeicher", "minutes"),
     ("retry", "queue", "enabled", "Drucken", "Nachdrucken, wenn der Drucker wieder erreichbar ist",
      "Aus = Auftrag schlägt sofort fehl (empfohlen). Ein = wartet höchstens 5 Min.", "bool"),
@@ -9030,7 +9216,7 @@ CONSOLE_ALLOWED = {
     "ipconfig", "port", "show", "backup", "sdcard", "reprint", "alerts", "update", "downgrade", "rollback", "doctor",
     "discover", "probe", "printers", "add-printer", "add-cups", "drivers", "remove-printer", "default", "zebra",
     "config", "capture", "test", "cert", "firewall", "web", "praxis", "preview", "version", "help", "info", "feature",
-    "cups", "restart", "reboot", "pc", "ticket", "rmm", "security",
+    "cups", "restart", "reboot", "pc", "ticket", "rmm", "security", "notes", "printer-web",
 }
 
 
@@ -10523,7 +10709,57 @@ def cmd_passwd(cfg, args):
     print(f"Konto '{user}' gespeichert – alle bestehenden Anmeldungen wurden beendet.")
 
 
+def cmd_printer_web(cfg, args):
+    """Link zur Weboberfläche eines Druckers: erkannt (https/http/Spezialport) oder von Hand eingetragen."""
+    ps = printers_overview(cfg)
+    if not args.name:
+        for p in ps:
+            man = cfg.get("printer_web", p["name"], "")
+            print(f"  {p['name']:<24} {man or printer_web_url(cfg, p) or '–'}" + (color("2", "  (von Hand)") if man else ""))
+        print(color("2", "\n  Ändern: sudo linprint printer-web NAME URL   ·   automatisch: sudo linprint printer-web NAME auto"))
+        return
+    p = next((p for p in ps if p["name"] == args.name), None)
+    if not p:
+        raise SystemExit(f"Drucker „{args.name}“ nicht gefunden")
+    if not args.url:
+        return print(cfg.get("printer_web", p["name"], "") or printer_web_url(cfg, p) or "–")
+    need_root("printer-web", console=True)
+    url = "" if args.url.lower() == "auto" else args.url.strip()
+    if url and not re.match(r"^https?://[^\s]+$", url):
+        raise SystemExit("Adresse muss mit http:// oder https:// beginnen")
+    if not cfg.cp.has_section("printer_web"):
+        cfg.cp.add_section("printer_web")
+    cfg.set("printer_web", p["name"], url)
+    cfg.save()
+    ok(f"{p['name']}: {url or 'automatisch erkennen'}")
+
+
+def cmd_debug(cfg, args):
+    """Debugging-Notizen wie in der Weboberfläche (Symbol neben „>_“)."""
+    if args.action == "list":
+        ns = debug_notes(cfg)
+        if not feature_on(cfg, "debug_mode"):
+            print(color("33", f"Debugging-Modus ist aus – einschalten: {sudo_hint()}linprint feature debug_mode on"))
+        for n in ns:
+            print(f"  {color('2', n['id'])}  {n['time'].replace('T', ' ')[:16]}  {n.get('user', '')}: {n['text']}")
+        if not ns:
+            print("Noch keine Notizen.")
+        return
+    need_root(f"notes {args.action}", console=True)
+    if not feature_on(cfg, "debug_mode"):
+        raise SystemExit(f"Debugging-Modus ist aus – zuerst: {sudo_hint()}linprint feature debug_mode on")
+    if args.action == "clear" and not ask_confirm("Alle Debugging-Notizen löschen?"):
+        return print("Abgebrochen – nichts verändert.")
+    t = " ".join(args.text)
+    debug_note_action(cfg, args.action, actor(), t if args.action == "delete" else "", t if args.action == "add" else "")
+    ok({"add": "Notiz gespeichert", "delete": "Notiz gelöscht", "clear": "Alle Notizen gelöscht"}[args.action])
+
+
 def cmd_doctor(cfg, args):
+    if getattr(args, "export", None):
+        with open(args.export, "w", encoding="utf-8") as f:
+            f.write(diagnose_report(cfg))
+        return ok(f"Diagnose gespeichert: {args.export}")
     sym = {"ok": color("32", "✓"), "warn": color("33", "!"), "error": color("31", "✗")}
     worst = "ok"
     print(color("1", f"LinPrint {VERSION} – Diagnose\n"))
@@ -12176,6 +12412,33 @@ def port_listening(port, host="127.0.0.1"):
     return tcp_reachable(host, port, timeout=0.6)
 
 
+def port_check(cfg, name, port):
+    """Neuen Port prüfen (Weboberfläche): 1024–65535, nicht doppelt, nicht von einem anderen Programm belegt. Gibt den alten Port zurück."""
+    if name not in PORT_NAMES:
+        raise ValueError("Unbekannter Port")
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        raise ValueError("Port muss eine Zahl sein")
+    if not 1024 <= port <= 65535:
+        raise ValueError("Port 1024–65535 wählen")
+    key, label = PORT_NAMES[name]
+    old = cfg.getint("network", key)
+    if port == old:
+        raise ValueError(f"{label} verwendet bereits Port {port}")
+    others = {cfg.getint("network", k): l for n, (k, l) in PORT_NAMES.items() if n != name}
+    if port in others:
+        raise ValueError(f"Port {port} wird schon von „{others[port]}“ verwendet")
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("0.0.0.0", port))
+        s.close()
+    except OSError:
+        raise ValueError(f"Port {port} ist bereits von einem anderen Programm belegt")
+    return old
+
+
 def cmd_port(cfg, args):
     if args.action in ("show", None):
         fw = ""
@@ -12723,7 +12986,9 @@ def cmd_cert(cfg, args, quiet=False):
         print(color("1", f"\n  Zertifikat verteilen ({'eigene Zertifizierungsstelle' if d['mode'] == 'ca' else 'selbst signiert'})\n"))
         for k, v in (("Seite für PCs", d["page"]), ("Datei", d["file"]), ("SHA-256", d["fingerprint"]),
                      ("Ohne Admin", d["ps_user"]), ("Alle Benutzer", d["certutil"] + "   (als Administrator)"),
-                     ("RMM (PowerShell)", d["rmm"]), ("GPO", d["gpo"])):
+                     ("RMM (PowerShell)", d["rmm"]), ("GPO", d["gpo"]), ("macOS", d["mac"]),
+                     ("Debian/Ubuntu", d["linux_deb"]), ("Fedora/RHEL", d["linux_rpm"]), ("openSUSE/SLES", d["linux_suse"]),
+                     ("Chrome/Firefox Linux", d["nss"]), ("Fingerabdruck", d["verify"])):
             print(f"  {color('38;5;110', (k + ':').ljust(18))} {v}")
         print()
         return
@@ -13353,8 +13618,15 @@ def build_parser():
     p.add_argument("--purge", action="store_true", default=None, help="auch Einstellungen, Statistik, Zertifikat und Logs löschen")
     p.add_argument("--keep-data", dest="purge", action="store_false", help="Einstellungen und Statistik behalten")
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfragen (z.B. NinjaOne)")
-    add("doctor", "Installation prüfen")
+    dp = add("doctor", "Installation prüfen")
+    dp.add_argument("--export", metavar="DATEI", help="Diagnose als Textdatei speichern (für den Support, ohne Druckinhalte)")
     add("info", "Version, Gerät, Zertifikat und Support anzeigen")
+    wp = add("printer-web", "Adresse der Druckeroberfläche anzeigen oder von Hand festlegen (leer = automatisch erkennen)")
+    wp.add_argument("name", nargs="?", help="Druckername")
+    wp.add_argument("url", nargs="?", help="z.B. https://10.0.0.5:8443/ – „auto“ = wieder automatisch")
+    gp = add("notes", "Debugging-Notizen (Debugging-Modus): anzeigen, hinzufügen, löschen")
+    gp.add_argument("action", nargs="?", choices=["list", "add", "delete", "clear"], default="list")
+    gp.add_argument("text", nargs="*", help="Text der Notiz bzw. ID zum Löschen")
     fp = add("feature", "Funktionen ein-/ausschalten (wie Weboberfläche → Funktionen)")
     fp.add_argument("name", nargs="?", help="Funktion, z.B. retry, web_console, status_page")
     fp.add_argument("state", nargs="?", choices=["on", "off"], help="on oder off")
@@ -13736,7 +14008,8 @@ def main(argv=None):
             pass
     handlers = {
         "run": lambda: serve(cfg), "debug": lambda: serve(cfg, debug=True),
-        "setup": lambda: cmd_setup(cfg, args), "doctor": lambda: cmd_doctor(cfg, args),
+        "setup": lambda: cmd_setup(cfg, args), "doctor": lambda: cmd_doctor(cfg, args), "notes": lambda: cmd_debug(cfg, args),
+        "printer-web": lambda: cmd_printer_web(cfg, args),
         "info": lambda: print(info_text(cfg)), "feature": lambda: cmd_feature(cfg, args),
         "passwd": lambda: cmd_passwd(cfg, args), "service": lambda: cmd_service(cfg, args),
         "discover": lambda: cmd_discover(cfg, args), "probe": lambda: cmd_probe(cfg, args),

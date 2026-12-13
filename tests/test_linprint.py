@@ -237,7 +237,12 @@ class UpdateTests(Base):
 
     def test_version_compare(self):
         self.assertGreater(lp._vtuple("1.10.0"), lp._vtuple("1.9.3"))
-        self.assertEqual(lp._vtuple("v1.4.0"), (1, 4, 0))
+        self.assertEqual(lp._vtuple("v1.4.0"), lp._vtuple("1.4.0"))
+        # 2.0.3: Vorabversionen (-rc) sind älter als die finale Version
+        self.assertLess(lp._vtuple("2.0.3-rc1"), lp._vtuple("2.0.3-rc2"))
+        self.assertLess(lp._vtuple("2.0.3-rc2"), lp._vtuple("2.0.3"))
+        self.assertLess(lp._vtuple("2.0.2"), lp._vtuple("2.0.3-rc1"))
+        self.assertGreater(lp._vtuple("2.0.4"), lp._vtuple("2.0.3"))
 
 
 class StatsTests(Base):
@@ -1268,6 +1273,90 @@ class V202ParityDesignTests(Base):
             self.assertIn('role="switch"', m.group(0))
         self.assertNotIn("Ansicht:", ui)
         self.assertEqual(lp.ui_theme(lp.Config(tempfile.mkdtemp())), "gray")
+
+
+class V203Tests(Base):
+    """2.0.3: Fehlerbehebungen und neue Funktionen."""
+
+    def test_count_unit(self):
+        self.cfg.save_manual_printers([{"name": "Z", "type": "network", "ip": "10.0.0.5", "port": 9100, "language": "zpl"},
+                                       {"name": "HP9100", "type": "network", "ip": "10.0.0.6", "port": 9100, "language": "passthrough"}])
+        self.assertEqual(lp.count_unit(self.cfg, "Z", "pdf"), "labels")          # Zebra: PDF wird zu ZPL → Etiketten
+        self.assertEqual(lp.count_unit(self.cfg, "HP_Buero", "pdf"), "pages")    # CUPS-Drucker → Seiten
+        self.assertEqual(lp.count_unit(self.cfg, "HP9100", "pdf"), "pages")      # direkter Büro-Drucker → Seiten
+
+    def test_feature_groups_contiguous(self):
+        groups = [f[3] for f in lp.FEATURES]
+        seen = []
+        for g in groups:
+            if seen and seen[-1] == g:
+                continue
+            self.assertNotIn(g, seen, f"Gruppe „{g}“ erscheint doppelt")
+            seen.append(g)
+
+    def test_status_lines_grouped(self):
+        summ = {"uptime": 60, "web": "https://x", "queue": 0, "today": 0,
+                "printers": [{"name": "Labor", "status": "Available", "status_text": "Bereit", "type": "network"},
+                             {"name": "Empfang", "status": "Unreachable", "status_text": "Nicht erreichbar", "type": "network"},
+                             {"name": "HP_Buero", "status": "Available", "status_text": "Bereit", "type": "system"}]}
+        r = lp.status_lines(self.cfg, summ)
+        txt = r if isinstance(r, str) else "\n".join(r)
+        self.assertIn("2 bereit · 1 gestört", txt)
+        self.assertIn("→ Labor", txt); self.assertIn("Büro (CUPS)", txt)
+
+    def test_port_check(self):
+        with self.assertRaises(ValueError):
+            lp.port_check(self.cfg, "api-http", 80)
+        with self.assertRaises(ValueError):
+            lp.port_check(self.cfg, "api-http", self.cfg.getint("network", "web_port_https"))
+        with self.assertRaises(ValueError):
+            lp.port_check(self.cfg, "gibts-nicht", 40000)
+
+    def test_debug_notes_and_report(self):
+        ns = lp.debug_note_action(self.cfg, "add", "admin", text="Etikett halb gedruckt")
+        self.assertEqual(ns[0]["text"], "Etikett halb gedruckt")
+        lp.debug_note_action(self.cfg, "edit", "admin", ns[0]["id"], "neu")
+        self.assertEqual(lp.debug_notes(self.cfg)[0]["text"], "neu")
+        rep = lp.diagnose_report(self.cfg)
+        self.assertIn("Debug-Notizen", rep); self.assertIn("== Prüfungen ==", rep)
+        self.assertNotRegex(rep, r"(?i)password\s*=\s*[^*\s]")
+        lp.debug_note_action(self.cfg, "delete", "admin", ns[0]["id"])
+        self.assertEqual(lp.debug_notes(self.cfg), [])
+
+    def test_printer_host(self):
+        self.assertEqual(lp.printer_host({"device": "ipp://10.10.30.60/ipp/print"}), "10.10.30.60")
+        self.assertEqual(lp.printer_host({"uri": "socket://hp.local:9100"}), "hp.local")
+        self.assertEqual(lp.printer_host({"ip": "1.2.3.4"}), "1.2.3.4")
+        self.cfg.cp.add_section("printer_web"); self.cfg.set("printer_web", "Z", "https://10.0.0.5:8443/")
+        self.assertEqual(lp.printer_web_url(self.cfg, {"name": "Z", "ip": "10.0.0.5"}), "https://10.0.0.5:8443/")
+
+    def test_web_console_may_change_settings(self):
+        old = os.environ.get("LINPRINT_CONSOLE")
+        os.environ["LINPRINT_CONSOLE"] = "1"
+        try:
+            lp.need_root("feature x on", console=True)            # erlaubt
+            if not lp.is_root():
+                with self.assertRaises(SystemExit) as e:
+                    lp.need_root("update")                           # braucht weiterhin root
+                self.assertIn("Web-Konsole nicht", str(e.exception))
+            self.assertEqual(lp.sudo_hint(), "")
+        finally:
+            os.environ.pop("LINPRINT_CONSOLE", None) if old is None else os.environ.__setitem__("LINPRINT_CONSOLE", old)
+
+    def test_cert_mac_linux(self):
+        d = lp.cert_distribution(self.cfg)
+        self.assertTrue(d["name_pem"].endswith(".crt"))
+        self.assertIn("add-trusted-cert", d["mac"]); self.assertIn("update-ca-certificates", d["linux_deb"])
+        self.assertIn("update-ca-trust", d["linux_rpm"]); self.assertIn("sha256", d["verify"])
+
+    def test_ui_2_0_3(self):
+        ui = lp.WEB_UI
+        for k in ('id="ov-card"', 'id="con-mode"', 'id="b-dbg"', 'id="con-err"', 'autocapitalize="off"', 'id="ports"',
+                  'data-c="auth"', "/ui/api/doctor/export"):
+            self.assertIn(k, ui)
+        self.assertNotIn('["pv-card"', ui)                           # „Etikett prüfen“ nicht mehr in der Navigation
+        self.assertNotIn("cycleTheme()\" title", ui)                # Darstellung als Auswahlliste
+
 
 if __name__ == "__main__":
     unittest.main()
