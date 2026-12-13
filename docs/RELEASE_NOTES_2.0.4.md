@@ -18,7 +18,7 @@ Fehlerbehebungen und Feinschliff aus dem Test von 2.0.3 auf Pi 4 und Pi 5 mit ec
 - **Testetikett in der richtigen Grösse:** LinPrint liest Breite und Länge des eingelegten Etiketts aus dem Zebra (SGD) und passt das Testetikett an. Mit Rahmen sowie Grösse in mm und dpi. Kann der Drucker die Grösse nicht liefern, wird wie bisher gedruckt.
 - **„Zebra-Status vor jedem Druck prüfen“** ist bei Neuinstallationen aus (wie im Handbuch beschrieben). Bestehende Installationen behalten ihre Einstellung.
 - **CUPS ausschalten** zeigt ein rotes Fenster: CUPS bleibt installiert, die Warteschlangen bleiben erhalten, und vorher kann eine Sicherung heruntergeladen werden. Deinstallieren geht bewusst nur in der Shell: `sudo linprint cups off --purge`. Der Standard-Dokumentdrucker wird dabei geleert (wie in der Shell).
-- **Übersicht:** einheitliche Beschriftungen („Heute“, „vs. gestern“, „Letzter Druck“, „Fehler heute“). Auf schmalen Kacheln erscheinen die Werte im 2×2-Raster. „keine Weboberfläche“ ist dezent abgesetzt, und der leere Verlauf wird ausgeblendet.
+- **Übersicht:** einheitliche Beschriftungen („Heute“, „vs. gestern“, „Letzter Druck“, „Fehler heute“). Auf schmalen Kacheln erscheinen die Werte im 2×2-Raster. „keine Weboberfläche“ ist dezent abgesetzt, und der leere Verlauf wird ausgeblendet. **Alle Kacheln sind gleich gross**, in der erweiterten und der vereinfachten Ansicht.
 
 ## Web-Konsole
 - Beim Öffnen erscheinen der Banner und eine Zeile („LinPrint 2.0.4 · Bereit …“), bei einer Störung zusätzlich eine rote Zeile. Den ganzen Status zeigt `status`. In schmalen Fenstern steht statt des Banners nur „LinPrint“.

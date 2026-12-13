@@ -7487,6 +7487,10 @@ body.simple #b-dbg{display:none!important}#con.max{top:calc(var(--hh,57px) + 16p
 #side details[open]>summary .chv::before{transform:rotate(45deg)}
 #side summary::before{display:none!important}
 /* ---- 2.0.4 ---- */
+/* Übersicht: alle Kacheln gleich gross (erweitert und vereinfacht) */
+.ovg{grid-auto-rows:1fr;align-items:stretch}.ovg .pt{height:100%;box-sizing:border-box}.ovg .kp{margin-top:auto}.ovg .kp div{display:flex;flex-direction:column;justify-content:center;min-height:52px}
+.tiles{display:grid;grid-template-columns:1fr;grid-auto-rows:1fr}.tiles>.prow{height:100%;box-sizing:border-box}
+.kpis{grid-auto-rows:1fr}.kpi{height:100%;box-sizing:border-box}
 #side .nb.dot{display:inline-flex!important;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;font-size:11px;font-weight:700;line-height:1;margin-left:auto}
 #side .nb.dot.bad{background:#f85149;color:#fff}
 #side .nb.dot.warn{min-width:10px;width:10px;height:10px;padding:0;background:#d29922}
