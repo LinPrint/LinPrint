@@ -4,10 +4,10 @@ Fehlerbehebungen und Feinschliff aus dem Test von 2.0.3 auf Pi 4 und Pi 5 mit ec
 2.0.3 bleibt als Pre-release bestehen und wird durch 2.0.4 abgelöst.
 
 ## Störungen und Meldungen
-- **Menü links mit Punkten statt Text:** Ein roter Punkt mit Zahl bedeutet eine Störung (der Druck ist betroffen). Ein gelber Punkt bedeutet, dass etwas zu tun ist, der Druck aber läuft: Aufträge warten, Autostart aus, Update verfügbar, Zertifikat läuft in weniger als 30 Tagen ab. Kein Punkt bedeutet, dass alles in Ordnung ist. Beim Darüberfahren erscheint der Grund.
+- **Menü links mit Punkten statt Text:** Ein roter Punkt mit Zahl bedeutet eine Störung (der Druck ist betroffen). Ein gelber Punkt bedeutet, dass etwas zu tun ist, der Druck aber läuft: Aufträge warten, Autostart aus, Update verfügbar, Zertifikat läuft in weniger als 30 Tagen ab. Alle Punkte sind gleich gross. Kein Punkt bedeutet, dass alles in Ordnung ist. Beim Darüberfahren erscheint der Grund.
 - **Direkt zum gestörten Drucker:** Ein Klick auf „Drucker“ mit rotem Punkt, auf „Zum Drucker →“ in der Glocke oder auf eine Kachel der Übersicht springt zum Drucker und hebt ihn kurz hervor.
 - **Glocke: „Infos löschen“ statt „Alle löschen“.** Aktive Störungen lassen sich nicht mehr wegklicken. Sie verschwinden von selbst, sobald sie behoben sind. Löschen nur mit Bestätigung.
-- **Autostart:** Neu „Autostart aus – startet nach Neustart nicht“ (gelb, im Kopf und unter Dienst). Ein Klick öffnet die Erklärung mit dem Befehl zum Kopieren (`sudo systemctl enable linprint` bzw. `sudo linprint service install`).
+- **Autostart:** Neu „Autostart aus“ (gelb im Kopf; unter Dienst mit „startet nach Neustart nicht“). Ein Klick öffnet die Erklärung mit dem Befehl zum Kopieren (`sudo systemctl enable linprint` bzw. `sudo linprint service install`).
 
 ## Vereinfachte Ansicht
 - **⋯-Menü pro Drucker** mit „Vorschub (1 Etikett)“ und „Konfigurationsetikett drucken“. Testetikett und Kalibrieren bleiben sichtbar.

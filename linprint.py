@@ -7491,9 +7491,9 @@ body.simple #b-dbg{display:none!important}#con.max{top:calc(var(--hh,57px) + 16p
 .ovg{grid-auto-rows:1fr;align-items:stretch}.ovg .pt{height:100%;box-sizing:border-box}.ovg .kp{margin-top:auto}.ovg .kp div{display:flex;flex-direction:column;justify-content:center;min-height:52px}
 .tiles{display:grid;grid-template-columns:1fr;grid-auto-rows:1fr}.tiles>.prow{height:100%;box-sizing:border-box}
 .kpis{grid-auto-rows:1fr}.kpi{height:100%;box-sizing:border-box}
-#side .nb.dot{display:inline-flex!important;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;font-size:11px;font-weight:700;line-height:1;margin-left:auto}
+#side .nb.dot{display:inline-flex!important;align-items:center;justify-content:center;width:16px;min-width:16px;height:16px;padding:0;border-radius:50%;font-size:10px;font-weight:700;line-height:1;letter-spacing:0;margin-left:auto;flex:none;box-sizing:border-box}
 #side .nb.dot.bad{background:#f85149;color:#fff}
-#side .nb.dot.warn{min-width:10px;width:10px;height:10px;padding:0;background:#d29922}
+#side .nb.dot.warn{background:#d29922}
 #side summary{font-size:12.5px!important;letter-spacing:.06em!important;padding:9px 10px 4px!important}#side summary .sg{color:var(--ink);opacity:.85}
 header .hb,header .seg .sw2,header #u-menu>summary{height:34px;min-height:34px;box-sizing:border-box}header .seg .sw2 button{height:100%;min-height:0}
 #nt,.dbgw{width:min(420px,94vw)}
@@ -7967,8 +7967,8 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  $("u-name").textContent=S.login?S.user:T("Menü");$("b-acc").style.display=$("b-out").style.display=S.login?"":"none";
  tabStatus();catInfo();$("ver").textContent="v"+S.version;if(typeof ui202==="function")ui202();
  const sv=S.service,on=sv.active==="active",noAuto=autoOff();
- $("svc-chip").textContent=T(noAuto?"Autostart aus – startet nach Neustart nicht":on?"Dienst aktiv":"Dienst: "+sv.active);
- $("svc-chip").title=noAuto?T("Klicken für Erklärung und Befehl"):"";$("svc-chip").className="chip "+(noAuto?"warn":on?"ok":"bad");
+ $("svc-chip").textContent=T(noAuto?"Autostart aus":on?"Dienst aktiv":"Dienst: "+sv.active);
+ $("svc-chip").title=noAuto?T("Autostart aus – startet nach Neustart nicht")+" · "+T("Klicken für Erklärung und Befehl"):"";$("svc-chip").className="chip "+(noAuto?"warn":on?"ok":"bad");
  $("svc-chip").style.cursor=noAuto?"pointer":"";$("svc-chip").onclick=noAuto?autoDlg:null;
  const qn=S.queue.length;$("q-chip").style.display=$("q-card").style.display=qn?"":"none";$("q-chip").textContent=qn+" wartend";$("q-count").textContent=qn;
  $("q-hint").textContent=`Drucker nicht erreichbar – LinPrint sendet automatisch erneut. Aufträge älter als ${S.queue_max} Min. werden verworfen. Inhalte liegen nur im Arbeitsspeicher.`;
