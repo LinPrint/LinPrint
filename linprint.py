@@ -6840,7 +6840,7 @@ CSS = r"""
  --soft:#222934;--okbg:#12301c;--badbg:#3a1618;--warnbg:#33290f;--warnink:#e3b341;--accbg:#0f302c;--head:#0a0d11;--shadow:rgba(0,0,0,.6);color-scheme:dark}}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
 button{font:inherit;border:1px solid var(--field,var(--line));background:var(--card);border-radius:7px;padding:7px 14px;min-height:34px;cursor:pointer;color:var(--ink);line-height:1.2}
-/* vereinfachte Ansicht: die letzten 10 Drucke sichtbar, weitere mit Scrollbalken */
+/* vereinfachte Ansicht – die letzten 10 Drucke sichtbar, weitere mit Scrollbalken */
 .rscroll{max-height:560px;overflow:auto}.rscroll th{position:sticky;top:0;background:var(--card);z-index:1}
 @media(max-width:700px){.rscroll{max-height:none}.rscroll tr:nth-child(n+12){display:none}}
 /* Speichern einheitlich unten links in der Karte (Punkt 31) */
