@@ -239,7 +239,7 @@ DEFAULTS = {
                "smtp_user": "", "smtp_password": "", "smtp_starttls": "true", "after_minutes": "10", "on_start": "true"},
     "general": {"rootdir": "", "UI_LANGUAGE": "de", "cli_banner": "true", "default_view": "auto",
                 "site_name": "", "logo_type": "", "status_page": "true", "status_actions": "false",
-                "ui_theme": "gray", "config_version": "3"},
+                "ui_theme": "gray", "console_mode": "floating", "config_version": "3"},
     "status": {"support_name": "", "support_phone": "", "support_email": "", "support_hours": "",
                "remote_label": "Fernwartung starten", "remote_url": "", "notice_text": "", "notice_until": "", "notice_enabled": "false",
                "show_author": "true"},
@@ -291,6 +291,7 @@ CHANGED_ON_UPDATE = {("queue", "enabled"): ("false", "Nachdrucken bei Druckeraus
 # Schlüssel -> (Beschreibung, Typ, Neustart nötig)
 CONFIG_DOCS = {
     "general.ui_theme": ("Standard-Farbe der Weboberfläche: gray, dark, light, auto", "choice:gray,dark,light,auto", False),
+    "general.console_mode": ("Web-Konsole: floating (freischwebend), tab (neuer Tab) oder docked (angedockt)", "choice:floating,tab,docked", False),
     "status.support_name": ("Statusseite: Name des IT-Supports", "str", False),
     "status.support_phone": ("Statusseite: Telefonnummer des Supports", "str", False),
     "status.support_email": ("Statusseite: E-Mail des Supports", "str", False),
@@ -6546,6 +6547,7 @@ class WebHandler(BaseHandler):
                 "features": features_state(self.cfg), "notices": NOTICES.current(self.cfg, printers),
                 "whats_new": WHATS_NEW.get(VERSION, []), "sizes": update_sizes(),
                 "web_console": web_console_on(self.cfg), "theme_default": ui_theme(self.cfg),
+                "console_mode": self.cfg.get("general", "console_mode", "floating"),
                 "status_cfg": {k: self.cfg.get("status", k) for k in DEFAULTS["status"]},
                 "notice_templates": NOTICE_TEMPLATES}
 
@@ -7245,6 +7247,13 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
 #con{position:fixed;left:16px;right:16px;bottom:16px;height:min(500px,70vh);background:#14171b;border:1px solid var(--line);border-radius:12px;
  box-shadow:0 14px 36px var(--shadow);display:none;flex-direction:column;overflow:hidden;z-index:45}
 @media(min-width:1200px){body:not(.simple) #con{left:240px}}
+/* 2.0.3: Konsole freischwebend (verschiebbar, Grösse änderbar), als eigener Tab oder angedockt */
+#con.float{left:auto;right:auto;bottom:auto;width:min(780px,94vw);height:min(460px,70vh);resize:both;overflow:hidden;min-width:360px;min-height:220px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+#con.float .hd{cursor:move;user-select:none}#con.float.max{top:calc(var(--hh,57px) + 16px)!important;left:16px!important;width:calc(100vw - 32px);height:calc(100vh - var(--hh,57px) - 32px)}
+#con .hd select{height:28px;min-height:28px;padding:0 6px;font-size:12px;background:var(--bg);color:var(--ink);border-color:var(--line)}
+#con-st:not(.on){display:none}
+body.con-only>*:not(#con){display:none!important}body.con-only #con-mode{display:none}body.con-only #con{display:flex!important;inset:0!important;width:auto!important;height:auto!important;border-radius:0;resize:none}
+@media(max-width:700px){#con.float{left:6px!important;top:auto!important;right:6px!important;bottom:6px!important;width:auto;height:70vh;resize:none}#con .hd select{display:none}}
 #con.open{display:flex}#con.max{top:calc(var(--hh,57px) + 16px);height:auto}#con.min{height:44px}
 #con .hd{height:44px;flex:none;display:flex;align-items:center;gap:10px;padding:0 10px 0 14px;background:var(--card);border-bottom:1px solid var(--line);font-size:13px;color:var(--ink)}
 #con .hd .st{color:#56c271;font-size:12px}#con .hd .m{color:var(--mute);font-size:12px}#con .hd .sp{flex:1}
@@ -7466,7 +7475,8 @@ details.uh{margin-top:14px}details.uh summary{cursor:pointer;font-weight:600}det
 <div id="nt"></div>
 <div id="chg"><b id="chg-n"></b><span class="lst" id="chg-l"></span><span class="sp"></span><button onclick="fxDiscard()">Verwerfen</button><button class="pri" onclick="fxConfirm()">Übernehmen …</button></div>
 <dialog id="cf-dlg" class="cf"></dialog>
-<div id="con"><div class="hd"><span style="font:700 13px ui-monospace,monospace;color:#4fd1bf">&gt;_</span><b>LinPrint-Konsole</b><span class="st">● verbunden</span><span class="m">schliesst nach 10 Min. ohne Eingabe</span><span class="sp"></span>
+<div id="con"><div class="hd"><span style="font:700 13px ui-monospace,monospace;color:#4fd1bf">&gt;_</span><b>LinPrint-Konsole</b><span class="st" id="con-st" title="Schliesst nach 10 Min. ohne Eingabe">● verbunden</span><span class="sp"></span>
+ <select id="con-mode" title="Darstellung der Konsole" onchange="conMode(this.value)"><option value="floating">Freischwebend</option><option value="tab">Neuer Tab</option><option value="docked">Angedockt</option></select>
  <button title="Minimieren" onclick="$('con').classList.toggle('min');$('con').classList.remove('max')">▁</button><button title="Maximieren" onclick="$('con').classList.toggle('max');$('con').classList.remove('min')">▢</button><button title="Ausblenden (mit exit beenden)" onclick="conToggle()">×</button></div>
  <div id="con-auth"><span>Passwort zum Öffnen der Konsole:</span><input type="password" id="con-pw" autocomplete="current-password"><button class="pri" onclick="conOpen($('con-pw').value)">Öffnen</button><div id="con-err" role="alert"></div></div>
  <pre id="con-out"></pre><div class="in" id="con-in-row"><span class="p" id="con-p"></span><input id="con-in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="Befehl"></div></div>
@@ -8595,14 +8605,28 @@ const SUBS={printer:["info","ping","test","web"],zebra:["status","info","calibra
  feature:["on","off"],web:["on","off","status"],cert:["status","renew"],update:["--check","--list","--version","--yes"],backup:["list","restore"]};
 function conOut(h){const o=$("con-out");o.insertAdjacentHTML("beforeend",h);o.scrollTop=o.scrollHeight}
 function conPrompt(){return`<span style="color:#4fd1bf">linprint (${esc((S&&S.user&&S.user!=="-")?S.user:"admin")}) ❯</span> `}
-function conToggle(){if(!S||!S.web_console)return toast(T("Web-Konsole ist ausgeschaltet"),false);CON.open=!CON.open;$("con").classList.toggle("open",CON.open);$("b-con").classList.toggle("on",CON.open);
- if(CON.open){if(!CON.ok)conAuth();else $("con-in").focus()}}
-function conAuth(){$("con-auth").style.display="flex";$("con-in-row").style.display="none";$("con-out").style.display="none";
+/* Darstellung der Konsole: freischwebend (Standard), neuer Tab oder angedockt – pro Browser gemerkt, Vorgabe aus den Einstellungen */
+function conModeGet(){let m="";try{m=localStorage.getItem("lp-con-mode")||""}catch(e){}return m||(S&&S.console_mode)||"floating"}
+function conApply(){const c=$("con"),m=conModeGet();c.classList.toggle("float",m!=="docked"&&!document.body.classList.contains("con-only"));$("con-mode").value=m==="tab"?"floating":m;
+ if(c.classList.contains("float")){let pos=null;try{pos=JSON.parse(localStorage.getItem("lp-con-pos")||"null")}catch(e){}
+  const w=Math.min(780,innerWidth*.94),x=pos?Math.min(Math.max(0,pos[0]),innerWidth-120):Math.max(10,innerWidth-w-24),y=pos?Math.min(Math.max(50,pos[1]),innerHeight-80):Math.max(70,innerHeight-Math.min(460,innerHeight*.7)-24);
+  c.style.left=x+"px";c.style.top=y+"px"}else{c.style.left="";c.style.top=""}}
+function conMode(m){if(m==="tab"){window.open(location.pathname+"?konsole=1","linprint-konsole");$("con-mode").value=conModeGet()==="docked"?"docked":"floating";if(CON.open)conToggle();return}
+ try{localStorage.setItem("lp-con-mode",m)}catch(e){}conApply()}
+(function(){const c=$("con"),h=c.querySelector(".hd");let d=null;
+ h.addEventListener("pointerdown",e=>{if(!c.classList.contains("float")||e.target.closest("button,select"))return;const r=c.getBoundingClientRect();d=[e.clientX-r.left,e.clientY-r.top];h.setPointerCapture(e.pointerId)});
+ h.addEventListener("pointermove",e=>{if(!d)return;c.style.left=Math.min(Math.max(0,e.clientX-d[0]),innerWidth-120)+"px";c.style.top=Math.min(Math.max(0,e.clientY-d[1]),innerHeight-44)+"px"});
+ h.addEventListener("pointerup",()=>{if(!d)return;d=null;try{localStorage.setItem("lp-con-pos",JSON.stringify([parseInt(c.style.left),parseInt(c.style.top)]))}catch(e){}});
+ if(/[?&]konsole=1/.test(location.search)){document.body.classList.add("con-only");document.title="LinPrint – Konsole";
+  const go=()=>{if(S){if(!CON.open)conToggle()}else setTimeout(go,300)};setTimeout(go,300)}})();
+function conToggle(){if(!S||!S.web_console)return toast(T("Web-Konsole ist ausgeschaltet"),false);if(!CON.open&&conModeGet()==="tab"&&!document.body.classList.contains("con-only")){window.open(location.pathname+"?konsole=1","linprint-konsole");return}CON.open=!CON.open;$("con").classList.toggle("open",CON.open);$("b-con").classList.toggle("on",CON.open);
+ if(CON.open){conApply();if(!CON.ok)conAuth();else $("con-in").focus()}}
+function conAuth(){$("con-st").classList.remove("on");$("con-auth").style.display="flex";$("con-in-row").style.display="none";$("con-out").style.display="none";
  if(!S.login){conOpen("");return}$("con-pw").value="";setTimeout(()=>$("con-pw").focus(),30)}
 /* Kopf der Konsole (Logo + Kurzstatus) – beim Öffnen und nach „clear“; schmales Fenster → kleines Logo */
 async function conBanner(){const b=await api("/ui/api/console/banner"),w=$("con-out").clientWidth||$("con").clientWidth,wide=w>860;
  conOut(`<div class="logo${wide?"":" sm"}">${ansi((wide?b.wide:b.narrow).join("\n"))}</div>\n${ansi(b.summary.join("\n"))}\n\n`)}
-async function conOpen(pw){$("con-err").textContent="";try{await api("/ui/api/console/open",{password:pw});CON.ok=true;$("con-auth").style.display="none";$("con-out").style.display="";$("con-in-row").style.display="flex";
+async function conOpen(pw){$("con-err").textContent="";try{await api("/ui/api/console/open",{password:pw});CON.ok=true;$("con-st").classList.add("on");$("con-auth").style.display="none";$("con-out").style.display="";$("con-in-row").style.display="flex";
  $("con-out").innerHTML="";await conBanner();
  let first=true;try{first=!localStorage.getItem("lp-con-hint");localStorage.setItem("lp-con-hint","1")}catch(e){}
  conOut(`<span style="color:#8d97a8">${esc(T(first?"↑/↓ Verlauf · Tab ergänzt · clear leert · help zeigt alle Befehle · exit beendet":"„help“ zeigt alle Befehle · „exit“ beendet die Konsole"))}</span>\n\n`);
@@ -8972,8 +8996,21 @@ def status_lines_safe(cfg):
     lines = [f"  {dot('ok')} Dienst        läuft · LinPrint {VERSION}"]
     if not ps:
         lines.append(f"  {dot('warn')} Drucker       noch keiner eingerichtet")
-    for i, p in enumerate(ps):
-        lines.append(f"  {dot(p['light'])} {'Drucker' if i == 0 else '':<13} {p['name']:<18} {p.get('status_text') or p.get('status') or ''}")
+    col = {"ok": "32", "warn": "33", "bad": "31"}
+    if len(ps) == 1:
+        p = ps[0]
+        lines.append(f"  {dot(p['light'])} Drucker       {p['name']:<18} {p.get('status_text') or p.get('status') or ''}")
+    elif ps:      # mehrere Drucker: ein Punkt für die Gesamtlage, Drucker mit Pfeil, getrennt nach Etikett / Büro (CUPS)
+        bad = sum(1 for p in ps if p.get("light") == "bad")
+        lines.append(f"  {dot('bad' if bad == len(ps) else 'warn' if bad else 'ok')} Drucker       {len(ps) - bad} bereit"
+                     + (f" · {bad} gestört" if bad else ""))
+        w = min(30, max(len(p["name"]) for p in ps))
+        for kind, lab in (("raw", "Etikett"), ("system", "Büro (CUPS)")):
+            grp = [p for p in ps if (p["type"] == "system") == (kind == "system")]
+            for i, p in enumerate(grp):
+                st = p.get("status_text") or p.get("status") or ""
+                lines.append(f"    \033[2m{lab if i == 0 else '':<13}\033[0m → {p['name'][:30]:<{w}}  "
+                             f"\033[{col.get(p.get('light'), '0')}m{st}\033[0m")
     q = QUEUE.snapshot()
     lines.append(f"  {dot('warn' if q else 'ok')} Warteschlange {len(q) if q else 'leer'}  ·  heute {STATS.today_total()} Etiketten")
     lines.append(f"  {dot('warn' if UPDATE.get('available') else 'ok')} Update        "
