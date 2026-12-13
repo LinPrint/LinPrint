@@ -103,6 +103,16 @@ Feinschliff und Fehlerbehebungen – alle Details in den [Release-Notizen](docs/
 - **Behoben:** Seite sprang nach oben, Info auf dem Handy, PCs nach Testdruck, Etiketten/Seiten-Zählung
 - **Überwachung (RMM) standardmässig aus** – auch nach dem Update
 
+### Screenshots 2.0.3
+
+| Übersicht | Etikettendrucker |
+|---|---|
+| ![Übersicht mit Druckerkacheln](docs/img/203-uebersicht.jpg) | ![Etikettendrucker mit Link zur Druckeroberfläche](docs/img/203-etikettendrucker.jpg) |
+| **Sicherheit** (Check und Einstellungen) | **Logs** (Aktivität und Systemlog) |
+| ![Sicherheit](docs/img/203-sicherheit.jpg) | ![Logs](docs/img/203-logs.jpg) |
+| **Web-Konsole** (freischwebend) | **Debugging-Notizen** |
+| ![Web-Konsole](docs/img/203-konsole.jpg) | ![Debugging-Modus](docs/img/203-debugging.jpg) |
+
 ## Neu in 2.0.2
 
 Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.2.md) und im [Handbuch für IT-Dienstleister](docs/LinPrint_Handbuch_IT_2.0.2.pdf).
