@@ -20,7 +20,7 @@ a = ap.parse_args()
 OUT = os.path.abspath("fake_zebra_out"); os.makedirs(OUT, exist_ok=True)
 VARS = {"device.friendly_name": a.name, "device.unique_id": "D4J000000001", "appl.name": "V87.21.19Z",
         "print.tone": "15.0", "media.speed": "4.0", "ezpl.print_method": "direct thermal",
-        "ezpl.media_type": "gap/notch", "ezpl.print_width": "448", "ip.addr": "127.0.0.1",
+        "ezpl.media_type": "gap/notch", "ezpl.print_width": "448", "zpl.label_length": "200", "ip.addr": "127.0.0.1",
         "odometer.total_print_length": "52340 INCHES, 132944 CENTIMETERS",
         "odometer.headnew": "41210 INCHES, 104673 CENTIMETERS", "odometer.headclean": "3980 INCHES, 10109 CENTIMETERS",
         "odometer.total_label_count": "48712"}

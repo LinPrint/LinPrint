@@ -864,11 +864,14 @@ class V202Tests(Base):
         bad = [{"name": "Empfang", "light": "bad", "status_text": "Nicht erreichbar", "type": "network", "hint": ""}]
         ids = lambda ps: [x["id"] for x in n.current(self.cfg, ps) if x["id"].startswith("printer:")]
         self.assertEqual(ids(bad), ["printer:Empfang"])
-        n.dismiss("printer:Empfang")
-        self.assertEqual(ids(bad), [])
-        ids([])                                                          # behoben → Ausblendung vergessen
-        self.assertEqual(ids(bad), ["printer:Empfang"])                  # tritt wieder auf → wieder sichtbar
+        n.dismiss("printer:Empfang")                                     # 2.0.4: Störungen lassen sich nicht wegklicken
+        self.assertEqual(ids(bad), ["printer:Empfang"])
         n.add("Info", "Text"); self.assertEqual(n.current(self.cfg, [])[-1]["level"], "info")
+        n.dismiss("", everything=True)                                   # „Infos löschen“: Infos weg, Störung bleibt
+        self.assertEqual([x for x in n.current(self.cfg, []) if x["level"] == "info"], [])
+        self.assertEqual(ids(bad), ["printer:Empfang"])
+        cur = n.current(self.cfg, bad)[0]
+        self.assertTrue(cur["sticky"]); self.assertEqual(cur["printer"], "Empfang")
 
     def test_console_rejects_other_commands_and_cancels(self):
         c = lp.Console(); c.open("tok", "admin", "127.0.0.1")
@@ -1356,6 +1359,66 @@ class V203Tests(Base):
             self.assertIn(k, ui)
         self.assertNotIn('["pv-card"', ui)                           # „Etikett prüfen“ nicht mehr in der Navigation
         self.assertNotIn("cycleTheme()\" title", ui)                # Darstellung als Auswahlliste
+
+
+class V204Tests(Base):
+    """2.0.4: Fehlerbehebungen und Feinschliff aus dem Test von 2.0.3."""
+
+    def test_status_check_default_off(self):
+        self.assertEqual(lp.DEFAULTS["printers"]["status_check"], "false")
+
+    def test_test_label_adapts_to_label_size(self):
+        self.cfg.save_manual_printers([{"name": "Z", "type": "network", "ip": "10.0.0.5", "port": 9100, "language": "zpl", "dpi": 203}])
+        old = lp.label_geometry
+        lp.label_geometry = lambda p, max_age=600: {"width": 448, "length": 200}
+        try:
+            z = lp.make_test_zpl("Z", self.cfg).decode()
+        finally:
+            lp.label_geometry = old
+        self.assertIn("^PW448^LL200", z); self.assertIn("56×25 mm", z)
+        self.assertNotIn("^PW", lp.make_test_zpl("Z").decode())          # ohne cfg wie bisher
+
+    def test_label_geometry_unreachable(self):
+        lp._LABEL_GEOM.clear()
+        self.assertIsNone(lp.label_geometry({"name": "X", "type": "network", "ip": "127.0.0.1", "port": 1, "conn": "network"}))
+
+    def test_debug_note_double_click(self):
+        a = lp.debug_note_action(self.cfg, "add", "admin", text="Etikett halb gedruckt")
+        b = lp.debug_note_action(self.cfg, "add", "admin", text="Etikett halb gedruckt")
+        self.assertEqual(len(a), 1); self.assertEqual(len(b), 1)
+        self.assertEqual(lp.debug_note_action(self.cfg, "clear", "admin"), [])
+
+    def test_console_guard_separate(self):
+        self.assertIsNot(lp.CON_GUARD, lp.GUARD)
+        g = lp.LoginGuard()
+        for _ in range(5):
+            g.failed("10.0.0.9")
+        self.assertTrue(g.blocked("10.0.0.9"))
+
+    def test_external_it_field(self):
+        lp.save_praxis(self.cfg, {"external_it": "Muster Informatik AG, 044 123 45 67"})
+        self.assertEqual(lp.load_praxis(self.cfg)["external_it"], "Muster Informatik AG, 044 123 45 67")
+
+    def test_no_support_bar_on_status_and_login(self):
+        self.assertNotIn("{{support}}", lp.STATUS_HTML); self.assertNotIn("{{support}}", lp.LOGIN_HTML)
+
+    def test_cups_off_clears_document_default(self):
+        self.cfg.set("cups", "enabled", "true"); self.cfg.set("printers", "document", "HP_Buero")
+        old = lp.cups_on
+        lp.cups_on = lambda cfg: cfg.getbool("cups", "enabled")
+        try:
+            lp.apply_features(self.cfg, {"cups": False})
+        finally:
+            lp.cups_on = old
+        self.assertFalse(self.cfg.getbool("cups", "enabled")); self.assertEqual(self.cfg.get("printers", "document"), "")
+
+    def test_ui_2_0_4(self):
+        ui = lp.WEB_UI
+        for k in ("function autoDlg", "function goPrinter", "ntClearInfos", "dbgClear", "dbgSize", "zMore", 'id="px-external_it"',
+                  'id="sp-show_author" role="switch"', "nb dot bad", 'sub("rmm-card","fx-card"', "label.typeconf"):
+            self.assertIn(k, ui)
+        self.assertNotIn("Alle löschen\"))}</button>`:\"\"}</div>`", ui)
+        self.assertNotIn("prompt(T(\"Notiz bearbeiten\")", ui)           # kein Browser-Dialog mehr
 
 
 if __name__ == "__main__":

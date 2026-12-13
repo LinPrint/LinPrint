@@ -36,9 +36,9 @@ die Adresse der Weboberfläche und das Admin-Passwort.
 **Als Debian-Paket** (ab 2.0, z.B. für NinjaOne – ohne Fragen, Zugangsdaten in `/root/linprint-zugang.txt`):
 
 ```bash
-wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.3_all.deb
-sudo apt install -y ./linprint_2.0.3_all.deb
-# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.3_all.deb
+wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.4_all.deb
+sudo apt install -y ./linprint_2.0.4_all.deb
+# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.4_all.deb
 ```
 
 **Ohne git** (ZIP von GitHub):
@@ -67,6 +67,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ## Inhalt
 
+- [Neu in 2.0.4](#neu-in-204)
 - [Neu in 2.0.3](#neu-in-203)
 - [Neu in 2.0.2](#neu-in-202)
 - [Was ist LinPrint?](#was-ist-linprint)
@@ -91,6 +92,17 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 - [Credits & Lizenz](#credits--lizenz)
 
 ---
+
+## Neu in 2.0.4
+
+Fehlerbehebungen und Feinschliff aus dem Test von 2.0.3 – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.4.md).
+
+- **Menü links mit Punkten:** rot mit Zahl = Störung, gelb = etwas zu tun · Klick springt direkt zum gestörten Drucker
+- **Glocke:** „Infos löschen“, Störungen bleiben bis behoben · **Autostart-Warnung** mit Befehl
+- **Vereinfachte Ansicht:** Vorschub und Konfigurationsetikett im ⋯-Menü, Entfernen nur noch in der erweiterten Ansicht · **Testetikett** passt sich der Etikettengrösse an
+- **Konsole:** kurzer Start, scrollt mit, Sperre nach 5 falschen Passwörtern · **Debugging-Notizen:** einklappbar, grosses Bearbeitungsfenster, „Alle löschen“
+- **Support:** Info → „Betreut von“ (Ihr IT-Büro), externer IT-Dienstleister unter Praxis (`linprint praxis set extern …`), Statusseite ohne Support-Balken
+- **Texte geräteunabhängig** (Pi bzw. VM/Server), Zebra-Statusprüfung bei Neuinstallation aus, CUPS im WebUI nur deaktivieren (`linprint cups off --purge` deinstalliert)
 
 ## Neu in 2.0.3
 
@@ -930,7 +942,7 @@ In der Shell fragt `update`/`downgrade`/`rollback` mit [j/N] nach; für RMM-Skri
 **Update mit dem Debian-Paket** (z.B. als NinjaOne-Skript):
 
 ```bash
-sudo apt install -y ./linprint_2.0.3_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
+sudo apt install -y ./linprint_2.0.4_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
 sudo linprint update --yes                      # oder direkt von GitHub (nimmt das .deb, falls installiert als Paket)
 ```
 
@@ -976,7 +988,7 @@ Alle Befehle laufen ohne Rückfragen und ohne Terminal; der Exit-Code zeigt Erfo
 
 | Aufgabe | Skript (als root) |
 |---|---|
-| Installieren | `apt-get install -y ./linprint_2.0.3_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
+| Installieren | `apt-get install -y ./linprint_2.0.4_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
 | Update | `linprint update --yes` oder `apt-get install -y ./linprint_X.Y.Z_all.deb` |
 | Bestimmte Version | `linprint update --version 2.0.0 --yes` |
 | Zustand für RMM (ab 2.0.2) | `linprint rmm status` → `OK/WARN/CRIT – Text`, Exit **0/1/2** |
