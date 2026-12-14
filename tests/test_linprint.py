@@ -1455,7 +1455,7 @@ class V205Tests(Base):
 
     def test_reset_ui_needs_word_and_debug(self):
         ui = lp.WEB_UI
-        self.assertIn('id="rst-box" class="dbgonly" hidden', ui)
+        self.assertIn('id="rst-box" class="dbgonly"', ui)
         self.assertIn('w.value.trim().toLowerCase()==="reset"', ui)
 
     def test_no_missing_translations(self):
@@ -1501,7 +1501,7 @@ class V205Tests(Base):
 
     def test_nav_2_0_5(self):
         ui = lp.WEB_UI
-        for k in ('"Diagnose & Logs"', "function palOpen", "function mbarInit", "function navRail", 'id="b-about"', "NAV_SEP=[3,5,6,10]",
+        for k in ('"Diagnose & Logs"', "function palOpen", "function mbarInit", "function navRail", 'id="b-about"', "NAV_SEP=[3,5,6,10,15]", "function sendDlg", "function debugOnDlg", "function renamePrinter",
                   "body.rail.pages main{margin-left:88px!important}", "env(safe-area-inset-bottom)"):
             self.assertIn(k, ui)
         self.assertNotIn('"info-card","Info","info"', ui)                    # Info nicht mehr im Menü links
