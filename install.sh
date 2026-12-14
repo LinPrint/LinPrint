@@ -6,8 +6,9 @@
 #   sudo bash install.sh --advanced      direkt in den erweiterten Modus
 #   sudo bash install.sh --verbose       alle Ausgaben live anzeigen (Fehlersuche)
 #   sudo bash install.sh --with-cups     zusätzlich CUPS für Büro-/Dokumentdrucker
-#   sudo bash install.sh --no-web        ohne Weboberfläche (Headless, später: sudo linprint web on)
-#   sudo bash install.sh --with-web      mit Weboberfläche, ohne nachzufragen (Standard)
+#   sudo bash install.sh --web           mit Weboberfläche und Statusseite, ohne nachzufragen (Standard)
+#   sudo bash install.sh --status-only   nur die Statusseite (ohne Login, ohne Bedienung im Browser)
+#   sudo bash install.sh --headless      ohne Weboberfläche (Bedienung nur per Shell, später: sudo linprint web on)
 #
 # Ab 2.0 wird LinPrint als Debian-Paket (linprint_VERSION_all.deb) installiert; ohne Fragen z.B. für NinjaOne:
 #   sudo bash install.sh --yes   oder   sudo apt install -y ./linprint_VERSION_all.deb
@@ -25,9 +26,10 @@ while [[ $# -gt 0 ]]; do
     -v|--verbose)  VERBOSE=1 ;;
     --with-cups)   CUPS_ARG=yes ;;
     --no-cups)     CUPS_ARG=no ;;
-    --no-web)      WEB_ARG=nein ;;
-    --with-web)    WEB_ARG=ja ;;
-    -h|--help)     sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --headless|--no-web)  WEB_ARG=nein ;;
+    --web|--with-web)     WEB_ARG=ja ;;
+    --status-only)        WEB_ARG=status ;;
+    -h|--help)     sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unbekannte Option: $1 (Hilfe: bash install.sh --help)" >&2; exit 1 ;;
   esac; shift
 done
@@ -241,11 +243,21 @@ if [[ -z "$MODE" ]]; then
   fi
 fi
 
+# 2.0.5: bei jeder Neuinstallation aktiv fragen (ohne Terminal / mit Flag: keine Frage, Standard = 1)
+if [[ -z "$WEB_ARG" && -t 0 ]]; then
+  echo " ${BD}Bedienung im Browser${CL}"
+  echo "   ${OR}1${CL}) Weboberfläche mit Statusseite   ${DM}empfohlen – Einrichtung und Bedienung im Browser${CL}"
+  echo "   ${OR}2${CL}) Nur Statusseite                 ${DM}zeigt Drucker und Zustand ohne Login, Bedienung per Shell${CL}"
+  echo "   ${OR}3${CL}) Headless                        ${DM}kein Browser, Bedienung nur per Shell${CL}"
+  while :; do read -rp "   Auswahl [${BD}1${CL}]: " a || exit 130
+    case "${a:-1}" in 1) WEB=ja; break ;; 2) WEB=status; break ;; 3) WEB=nein; break ;; esac; done
+  echo
+fi
+
 if [[ "$MODE" == advanced ]]; then
   echo " ${BD}Erweiterte Einstellungen${CL} ${DM}(Enter übernimmt den Vorschlag)${CL}"
   ask TARGET "Installationsordner" "$TARGET" is_path
   [[ -z "$CUPS_ARG" ]] && ask_yn CUPS "CUPS für Büro-/Dokumentdrucker installieren? (j/n)" nein
-  [[ -z "$WEB_ARG" ]] && ask_yn WEB "Weboberfläche installieren? (j/n – nein = Headless, Bedienung nur per Shell)" ja
   ask_yn HTTPS "HTTPS aktivieren (empfohlen)? (j/n)" ja
   ask API_HTTP "Druck-API Port (HTTP, Befundportal: 33598)" "$API_HTTP" is_port
   [[ $HTTPS == ja ]] && ask API_HTTPS "Druck-API Port (HTTPS)" "$API_HTTPS" is_port
@@ -279,6 +291,7 @@ show "Installationsordner"     "$TARGET"
 show "Druck-API (Befundportal)"      "$API_HTTP$([[ $TLS_AUTO == ja && $HTTPS == ja ]] && echo ' (HTTP + HTTPS)')"
 [[ $HTTPS == ja ]] && show "Druck-API HTTPS" "$API_HTTPS"
 if [[ $WEB == ja ]]; then show "Weboberfläche" "$([[ $HTTPS == ja ]] && echo "https :$WEB_HTTPS · http :$WEB_HTTP" || echo "http :$WEB_HTTP")"
+elif [[ $WEB == status ]]; then show "Weboberfläche" "nur Statusseite (später: sudo linprint web on)"
 else show "Weboberfläche" "nein (Headless – später: sudo linprint web on)"; fi
 show "HTTPS"                   "$HTTPS"
 show "CUPS (Dokumentdrucker)"  "$CUPS"
@@ -419,7 +432,7 @@ run lp config set network.web_port_https "$WEB_HTTPS"
 run lp config set general.UI_LANGUAGE "$UI_LANG"
 run lp config set logging.level "$LOGLEVEL"
 run lp config set update.repo "$UPDATE_REPO"
-run lp config set network.web_mode "$([[ $WEB == ja ]] && echo on || echo off)"
+run lp config set network.web_mode "$(case $WEB in ja) echo on ;; status) echo status ;; *) echo off ;; esac)"
 msg_ok "Einstellungen gespeichert ${DM}(${TARGET}/linprint.ini)${CL}"
 
 msg_info "Admin-Konto wird angelegt"
@@ -499,6 +512,9 @@ echo
 if [[ $WEB == ja ]]; then
   show "Weboberfläche" "${PROTO}://${HOST}.local:${PORT}"
   show "" "${PROTO}://${IP:-<IP>}:${PORT}"
+elif [[ $WEB == status ]]; then
+  show "Statusseite" "${PROTO}://${IP:-<IP>}:${PORT}/status"
+  show "" "Weboberfläche einschalten: sudo linprint web on"
 else
   show "Weboberfläche" "aus (Headless) – einschalten: sudo linprint web on"
 fi

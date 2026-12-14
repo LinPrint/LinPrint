@@ -7577,7 +7577,77 @@ body.simple.dbgmode #b-dbg:not([style*="none"]),body.simple.dbgmode #b-con:not([
 .cf label.typeconf input{width:100%;font:15px ui-monospace,Menlo,monospace;padding:8px 10px;border:2px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
 .cf label.typeconf input:focus{border-color:var(--bad);outline:none}
 /* ---- 2.0.5 ---- */
-.rstl{display:flex;flex-direction:column;gap:8px;margin-top:10px}.rstl label.chk{align-items:flex-start!important;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+/* Punkt 50: kleine Beschreibungstexte nicht mehr direkt an der Box darunter (zentral für alle Bereiche und Fenster) */
+section.card p.hint:not(:last-child),section.card div.hint:not(:last-child),.cf .bd p.hint:not(:last-child),.cf .bd div.hint:not(:last-child){margin-bottom:12px}
+section.card .hint+.btns,section.card .hint+table,section.card .hint+.tw,section.card .hint+.alert,section.card .hint+.cmd{margin-top:0}
+/* Punkt 43: Menü links – flache Liste, Suche oben, Version und Einklappen unten */
+#side .srch{display:flex;align-items:center;gap:9px;width:100%;margin:0 0 10px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:none;color:var(--mute);font:inherit;font-size:14px;cursor:pointer;text-align:left}
+#side .srch:hover{border-color:var(--acc);color:var(--ink)}#side .srch .ic{width:17px;height:17px;flex:none}
+#side .srch kbd,#pal kbd{margin-left:auto;font:11px ui-monospace,monospace;opacity:.75;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+#side .sep{height:1px;background:var(--line);margin:8px 8px;flex:none}
+#side a[data-g]{color:var(--ink);text-decoration:none}#side a[data-g]:hover{background:var(--soft)}
+#side .nft{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 4px 0;border-top:1px solid var(--line)}
+#side #nav-ver{margin:0!important;padding:0!important;border:0!important;height:auto!important;display:inline!important;color:var(--mute);font-size:12.5px;text-decoration:underline;text-underline-offset:3px}
+#side #nav-ver:hover{color:var(--acc)}
+#side #nav-col{width:34px;height:30px;padding:0;border:1px solid var(--line);border-radius:8px;background:none;color:var(--mute);font-size:16px;line-height:1;cursor:pointer;flex:none}
+#side #nav-col:hover{color:var(--acc);border-color:var(--acc)}
+#nav-tip{position:fixed;z-index:60;background:#11161c;color:#e6edf3;border:1px solid #30363d;border-radius:9px;padding:9px 12px;font-size:13px;line-height:1.45;box-shadow:0 8px 24px #0008;max-width:300px;pointer-events:none;display:flex;flex-direction:column;gap:1px}
+#nav-tip[hidden]{display:none}#nav-tip b{font-size:13.5px}#nav-tip .r.bad{color:#ff7b72}#nav-tip .r.warn{color:#e3b341}#nav-tip .k{color:#8d97a8;font-size:12px;margin-top:3px}
+@media(min-width:900px){
+ html body:not(.simple) #side{display:flex!important;flex-direction:column;position:fixed;left:0!important;top:var(--hh,57px)!important;bottom:0;width:256px;max-height:none!important;
+  border-radius:0;border-width:0 1px 0 0;padding:10px 10px 12px!important;font-size:14px;overflow:auto;z-index:5}
+ body.pages{overflow:hidden}
+ body.pages main{max-width:none;margin:16px 20px 0 280px!important;height:calc(100vh - var(--hh,57px) - 32px);overflow:auto;display:flex;flex-direction:column;gap:14px;padding:0 4px 0 0}
+ body.rail.pages main{margin-left:88px!important}   /* gleicher Abstand (24px) wie ausgeklappt */
+ html body.rail:not(.simple) #side{width:64px;align-items:center;padding:10px 6px 12px!important;overflow:visible}
+ body.rail #side .t,body.rail #side .srch kbd{display:none}
+ body.rail #side .srch{width:44px;height:36px;justify-content:center;padding:0;margin:0 0 8px}
+ body.rail #side a[data-g]{width:44px;height:40px;justify-content:center;padding:0!important}
+ body.rail #side a[data-g].on::before{left:-6px}
+ body.rail #side .nb.dot{position:absolute;top:3px;right:3px;margin:0}body.rail #side .nb.dot.warn{width:10px;min-width:10px;height:10px;top:6px;right:6px}
+ body.rail #side .sep{width:30px;margin:7px auto}
+ body.rail #side .nft{flex-direction:column;padding:8px 0 0;width:100%}
+ body.rail #side #nav-ver{font-size:11px}
+ @media(min-width:1200px){body.rail #chg{left:calc(50% + 32px);width:min(900px,calc(100vw - 100px))}body.rail #con{left:76px}}
+}
+/* Seiten mit Reitern (alle Bildschirmgrössen, erweiterte Ansicht) */
+body.pages footer,body.pages .cat-bar,body.pages .cat-h{display:none}
+body.pages main .cat{display:none;margin:0}body.pages main .cat.pg-on{display:flex;flex-direction:column;flex:1}
+body.pages .cat.pg-on>.cat-b{display:flex!important;flex-direction:column;gap:14px;padding-top:0;flex:1}
+body.pages .cat-b>.pg-hide,body.pages .cat-b .pg-hide{display:none!important}
+body.pages .cat.one .grid2{grid-template-columns:1fr}
+#pgtabs{flex:none;margin:0 0 -4px;gap:2px}#pgtabs[hidden]{display:none}#pgtabs button{white-space:nowrap;font-size:14px}
+/* Punkt 40: Handy – Leiste unten, Reiter oben wischbar */
+#mbar{display:none}#mbar-tip{position:fixed;z-index:61;bottom:calc(68px + env(safe-area-inset-bottom));width:120px;text-align:center;background:#11161c;color:#e6edf3;border-radius:8px;padding:6px 8px;font-size:13px;pointer-events:none}#mbar-tip[hidden]{display:none}
+@media(max-width:899px){
+ body.pages #side{display:none!important}
+ body.pages #mbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card);border-top:1px solid var(--line);padding:4px 6px calc(4px + env(safe-area-inset-bottom));justify-content:space-around;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+ #mbar button{flex:1;max-width:72px;height:50px;background:none;border:0;border-radius:12px;display:flex;align-items:center;justify-content:center;position:relative;color:var(--mute);padding:0}
+ #mbar button .ic{width:25px;height:25px}#mbar button.on{color:var(--acc)}#mbar button.on::after{content:"";position:absolute;bottom:3px;width:18px;height:3px;border-radius:2px;background:var(--acc)}
+ #mbar .nb{position:absolute;top:6px;left:calc(50% + 5px);font-size:10px;font-weight:700}#mbar .nb:empty:not(.dot){display:none}
+ #mbar .nb.dot{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;border-radius:50%;padding:0}#mbar .nb.dot.bad{background:#f85149;color:#fff}#mbar .nb.dot.warn{background:#d29922;width:12px;min-width:12px;height:12px}
+ body.pages main{margin:0 10px!important;padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+ body.pages #pgtabs{position:sticky;top:var(--hh,57px);z-index:4;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;background:var(--bg);margin:0 -10px 12px;padding:4px 6px 0;flex-wrap:nowrap;scroll-snap-type:x proximity}
+ body.pages #pgtabs::-webkit-scrollbar{display:none}body.pages #pgtabs button{scroll-snap-align:center}
+ body.pages #toast{bottom:calc(72px + env(safe-area-inset-bottom))}
+ body.pages #chg{bottom:calc(66px + env(safe-area-inset-bottom))!important}
+ body.pages .dbgw{bottom:calc(66px + env(safe-area-inset-bottom));max-height:calc(100vh - var(--hh,57px) - 90px)}
+ body.pages #con:not(.max){bottom:calc(66px + env(safe-area-inset-bottom))!important}
+ .chip.upd .ul{display:none}
+}
+.chip.upd .us{display:none}@media(max-width:899px){.chip.upd .us{display:inline}}
+/* Punkt 48: Suchfenster */
+#pal{width:min(620px,94vw);max-height:min(70vh,560px);padding:0;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);box-shadow:0 18px 50px #0009;margin-top:12vh;display:none;flex-direction:column;overflow:hidden}
+#pal[open]{display:flex}#pal::backdrop{background:#0008}
+#pal .pi{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}#pal .pi .ic{width:19px;height:19px;color:var(--mute);flex:none}
+#pal .pi input{flex:1;border:0!important;background:none!important;box-shadow:none!important;outline:0;font-size:16px;color:var(--ink);padding:4px 0}
+#pal-l{overflow:auto;padding:6px}#pal .pr{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:9px;cursor:pointer}
+#pal .pr .ic{width:18px;height:18px;color:var(--mute);flex:none}#pal .pr span{display:flex;flex-direction:column;min-width:0}#pal .pr b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pal .pr small{color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pal .pr.on,#pal .pr:hover{background:var(--accbg)}#pal .pr.on .ic{color:var(--acc)}#pal .pf{padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--mute)}#pal .empty{padding:14px}
+table.keys td{padding:6px 10px 6px 0;border:0}table.keys kbd{font:12px ui-monospace,monospace;border:1px solid var(--line);border-radius:5px;padding:2px 6px;white-space:nowrap}
+.rstl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}@media(max-width:600px){.rstl{grid-template-columns:1fr}}.rstl label.chk{align-items:flex-start!important;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
 .rstl label.chk input{margin-top:3px}.rstl .bad{color:var(--bad)}
 .chip.upd{background:var(--acc);color:#0d1f1d;font-weight:600}
 input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 1000px var(--card) inset!important;-webkit-text-fill-color:var(--ink)!important;caret-color:var(--ink);transition:background-color 9999s}
@@ -7595,6 +7665,7 @@ input:focus{border-color:var(--acc)}
     <button id="b-acc" onclick="closeMenus();openAccount()"><i data-ic="key"></i><span>Konto &amp; Passwort</span></button>
     <label class="mi"><i data-ic="globe"></i><span>Sprache</span><select id="b-lang" onchange="setLang(this.value)"></select></label>
     <label class="mi"><i data-ic="sun"></i><span>Darstellung</span><select id="b-theme" onchange="setTheme(this.value)"></select></label>
+    <button id="b-about" onclick="closeMenus();aboutOpen()"><i data-ic="info"></i><span>Über LinPrint</span></button>
     <hr><button id="b-out" onclick="location='/logout'"><i data-ic="logout"></i><span>Abmelden</span></button>
    </div></details></div></header>
 <nav id="side" aria-label="Navigation"></nav>
@@ -7781,7 +7852,7 @@ input:focus{border-color:var(--acc)}
   <div class="two"><label>E-Mail<input id="sp-support_email"></label><label>Erreichbarkeit<input id="sp-support_hours" placeholder="Mo–Fr 8–17 Uhr"></label></div>
   <div class="two"><label>Text Fernwartungs-Knopf<input id="sp-remote_label"></label><label>Fernwartungs-Link (https://)<input id="sp-remote_url" placeholder="https://get.teamviewer.com/…"></label></div>
   <div><button class="pri" onclick="spgSave()">Speichern …</button></div></div></section>
- <section class="card adv" id="info-card"><h2>Info</h2><div id="info"><p class="empty">…</p></div></section>
+ <section class="card adv" id="info-card"><h2>Über LinPrint</h2><div id="info"><p class="empty">…</p></div></section>
 </main>
 <div id="nt"></div>
 <div id="chg"><b id="chg-n"></b><span class="lst" id="chg-l"></span><span class="sp"></span><button onclick="fxDiscard()">Verwerfen</button><button class="pri" onclick="fxConfirm()">Übernehmen …</button></div>
@@ -8063,7 +8134,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
   <td class="small">${i.attempts} Versuch(e)<br>${esc(i.error)}</td><td class="act"><button onclick='qAct({action:"retry",id:${J(i.id)}})'>Jetzt senden</button>
   <select onchange='if(this.value)qAct({action:"redirect",id:${J(i.id)},printer:this.value})'>${opts("","Umleiten an…")}</select>
   <button class="del" onclick='qAct({action:"delete",id:${J(i.id)}})'>Löschen</button></td></tr>`,["Seit","Drucker","Fehler"]):"";
- const u=S.update;$("upd-chip").style.display=u.available?"":"none";if(u.available)$("upd-chip").textContent="Update "+u.latest+" verfügbar";
+ const u=S.update;$("upd-chip").style.display=u.available?"":"none";if(u.available){$("upd-chip").innerHTML=`<span class="ul">${esc(T("Update {0} verfügbar").replace("{0}",u.latest))}</span><span class="us">${esc(u.latest)}</span>`;$("upd-chip").title=T("Update {0} verfügbar").replace("{0}",u.latest)}
  $("my-ip").textContent=S.my_ip;swSet("fallback",!!S.unknown_fallback);
  $("stations").innerHTML=S.stations.length?table(S.stations,s=>`<tr><td><b>${esc(s.name)}</b></td><td><code>${esc(s.match)}</code></td><td>${esc(s.label||"–")}</td><td>${esc(s.document||"–")}</td>
   <td>${s.override?'<span class="badge lab">immer</span>':'<span class="small">wenn nichts angegeben</span>'}</td>
@@ -8548,46 +8619,71 @@ function renderTls(){const t=ST.tls||[];const lab={trusted:'<span class="st ok">
   <td class="small" data-label="Zuletzt">${esc((c.ok||c.fail||"").replace("T"," "))}</td></tr>`,["PC","Browser","Status","Zuletzt"]):'<p class="empty">Noch keine HTTPS-Verbindungen von anderen PCs seit dem Start des Dienstes.</p>'}
 // ---- Navigation (links, aufklappbare Gruppen) ----
 /* Navigation 2.0.3: sechs Kategorien wie in Enterprise-Anwendungen, mit Symbolen */
-const NAV=[["Übersicht",[["ov-card","Übersicht","home"],["top-grid","Dienst & Standarddrucker","sliders"],["q-card","Warteschlange","queue"],["jobs-card","Letzte Drucke","list"]]],
- ["Drucker",[["raw-card","Etikettendrucker","tag"],["sys-card","Büro-Drucker (CUPS)","printer"],["search-card","Drucker suchen","search"]]],
- ["Arbeitsplätze",[["st-card","Arbeitsplätze","desk"],["pc-card","PCs","pc"],["stats-card","Statistik","chart"]]],
- ["Praxis",[["px-card","Praxis-Stammdaten","bld"],["spg-card","Statusseite","status"],["tk-card","Support-Ticket","ticket"]]],
- ["Einstellungen",[["fx-card","Funktionen & RMM","sliders"],["sec-card","Sicherheit","lock"],["al-card","Benachrichtigungen","bell"],["net-card","Netzwerk","net"]]],
- ["System",[["bk-card","Sicherung","save"],["upd-card","Update","refresh"],["tls-card","Zertifikate","cert"],["doc-card","Diagnose","pulse"],["audit-card","Logs","doc"],["info-card","Info","info"]]]];
+/* 2.0.5: Menü links = flache Liste (wie Claude), zusammengelegte Bereiche als Reiter auf der Seite.
+   [Name, [[Karte, Reiter, Symbol]…], Symbol, Gruppe (Handy-Leiste unten), versteckt] */
+const NAV=[["Übersicht",[["ov-card","Übersicht","home"],["top-grid","Dienst & Standarddrucker","sliders"]],"home",0],
+ ["Drucker",[["raw-card","Etikettendrucker","tag"],["sys-card","Büro-Drucker (CUPS)","printer"],["search-card","Drucker suchen","search"]],"printer",1],
+ ["Aufträge",[["jobs-card","Letzte Drucke","list"]],"queue",0],
+ ["Arbeitsplätze",[["st-card","Arbeitsplätze","desk"],["pc-card","PCs","pc"]],"desk",2],
+ ["Statistik",[["stats-card","Statistik","chart"]],"chart",2],
+ ["Praxis",[["px-card","Stammdaten","bld"],["spg-card","Statusseite","status"],["tk-card","Support-Ticket","ticket"]],"bld",3],
+ ["Funktionen & RMM",[["fx-card","Funktionen & RMM","sliders"]],"sliders",4],
+ ["Sicherheit",[["sec-card","Sicherheit","lock"]],"lock",4],
+ ["Benachrichtigungen",[["al-card","Benachrichtigungen","mail"]],"mail",4],
+ ["Netzwerk",[["net-card","Netzwerk","net"]],"net",4],
+ ["Update",[["upd-card","Update","refresh"]],"refresh",5],
+ ["Sicherung",[["bk-card","Sicherung","archive"]],"archive",5],
+ ["Zertifikate",[["tls-card","HTTPS-Zertifikat","cert2"],["ca-card","Eigene CA","cert2"]],"cert2",5],
+ ["Diagnose & Logs",[["doc-card","Diagnose","pulse"],["audit-card","Logs","doc"],["log-card","Systemlog","doc"]],"pulse",5],
+ ["Über LinPrint",[["info-card","Über LinPrint","info"]],"info",5,1]];
+const NAV_SEP=[3,5,6,10];
+const NAV_HELP=["Alle Drucker auf einen Blick · Dienst, Autostart, Standarddrucker","Etikettendrucker · Büro-Drucker (CUPS) · Drucker suchen",
+ "Letzte Druckaufträge · wartende Aufträge erscheinen oben","Arbeitsplätze (welcher PC druckt wohin) · PCs","Drucke pro Drucker und Arbeitsplatz · Druckkopf-Zähler",
+ "Stammdaten · Statusseite · Support-Ticket","Funktionen ein/aus · NinjaOne · Action1 · Checkmk · Uptime Kuma","Sicherheits-Check · Login · Konsole · gehärteter Modus",
+ "Wohin Störungen gemeldet werden (E-Mail, Webhook)","IP-Adresse · Ports · Firewall","Update · Versionswahl · Rollback","Sicherung herunterladen · wiederherstellen",
+ "HTTPS-Zertifikat · Eigene CA · auf PCs verteilen","Diagnose · Logs · Systemlog","Version · Gerät · Betreut von"];
+const GRP=[["Übersicht","home"],["Drucker","printer"],["Arbeitsplätze","desk"],["Praxis","bld"],["Einstellungen","sliders"],["System","server"]];
+Object.assign(IC,{cert2:'<path d="M13 20H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6"/><path d="M8 7h6"/><path d="M8 11h4"/><circle cx="17" cy="15.5" r="3"/><path d="M15.3 18.2L14.5 22l2.5-1.4 2.5 1.4-.8-3.8"/>',
+ archive:'<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/>',
+ mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+ server:'<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>'});
+const MOB=()=>matchMedia("(max-width:899px)").matches;
 /* Bereiche zusammenlegen (Sicherheit + Check, Zertifikate + Verteilen, Logs + Systemlog), „Etikett prüfen“ entfällt */
 function layoutInit(){const sub=(id,into,first)=>{const a=$(id),b=$(into);if(!a||!b)return;a.classList.add("sub-card");a.classList.remove("adv");
   first?b.insertBefore(a,b.querySelector(":scope>h2")?b.querySelector(":scope>h2").nextSibling:b.firstChild):b.appendChild(a)};
- sub("sc-card","sec-card",true);sub("ca-card","tls-card",false);
+ sub("sc-card","sec-card",true);
  sub("rmm-card","fx-card",false);   /* 2.0.4: Überwachung (RMM) unter Funktionen zusammengeführt */
  const pv=$("pv-card");if(pv)pv.style.display="none";
- const au=$("audit-card"),lg=$("log-card");if(au&&lg){const h=au.querySelector("h2");
-  const tb=document.createElement("div");tb.className="tabs";tb.innerHTML=`<button class="on" data-tab="a">${esc(T("Aktivität"))}</button><button data-tab="s">${esc(T("Systemlog"))}</button>`;
-  [...au.children].forEach(c=>{if(c!==h)c.classList.add("tab-a")});h.classList.add("tab-a-h");h.after(tb);
-  lg.classList.add("sub-card","tab-s","tab-off");lg.classList.remove("adv");au.appendChild(lg);
-  tb.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;tb.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===t));const sys=t.dataset.tab==="s";
-   au.querySelectorAll(".tab-a").forEach(x=>x.classList.toggle("tab-off",sys));lg.classList.toggle("tab-off",!sys);h.querySelector(".btns")&&(h.querySelector(".btns").style.visibility=sys?"hidden":"");
-   if(sys)loadLogs()})}}
+}
 layoutInit();
-function navInit(){let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
- $("side").innerHTML=NAV.map(([g,items],i)=>`<details data-g="${i}"${closed.includes(i)?"":" open"}><summary>${esc(g)}</summary>${items.map(([id,l,icn])=>`<a href="#${id}" data-id="${id}">${ic(icn||"more")}<span>${esc(T(l))}</span></a>`).join("")}</details>`).join("");
- $("side").addEventListener("toggle",e=>{if(NAV_FIT)return;const c=[...$("side").querySelectorAll("details")].filter(d=>!d.open).map(d=>+d.dataset.g);try{localStorage.setItem("lp-nav",JSON.stringify(c))}catch(e){}},true);
- $("side").addEventListener("click",e=>{const a=e.target.closest("a");if(!a)return;e.preventDefault();const el=$(a.dataset.id);if(el){catOpenFor(el);window.scrollTo({top:el.getBoundingClientRect().top+scrollY-12,behavior:"smooth"})}});
- const obs=new IntersectionObserver(es=>{es.forEach(x=>{if(x.isIntersecting){$("side").querySelectorAll("a").forEach(a=>a.classList.toggle("on",a.dataset.id===x.target.id))}})},{rootMargin:"-10% 0px -75% 0px"});
- NAV.forEach(([,items])=>items.forEach(([id])=>{const el=$(id);if(el)obs.observe(el)}));
- const place=()=>{const h=document.querySelector("header").getBoundingClientRect().bottom;$("side").style.top=Math.max(12,h+12)+"px";
-  $("side").querySelectorAll("a").forEach(a=>{const el=$(a.dataset.id);a.classList.toggle("off",!el||(getComputedStyle(el).display==="none"&&!el.classList.contains("pg-hide")))})};
- addEventListener("scroll",place,{passive:true});addEventListener("resize",place);setInterval(place,2000);place()}
+/* Menü links: Suche oben, flache Liste mit Trennlinien, unten Version und Einklappen (Zustand im Browser) */
+function navInit(){const sd=$("side");
+ let h=`<button type="button" class="srch" id="nav-srch">${ic("search")}<span class="t">${esc(T("Suchen"))}</span><kbd>Strg+K</kbd></button>`;
+ NAV.forEach(([l,,icn,,hid],i)=>{if(hid)return;if(NAV_SEP.includes(i))h+='<div class="sep" role="separator"></div>';
+  h+=`<a href="#g${i}" data-g="${i}" aria-label="${esc(T(l))}">${ic(icn)}<span class="t">${esc(T(l))}</span><span class="nb" id="nb-${i}"></span></a>`});
+ sd.innerHTML=h+`<div class="nft"><a id="nav-ver" href="#info-card"></a><button type="button" id="nav-col"></button></div>`;
+ sd.addEventListener("click",e=>{const a=e.target.closest("a[data-g]");if(a){e.preventDefault();navTip();pgShow("g"+a.dataset.g,true);return}
+  if(e.target.closest("#nav-ver")){e.preventDefault();pgShow("info-card",true);return}
+  if(e.target.closest("#nav-col")){navRail(!document.body.classList.contains("rail"));return}
+  if(e.target.closest("#nav-srch"))palOpen()});
+ sd.addEventListener("mouseover",e=>{const t=e.target.closest("a[data-g],#nav-ver,#nav-col,#nav-srch");if(t!==NAV_TIP.el){clearTimeout(NAV_TIP.t);navTip();if(t)NAV_TIP.t=setTimeout(()=>navTip(t),350);NAV_TIP.el=t}});
+ sd.addEventListener("mouseleave",()=>{clearTimeout(NAV_TIP.t);NAV_TIP.el=null;navTip()});
+ let r=false;try{r=localStorage.getItem("lp-rail")==="1"}catch(e){}navRail(r,true)}
+const NAV_KEY=[0,1,3,5,6,10];   /* Alt+1…6 → Bereich (wie die Leiste unten auf dem Handy) */
+let NAV_TIP={el:null,t:0};
+function navTip(t){let b=$("nav-tip");if(!t){if(b)b.hidden=true;return}
+ if(!b){b=document.createElement("div");b.id="nav-tip";b.setAttribute("role","tooltip");document.body.appendChild(b)}
+ let html="";if(t.dataset.g!=null){const g=+t.dataset.g,nb=$("nb-"+g),k=NAV_KEY.indexOf(g);
+  html=`<b>${esc(T(NAV[g][0]))}</b>${nb&&nb.title?`<span class="r ${nb.classList.contains("bad")?"bad":"warn"}">● ${esc(nb.title)}</span>`:""}<span>${esc(T(NAV_HELP[g]||""))}</span>${k>=0?`<span class="k">Alt+${k+1}</span>`:""}`}
+ else if(t.id==="nav-srch")html=`<b>${esc(T("Suchen"))}</b><span>${esc(T("Menü, Einstellungen, Drucker, PCs und Befehle"))}</span><span class="k">Strg+K · /</span>`;
+ else if(t.id==="nav-ver")html=`<b>${esc(T("Über LinPrint"))}</b><span>${esc(T(NAV_HELP[14]))}</span>`;
+ else html=`<b>${esc(T(document.body.classList.contains("rail")?"Menü ausklappen":"Menü einklappen"))}</b><span class="k">[</span>`;
+ b.innerHTML=html;b.hidden=false;const r=t.getBoundingClientRect();b.style.left=(r.right+10)+"px";b.style.top=Math.max(8,Math.min(r.top-4,innerHeight-b.offsetHeight-8))+"px"}
+function navRail(on,quiet){document.body.classList.toggle("rail",!!on);if(!quiet)try{localStorage.setItem("lp-rail",on?"1":"0")}catch(e){}
+ const c=$("nav-col");if(c){c.textContent=on?"»":"«";c.setAttribute("aria-label",T(on?"Menü ausklappen":"Menü einklappen"))}navVer()}
+function navVer(){const v=$("nav-ver");if(v&&S)v.textContent=document.body.classList.contains("rail")?S.version:T("Version")+" "+S.version}
 navInit();
-/* Punkt 9: kein Scrollbalken in der Navigation – passt sie nicht ins Fenster, bleiben nur die aktive und die zuletzt geöffnete Kategorie offen */
-let NAV_FIT=false,NAV_LAST=null;
-function navFit(){const sd=$("side");if(!sd||getComputedStyle(sd).display==="none")return;NAV_FIT=true;
- let closed=[];try{closed=JSON.parse(localStorage.getItem("lp-nav")||"[]")}catch(e){}
- const ds=[...sd.querySelectorAll("details")];ds.forEach(d=>d.open=!closed.includes(+d.dataset.g));
- if(sd.scrollHeight>sd.clientHeight+1){const act=sd.querySelector("a.on,summary.on"),ag=act?act.closest("details"):null;
-  ds.forEach(d=>{if(d!==ag&&d!==NAV_LAST&&sd.scrollHeight>sd.clientHeight+1)d.open=false})}
- setTimeout(()=>NAV_FIT=false,0)}
-$("side").addEventListener("click",e=>{const d=e.target.closest("details");if(d&&e.target.closest(".chv,summary"))NAV_LAST=d;setTimeout(navFit,0)},true);
-addEventListener("resize",()=>{clearTimeout(navFit.t);navFit.t=setTimeout(navFit,150)});setTimeout(navFit,300);
+function navFit(){}
 /* Hauptseite in Kategorien (auf-/zuklappbar, Zustand pro Browser gespeichert) */
 const CAT_DEFAULT_OPEN=[0,1];
 function catState(){try{const v=JSON.parse(localStorage.getItem("lp-cat")||"null");if(Array.isArray(v))return v}catch(e){}return CAT_DEFAULT_OPEN}
@@ -8608,13 +8704,7 @@ function catInit(){const main=document.querySelector("main"),open=catState();
   if(!c.classList.contains("closed")&&c.dataset.g==="5"&&typeof loadDoctor==="function")loadDoctor().catch(()=>{})})}
 function catAll(o){document.querySelectorAll("main .cat").forEach(c=>{c.classList.toggle("closed",!o);c.querySelector(".cat-h").setAttribute("aria-expanded",o)});catSave()}
 function catOpenFor(el){const c=el.closest&&el.closest(".cat");if(c&&c.classList.contains("closed")){c.classList.remove("closed");c.querySelector(".cat-h").setAttribute("aria-expanded","true");catSave()}}
-function catInfo(){if(!S)return;const set=(i,t,cl)=>{const e=$("cat-i-"+i);if(e){e.textContent=t;e.className="cat-i"+(cl?" "+cl:"")}};
- const ps=[...(S.raw||[]),...(S.system||[])],bad=ps.filter(p=>!["Available","Printing"].includes(p.status)).length;
- set(1,bad?`${bad} ${T(bad===1?"Störung":"Störungen")}`:`${ps.length} ${T("Drucker")}`,bad?"bad":"");
- set(0,S.queue&&S.queue.length?`${S.queue.length} ${T("wartend")}`:"",S.queue&&S.queue.length?"warn":"");
- const st=(S.stations||[]).length;set(2,st?`${st} ${T("Arbeitsplätze")}`:"","");
- const px=S.praxis||{};set(3,px.name||"","");
- set(5,S.update&&S.update.available?`${T("Update")} ${S.update.latest}`:"",S.update&&S.update.available?"warn":"")}
+function catInfo(){}
 catInit();
 async function odo(n,w){const txt=w==="head"?"Druckkopf-Zähler auf 0 setzen? (nur nach dem Einbau eines neuen Druckkopfs)":"Zähler „seit Reinigung“ auf 0 setzen?";
  if(!await cfAsk("Zähler zurücksetzen",txt,"Auf 0 setzen",true))return;try{await api("/ui/api/odometer",{name:n,reset:w});toast("Zähler zurückgesetzt");loadStats()}catch(e){toast(e.message,false)}}
@@ -8818,56 +8908,125 @@ IC.copy='<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0
 const SMALL=()=>!matchMedia("(min-width:1200px)").matches;
 /* ---- Vereinfacht | Erweitert ---- */
 $("b-mode").addEventListener("click",e=>{const b=e.target.closest("button");if(b&&!b.classList.contains("on"))toggleMode()});
-/* ---- Seitenmodus (Desktop): links gewählt = rechts angezeigt (Variante A) ---- */
-function pgOn(){return !SMALL()&&!document.body.classList.contains("simple")}
-/* Inhalte der einzelnen Bereiche bei Bedarf laden (auch ohne Seitenmodus, z.B. auf dem Handy) */
-function pgLoad(id,g){if(id==="doc-card"||(g===5&&!id))loadDoctor().catch(()=>{});if(id==="info-card"||(NAV[g]&&NAV[g][0]==="Info"&&!id))loadInfo();if(id==="net-card")loadNet();
- if(["sc-card","rmm-card","ca-card","tls-card","sec-card","fx-card"].includes(id)||(!id&&NAV[g]&&["Einstellungen","System"].includes(NAV[g][0])))loadSec();if(id==="pc-card"||(NAV[g]&&NAV[g][0]==="Arbeitsplätze"&&!id))loadPcs()}
-let PG_CUR=null;
-function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn());if(!pgOn()){PG_CUR=null;if(push&&sel&&$(sel)){catOpenFor($(sel));$(sel).scrollIntoView({behavior:"smooth"});pgLoad(sel,-1)}return}
- let g=0,id=null;if(sel&&/^g\d+$/.test(sel)){g=+sel.slice(1)}else if(sel&&$(sel)){id=sel;const it=NAV.findIndex(([,items])=>items.some(x=>x[0]===sel));g=it<0?0:it}
- if(!NAV[g])g=0;
- document.querySelectorAll("main .cat").forEach(c=>{const on=+c.dataset.g===g;c.classList.toggle("pg-on",on);c.classList.toggle("one",on&&!!id);c.classList.remove("closed")});
- NAV.forEach(([,items])=>items.forEach(([x])=>{const el=$(x);if(el&&x!=="q-card")el.classList.toggle("pg-hide",!!id&&x!==id&&NAV[g][1].some(y=>y[0]===x))}));
- document.querySelectorAll("main .cat:not(.pg-on) .pg-hide").forEach(e=>e.classList.remove("pg-hide"));
- $("side").querySelectorAll("a").forEach(a=>a.classList.toggle("on",a.dataset.id===id));
- $("side").querySelectorAll("summary").forEach(s=>s.classList.toggle("on",!id&&+s.parentElement.dataset.g===g));
- const d=$("side").querySelector(`details[data-g="${g}"]`);if(d)d.open=true;
- const h="#"+(id||"g"+g);if(push&&location.hash!==h)history.pushState(null,"",h);
- try{localStorage.setItem("lp-page",id||"g"+g)}catch(e){}
- const key=id||"g"+g;if(key===PG_CUR&&!push)return;   /* gleiche Seite (z.B. automatische Aktualisierung): Scrollposition bleibt */
- PG_CUR=key;if(typeof navFit==="function")setTimeout(navFit,0);window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;pgLoad(id,g)}
-$("side").addEventListener("click",e=>{const sm=e.target.closest("summary"),a=e.target.closest("a");
- if(a&&a.id==="nav-ver"){e.preventDefault();e.stopImmediatePropagation();return pgShow("info-card",true)}
- if(!pgOn())return;
- if(sm&&!e.target.closest(".chv")){e.preventDefault();e.stopImmediatePropagation();pgShow("g"+sm.parentElement.dataset.g,true)}
- else if(a){e.preventDefault();e.stopImmediatePropagation();pgShow(a.dataset.id,true)}},true);
+/* ---- Seitenmodus (erweiterte Ansicht, alle Bildschirme): links/unten gewählt = eine Seite mit Reitern ---- */
+function pgOn(){return !document.body.classList.contains("simple")}
+function pgLoad(id){const L={"doc-card":()=>loadDoctor().catch(()=>{}),"info-card":loadInfo,"net-card":loadNet,"pc-card":loadPcs,"log-card":loadLogs};
+ if(L[id])L[id]();if(["sc-card","rmm-card","ca-card","tls-card","sec-card","fx-card"].includes(id))loadSec()}
+function pgFind(sel){if(sel&&/^g\d+$/.test(sel)&&NAV[+sel.slice(1)])return [+sel.slice(1),null,null];
+ const el=sel&&$(sel);if(el){for(let g=0;g<NAV.length;g++)for(const [x] of NAV[g][1]){const c=$(x);if(x===sel)return [g,x,null];if(c&&c.contains(el))return [g,x,sel]}}
+ return [0,null,null]}
+function pgTab(g,id){let m={};try{m=JSON.parse(localStorage.getItem("lp-tab")||"{}")}catch(e){}
+ if(id===undefined)return NAV[g][1].some(x=>x[0]===m[g])?m[g]:NAV[g][1][0][0];m[g]=id;try{localStorage.setItem("lp-tab",JSON.stringify(m))}catch(e){}}
+let PG_CUR=null,PG_G=0;
+function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn());if(!pgOn()){PG_CUR=null;if(push&&sel&&$(sel)){catOpenFor($(sel));$(sel).scrollIntoView({behavior:"smooth"});pgLoad(sel)}return}
+ let [g,id,inner]=pgFind(sel);if(!id)id=pgTab(g);pgTab(g,id);PG_G=g;
+ document.querySelectorAll("main .cat").forEach(c=>{const on=+c.dataset.g===g;c.classList.toggle("pg-on",on);c.classList.toggle("one",on);c.classList.remove("closed")});
+ NAV.forEach(([,it],gi)=>it.forEach(([x])=>{const el=$(x);if(el)el.classList.toggle("pg-hide",gi===g&&x!==id)}));
+ $("side").querySelectorAll("a[data-g]").forEach(a=>{const on=+a.dataset.g===g;a.classList.toggle("on",on);on?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current")});
+ pgTabs();mbarMark();
+ const h="#"+id;if(push&&location.hash!==h)history.pushState(null,"",h);
+ try{localStorage.setItem("lp-page2",id)}catch(e){}
+ if(id===PG_CUR&&!push&&!inner)return;   /* gleiche Seite (z.B. automatische Aktualisierung): Scrollposition bleibt */
+ PG_CUR=id;window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;pgLoad(id);
+ if(inner)setTimeout(()=>{const e=$(inner);if(e)e.scrollIntoView({behavior:"smooth",block:"start"})},80)}
+/* Reiter oben auf der Seite; auf dem Handy alle Seiten der gewählten Kategorie (wischbar) */
+function pgTabs(){let t=$("pgtabs");const main=document.querySelector("main");if(!t){t=document.createElement("div");t.id="pgtabs";t.className="tabs";t.setAttribute("role","tablist");
+  main.insertBefore(t,main.firstChild);t.addEventListener("click",e=>{const x=e.target.closest("button");if(x)pgShow(x.dataset.id,true)})}
+ const g=PG_G,grp=NAV[g][3],L=MOB()?NAV.filter(n=>n[3]===grp&&!n[4]).flatMap(n=>n[1].length>1?n[1]:[[n[1][0][0],n[0]]]):NAV[g][1];
+ if(L.length<2){t.hidden=true;t.innerHTML="";return}t.hidden=false;
+ t.innerHTML=L.map(([id,l])=>`<button type="button" role="tab" data-id="${id}" class="${id===PG_CUR||($(id)&&!$(id).classList.contains("pg-hide")&&NAV[g][1].some(x=>x[0]===id))?"on":""}" aria-selected="${id===PG_CUR}">${esc(T(l))}</button>`).join("");
+ const on=t.querySelector(".on");if(on&&MOB())on.scrollIntoView({block:"nearest",inline:"center"})}
 addEventListener("popstate",()=>pgShow(location.hash.slice(1)||"g0"));
-matchMedia("(min-width:1200px)").addEventListener("change",()=>pgShow(location.hash.slice(1)||"g0"));
-(function(){$("side").querySelectorAll("summary").forEach((s,i)=>{const t=s.textContent;s.innerHTML=`<span class="chv" title="${esc(T("Auf-/zuklappen"))}"></span><span class="sg">${esc(t)}</span><span class="nb" id="nb-${i}"></span>`});
- $("side").querySelectorAll(".chv").forEach(c=>c.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();const d=c.closest("details");d.open=!d.open},true));
- const v=document.createElement("a");v.id="nav-ver";v.href="#info-card";v.dataset.id="nav-ver";$("side").appendChild(v);
- let start=location.hash.slice(1);if(!start){try{start=localStorage.getItem("lp-page")||"g0"}catch(e){start="g0"}}pgShow(start);
+matchMedia("(max-width:899px)").addEventListener("change",()=>{pgTabs();mbarMark()});
+/* Handy (erweiterte Ansicht): Leiste unten mit 6 Symbolen; langes Drücken zeigt den Namen */
+function mbarInit(){const m=document.createElement("nav");m.id="mbar";m.setAttribute("aria-label",T("Bereiche"));
+ m.innerHTML=GRP.map(([l,icn],i)=>`<button type="button" data-grp="${i}" aria-label="${esc(T(l))}">${ic(icn)}<span class="nb" id="mb-${i}"></span></button>`).join("");
+ document.body.appendChild(m);let lp=0;
+ m.addEventListener("click",e=>{const b=e.target.closest("button");if(!b||b.dataset.long)return;mbarGo(+b.dataset.grp)});
+ m.addEventListener("pointerdown",e=>{const b=e.target.closest("button");if(!b)return;delete b.dataset.long;clearTimeout(lp);
+  lp=setTimeout(()=>{b.dataset.long="1";mbarTip(b)},500)});
+ ["pointerup","pointercancel","pointerleave"].forEach(ev=>m.addEventListener(ev,()=>{clearTimeout(lp);setTimeout(()=>{m.querySelectorAll("[data-long]").forEach(x=>delete x.dataset.long)},50)}));
+ m.addEventListener("contextmenu",e=>e.preventDefault())}
+function mbarGo(grp){let id=null;try{id=JSON.parse(localStorage.getItem("lp-grp")||"{}")[grp]}catch(e){}
+ const ok=id&&NAV.some(n=>n[3]===grp&&n[1].some(x=>x[0]===id));pgShow(ok?id:"g"+NAV.findIndex(n=>n[3]===grp),true)}
+function mbarTip(b){let t=$("mbar-tip");if(!t){t=document.createElement("div");t.id="mbar-tip";document.body.appendChild(t)}
+ t.textContent=b.getAttribute("aria-label");const r=b.getBoundingClientRect();t.style.left=Math.max(8,Math.min(r.left+r.width/2-60,innerWidth-128))+"px";t.hidden=false;
+ clearTimeout(mbarTip.t);mbarTip.t=setTimeout(()=>t.hidden=true,1400)}
+function mbarMark(){const m=$("mbar");if(!m)return;const grp=NAV[PG_G][3];
+ m.querySelectorAll("button").forEach(b=>{const on=+b.dataset.grp===grp;b.classList.toggle("on",on);on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
+ if(PG_CUR)try{const x=JSON.parse(localStorage.getItem("lp-grp")||"{}");x[grp]=PG_CUR;localStorage.setItem("lp-grp",JSON.stringify(x))}catch(e){}}
+mbarInit();
+(function(){let start=location.hash.slice(1);if(!start){try{start=localStorage.getItem("lp-page2")||"g0"}catch(e){start="g0"}}pgShow(start);
  if(pgOn())setTimeout(()=>window.scrollTo(0,0),50)})();
 /* Ohne Seitenmodus (Handy, schmale Fenster): Bereiche laden, sobald sie sichtbar werden */
 (function(){const seen=new Set();const ob=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting&&!pgOn()&&!seen.has(e.target.id)){seen.add(e.target.id);pgLoad(e.target.id,-1)}}));
  ["info-card","pc-card","doc-card","net-card","sc-card","ca-card","rmm-card","tls-card"].forEach(i=>{const el=$(i);if(el)ob.observe(el)})})();
-/* 2.0.4: Menü links – roter Punkt mit Zahl = Störung (Druck betroffen), gelber Punkt = etwas zu tun (Druck läuft); kein Punkt = alles in Ordnung */
+/* Menü: roter Punkt mit Zahl = Störung (Druck betroffen), gelber Punkt = etwas zu tun (Druck läuft); kein Punkt = alles in Ordnung */
 function navWarn(){const w={};const add=(i,t)=>(w[i]=w[i]||[]).push(t);
- if(S.queue&&S.queue.length)add(0,`${S.queue.length} ${T("wartend")}`);
  if(autoOff())add(0,T("Autostart aus – startet nach Neustart nicht"));
- if(S.update&&S.update.available)add(5,T("Update {0} verfügbar").replace("{0}",S.update.latest));
- if(S.cert_days!=null&&S.cert_days<30)add(5,T("Zertifikat läuft in {0} Tagen ab").replace("{0}",S.cert_days));
+ if(S.queue&&S.queue.length)add(2,`${S.queue.length} ${T("wartend")}`);
+ if(S.update&&S.update.available)add(10,T("Update {0} verfügbar").replace("{0}",S.update.latest));
+ if(S.cert_days!=null&&S.cert_days<30)add(12,T("Zertifikat läuft in {0} Tagen ab").replace("{0}",S.cert_days));
  return w}
-const _catInfo=catInfo;catInfo=function(){_catInfo();if(!S)return;const bad=badPrinters().length,w=navWarn();
- NAV.forEach((_,i)=>{const n=$("nb-"+i);if(!n)return;let t="";
-  if(i===1&&bad){n.className="nb dot bad";n.textContent=bad>9?"9+":String(bad);t=`${bad} ${T(bad===1?"Störung":"Störungen")}`}
-  else if(w[i]){n.className="nb dot warn";n.textContent="";t=w[i].join(" · ")}
-  else{n.className="nb";n.textContent=""}
-  n.title=t;if(t){n.setAttribute("aria-label",t);n.setAttribute("role","status")}else{n.removeAttribute("aria-label");n.removeAttribute("role")}})};
+function navDot(n,kind,num,t){if(!n)return;n.className="nb"+(kind?" dot "+kind:"");n.textContent=kind==="bad"?(num>9?"9+":String(num)):"";n.title=t||"";
+ if(t){n.setAttribute("aria-label",t);n.setAttribute("role","status")}else{n.removeAttribute("aria-label");n.removeAttribute("role")}}
+const _catInfo=catInfo;catInfo=function(){_catInfo();if(!S)return;const bad=badPrinters().length,w=navWarn(),gb={},gw={};
+ NAV.forEach((n,i)=>{let k="",t="";if(i===1&&bad){k="bad";t=`${bad} ${T(bad===1?"Störung":"Störungen")}`;gb[n[3]]=bad}
+  else if(w[i]){k="warn";t=w[i].join(" · ");(gw[n[3]]=gw[n[3]]||[]).push(t)}
+  navDot($("nb-"+i),k,bad,t)});
+ GRP.forEach((_,i)=>navDot($("mb-"+i),gb[i]?"bad":gw[i]?"warn":"",gb[i],gb[i]?`${gb[i]} ${T(gb[i]===1?"Störung":"Störungen")}`:(gw[i]||[]).join(" · ")));navVer()};
 /* Klick auf „Drucker“ mit rotem Punkt → direkt zum (ersten) gestörten Drucker */
-$("side").addEventListener("click",e=>{const sm=e.target.closest("summary");if(!sm||e.target.closest(".chv")||sm.parentElement.dataset.g!=="1")return;
+$("side").addEventListener("click",e=>{const a=e.target.closest('a[data-g="1"]');if(!a)return;
  const b=badPrinters();if(!b.length)return;setTimeout(()=>{goPrinter(b[0].name);b.slice(1).forEach(p=>{const r=document.querySelector(`#raw [data-printer="${CSS.escape(p.name)}"],#sys [data-printer="${CSS.escape(p.name)}"]`);if(r){r.classList.remove("flash");void r.offsetWidth;r.classList.add("flash")}})},200)});
+/* 2.0.5: Suche (Strg+K oder /) und Tastenkürzel – nur Navigation; Aktionen öffnen die normalen Bestätigungsfenster */
+function palItems(){const R=[],seen=new Set(),add=(t,sub,ico,go,kw)=>{t=String(t||"").trim();if(!t)return;const k=t+"|"+sub;if(seen.has(k))return;seen.add(k);R.push({t,sub,ico,go,kw:(t+" "+sub+" "+(kw||"")).toLowerCase()})};
+ NAV.forEach(([l,it,icn],g)=>{add(T(l),T("Menü"),icn,()=>pgShow("g"+g,true),T(NAV_HELP[g]||""));if(it.length>1)it.forEach(([id,tl,ti])=>add(T(tl),T(l),ti,()=>pgShow(id,true)))});
+ const C=[["Nach Updates suchen","refresh",()=>openUpdate()],["Drucker suchen","search",()=>pgShow("search-card",true)],["Sicherung herunterladen …","archive",()=>pgShow("bk-card",true)],
+  ["Meldungen öffnen","bell",()=>ntToggle(true)],["Konto & Passwort","key",()=>openAccount()],["Über LinPrint","info",()=>aboutOpen()],["Tastenkürzel anzeigen","more",()=>keysDlg()]];
+ if(S&&S.web_console)C.push(["Konsole öffnen","more",()=>conToggle()]);
+ C.forEach(([t,i,f])=>add(T(t),T("Befehl"),i,f));
+ [...((S&&S.raw)||[]),...((S&&S.system)||[])].forEach(p=>add(p.name,T("Drucker")+(p.ip?" · "+p.ip:"")+(p.model?" · "+p.model:""),"printer",()=>goPrinter(p.name),[p.ip,p.uri,p.model,p.serial,p.host].join(" ")));
+ ((S&&S.stations)||[]).forEach(s=>add(s.name,T("Arbeitsplatz")+(s.match?" · "+s.match:""),"desk",()=>pgShow("st-card",true),s.match));
+ ((PCS&&PCS.pcs)||[]).forEach(p=>add(p.display||p.host||p.ip,T("PC")+" · "+[p.ip,p.mac].filter(Boolean).join(" · "),"pc",()=>{pgShow("pc-card",true);setTimeout(()=>{const q=$("pc-q");if(q){q.value=p.ip||p.host||"";pcRender()}},150)},[p.host,p.ip,p.mac].join(" ")));
+ NAV.forEach(([l,it],g)=>it.forEach(([id,tl])=>{const c=$(id);if(!c)return;c.querySelectorAll("h2,h3,h4,label,.fx .tx b").forEach(e=>{if(e.closest("[hidden],.tab-off"))return;
+   const n=[...e.childNodes].find(x=>x.nodeType===3&&x.textContent.trim()),f=e.firstElementChild,tx=(n?n.textContent:f&&f.tagName==="SPAN"&&f.textContent.trim()?f.textContent:e.textContent).trim().replace(/\s+/g," ").replace(/[:…]+$/,"").slice(0,70);if(tx.length<3)return;
+   add(tx,T(l)+(it.length>1?" › "+T(tl):""),"sliders",()=>{pgShow(id,true);setTimeout(()=>palFlash(e),150)})})}));
+ return R}
+let PAL={sel:0,list:[],all:[]};
+function palOpen(){if(!S||document.body.classList.contains("simple"))return;if(typeof closeMenus==="function")closeMenus();let d=$("pal");
+ if(!d){d=document.createElement("dialog");d.id="pal";d.setAttribute("aria-label",T("Suchen"));
+  d.innerHTML=`<div class="pi">${ic("search")}<input id="pal-q" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${esc(T("Menü, Einstellungen, Drucker, PCs, Befehle …"))}" aria-label="${esc(T("Suchen"))}"><kbd>Esc</kbd></div><div id="pal-l" role="listbox"></div><div class="pf">↑↓ ${esc(T("auswählen"))} · Enter ${esc(T("öffnen"))} · Esc ${esc(T("schliessen"))}</div>`;
+  document.body.appendChild(d);const q=$("pal-q");q.oninput=()=>{PAL.sel=0;palRender()};
+  q.onkeydown=e=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();PAL.sel=Math.max(0,Math.min(PAL.list.length-1,PAL.sel+(e.key==="ArrowDown"?1:-1)));palRender(true)}
+   else if(e.key==="Enter"){e.preventDefault();palGo(PAL.sel)}};
+  $("pal-l").addEventListener("click",e=>{const r=e.target.closest("[data-i]");if(r)palGo(+r.dataset.i)});
+  d.addEventListener("click",e=>{if(e.target===d)d.close()})}
+ PAL.all=palItems();$("pal-q").value="";PAL.sel=0;palRender();d.showModal();setTimeout(()=>$("pal-q").focus(),20)}
+function palRender(keep){const q=$("pal-q").value.toLowerCase().trim(),w=q.split(/\s+/).filter(Boolean),M=T("Menü"),B=T("Befehl");
+ PAL.list=(w.length?PAL.all.filter(x=>w.every(t=>x.kw.includes(t))).map((x,i)=>[x,(x.t.toLowerCase().startsWith(q)?0:x.t.toLowerCase().includes(q)?1:2)*1000+i]).sort((a,b)=>a[1]-b[1]).map(a=>a[0])
+  :PAL.all.filter(x=>x.sub===M||x.sub===B)).slice(0,40);
+ $("pal-l").innerHTML=PAL.list.length?PAL.list.map((x,i)=>`<div class="pr${i===PAL.sel?" on":""}" data-i="${i}" role="option" aria-selected="${i===PAL.sel}">${ic(x.ico)}<span><b>${esc(x.t)}</b><small>${esc(x.sub)}</small></span></div>`).join(""):`<p class="empty">${esc(T("Kein Treffer."))}</p>`;
+ const on=$("pal-l").querySelector(".on");if(on&&keep)on.scrollIntoView({block:"nearest"})}
+function palGo(i){const x=PAL.list[i];if(!x)return;$("pal").close();x.go()}
+function palFlash(e){const c=e.closest(".fx,label")||e;c.scrollIntoView({behavior:"smooth",block:"center"});c.classList.remove("flash");void c.offsetWidth;c.classList.add("flash")}
+function keysDlg(){cfOpen(`<h3>${esc(T("Tastenkürzel"))}</h3><div class="bd"><table class="keys">${[["Strg+K · /","Suchen"],["?","Diese Übersicht"],["Alt+1 … 6","Übersicht · Drucker · Arbeitsplätze · Praxis · Einstellungen · System"],
+  ["Alt+K","Konsole"],["Alt+N","Debugging-Notizen (nur im Debugging-Modus)"],["Alt+M","Meldungen (Glocke)"],["[","Menü ein-/ausklappen"],["Esc","Schliessen"]].map(([k,t])=>`<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(T(t))}</td></tr>`).join("")}</table>
+  <p class="small">${esc(T("Tastenkürzel öffnen nur Bereiche – sie ändern nie etwas. Beim Schreiben in einem Feld sind sie aus."))}</p></div><div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Schliessen"))}</button></div>`)}
+document.addEventListener("keydown",e=>{if(!S||document.body.classList.contains("simple")||e.defaultPrevented||e.isComposing)return;
+ const t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
+ const mod=e.ctrlKey||e.metaKey;if(mod&&!e.altKey&&e.code==="KeyK"){e.preventDefault();palOpen();return}
+ if(document.querySelector("dialog[open]"))return;
+ if(e.altKey&&!mod){const c=e.code;
+  if(/^Digit[1-6]$/.test(c)){e.preventDefault();const g=+c.slice(5)-1;MOB()?mbarGo(g):pgShow("g"+NAV_KEY[g],true)}
+  else if(c==="KeyK"&&S.web_console){e.preventDefault();conToggle()}
+  else if(c==="KeyN"&&S.debug){e.preventDefault();dbgToggle()}
+  else if(c==="KeyM"){e.preventDefault();ntToggle()}return}
+ if(mod||e.altKey)return;
+ if(e.key==="/"){e.preventDefault();palOpen()}else if(e.key==="?"){e.preventDefault();keysDlg()}
+ else if(e.key==="["&&!MOB()){e.preventDefault();navRail(!document.body.classList.contains("rail"))}});
+/* „Über LinPrint“ (oben rechts im Admin-Menü und unten links die Version) */
+function aboutOpen(){if(pgOn())return pgShow("info-card",true);
+ loadInfo().then(()=>cfOpen(`<h3>${esc(T("Über LinPrint"))}</h3><div class="bd">${$("info").innerHTML}</div><div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Schliessen"))}</button></div>`))}
 /* ---- Glocke ---- */
 function ntRender(){const L=(S&&S.notices)||[],prob=L.filter(n=>n.level!=="info").length,inf=L.length-prob;
  $("nt-n").hidden=!prob;$("nt-n").textContent=prob;$("nt-d").hidden=!inf;
@@ -9165,7 +9324,7 @@ function wnClose(reload){try{localStorage.setItem("lp-seen-ver",S.version)}catch
 function setHH(){const h=document.querySelector("header");if(h)document.documentElement.style.setProperty("--hh",Math.round(h.getBoundingClientRect().height)+"px")}
 setHH();addEventListener("resize",setHH);
 /* ---- bei jedem Laden ---- */
-function ui202(){whatsNew();ntRender();if(!document.activeElement.closest("#fx"))fxRender();spgFill();$("nav-ver").textContent="v"+S.version;
+function ui202(){whatsNew();ntRender();if(!document.activeElement.closest("#fx"))fxRender();spgFill();navVer();
  $("b-con").style.display=S.web_console?"":"none";$("b-dbg").style.display=S.debug?"":"none";if($("rst-box"))$("rst-box").hidden=!S.debug;document.body.classList.toggle("dbgmode",!!S.debug);if(!S.debug&&!$("dbg").hidden)dbgToggle(false);if(!S.web_console&&CON.open){CON.open=false;$("con").classList.remove("open")}
  $("con-p").innerHTML=CON.job?"":conPrompt();
  if(document.body.classList.contains("pages")!==pgOn())pgShow(location.hash.slice(1)||"g0")}

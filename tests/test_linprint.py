@@ -1415,7 +1415,7 @@ class V204Tests(Base):
     def test_ui_2_0_4(self):
         ui = lp.WEB_UI
         for k in ("function autoDlg", "function goPrinter", "ntClearInfos", "dbgClear", "dbgSize", "zMore", 'id="px-external_it"',
-                  'id="sp-show_author" role="switch"', "nb dot bad", 'sub("rmm-card","fx-card"', "label.typeconf"):
+                  'id="sp-show_author" role="switch"', "\" dot \"+kind", 'sub("rmm-card","fx-card"', "label.typeconf"):
             self.assertIn(k, ui)
         self.assertNotIn("Alle löschen\"))}</button>`:\"\"}</div>`", ui)
         self.assertNotIn("prompt(T(\"Notiz bearbeiten\")", ui)           # kein Browser-Dialog mehr
@@ -1457,6 +1457,13 @@ class V205Tests(Base):
         ui = lp.WEB_UI
         self.assertIn('id="rst-box" class="dbgonly" hidden', ui)
         self.assertIn('w.value.trim().toLowerCase()==="reset"', ui)
+
+    def test_nav_2_0_5(self):
+        ui = lp.WEB_UI
+        for k in ('"Diagnose & Logs"', "function palOpen", "function mbarInit", "function navRail", 'id="b-about"', "NAV_SEP=[3,5,6,10]",
+                  "body.rail.pages main{margin-left:88px!important}", "env(safe-area-inset-bottom)"):
+            self.assertIn(k, ui)
+        self.assertNotIn('"info-card","Info","info"', ui)                    # Info nicht mehr im Menü links
 
 
 if __name__ == "__main__":
