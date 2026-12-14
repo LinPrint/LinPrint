@@ -8734,7 +8734,7 @@ async function renderUpdate(check){const e=$("upd");if(check)e.innerHTML='<p cla
    ${u.prerelease?` <span class="tag">Vorabversion</span>`:""}</span></div>
   ${u.error?`<div class="alert bad" style="margin-top:10px">${esc(u.error)}</div>`:""}${u.info?`<div class="alert ok" style="margin-top:10px">${esc(u.info)}</div>`:""}
   ${u.available?`<div class="alert" style="margin-top:10px">Version ${esc(u.latest)} ist verfügbar.</div>${u.notes?`<h4>Änderungen</h4><div class="notes">${mdLite(u.notes)}</div>`:""}
-   <div style="margin-top:10px"><button class="pri" id="upd-btn" onclick="doUpdate()">Jetzt aktualisieren</button></div>`:(u.latest?`<div class="alert ok" style="margin-top:10px">LinPrint ist aktuell.</div>`:"")}
+   <div style="margin-top:10px"><button class="pri" id="upd-btn" onclick="doUpdate()">Jetzt aktualisieren</button></div>`:(u.latest&&!u.error?`<div class="alert ok" style="margin-top:10px">LinPrint ist aktuell.</div>`:"")}
   <div class="vpick" id="vpick"><h4>Bestimmte Version installieren</h4>
    <p class="hint">Zum Beispiel zuerst auf eine Zwischenversion statt direkt auf die neueste – oder zurück auf eine ältere Version.</p>
    <div class="btns"><button onclick="loadVersions()" id="v-load">Verfügbare Versionen anzeigen</button></div><div id="v-list"></div></div>${updHist(u)}`;return u}
