@@ -7462,7 +7462,7 @@ body.simple #b-con{display:none!important}
 .fx.pend{background:var(--warnbg)}.fx.pend .tr{outline:2px dashed var(--warn);outline-offset:2px}
 .tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--mute);margin-left:8px}
 .tag.pend{background:var(--warnbg);color:var(--warnink,var(--warn));border:1px solid var(--warn)}.tag.done{background:var(--okbg);color:var(--ok)}
-.sw{display:flex;align-items:center;gap:9px;min-width:92px;justify-content:flex-end;cursor:pointer;border:0;background:none;padding:0}
+.sw{display:flex;align-items:center;gap:9px;min-width:92px;justify-content:flex-end;cursor:pointer;border:0;background:none;padding:0}td.act>.sw{margin-left:auto}
 .sw .lb{font-size:12.5px;font-weight:600;min-width:26px;text-align:right;color:var(--mute);white-space:nowrap}.sw.is-on .lb{color:#3fb26b}
 .sw .tr{width:46px;height:26px;border-radius:999px;background:#7d8796;position:relative;transition:.2s}
 .sw .tr::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:.2s}
@@ -7583,8 +7583,16 @@ body.simple.dbgmode #b-dbg:not([style*="none"]),body.simple.dbgmode #b-con:not([
 section.card p.hint:not(:last-child),section.card div.hint:not(:last-child),.cf .bd p.hint:not(:last-child),.cf .bd div.hint:not(:last-child){margin-bottom:12px}
 section.card .hint+.btns,section.card .hint+table,section.card .hint+.tw,section.card .hint+.alert,section.card .hint+.cmd{margin-top:0}
 /* Punkt 43: Menü links – flache Liste, Suche oben, Version und Einklappen unten */
+#side .ntop{display:flex;gap:6px;margin:0 0 10px;align-items:stretch}#side .ntop .srch{margin:0!important;flex:1;min-width:0}
+#side #nav-col{height:auto!important;min-height:34px}
+body.rail #side .ntop{flex-direction:column;align-items:center;margin-bottom:8px}body.rail #side #nav-col{width:44px;min-height:32px}
 #side .srch{display:flex;align-items:center;gap:9px;width:100%;margin:0 0 10px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:none;color:var(--mute);font:inherit;font-size:14px;cursor:pointer;text-align:left}
 #side .srch:hover{border-color:var(--acc);color:var(--ink)}#side .srch .ic{width:17px;height:17px;flex:none}
+/* Auswahllisten im Admin-Menü passend zum Farbmodus */
+:root[data-theme=dark] select,:root[data-theme=gray] select{color-scheme:dark}@media(prefers-color-scheme:dark){:root[data-theme=auto] select{color-scheme:dark}}
+details.menu .pop .mi select option,details.menu .pop select option{background:var(--card);color:var(--ink)}
+details.menu .pop .mi select{width:auto;margin-left:auto;border-radius:8px;padding:5px 8px;border:1px solid var(--line);background:var(--soft);color:var(--ink);font-size:13px}
+details.menu .pop .mi select:focus{outline:2px solid var(--acc);outline-offset:1px}
 #pal .pesc{flex:none;min-height:0;height:32px;padding:0 14px;border-radius:8px;font:600 13.5px ui-monospace,monospace;color:var(--mute);background:var(--soft);border:1px solid var(--line)}
 #pal .pesc:hover{color:var(--acc);border-color:var(--acc)}
 #side .srch kbd,#pal kbd{margin-left:auto;font:11px ui-monospace,monospace;opacity:.75;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
@@ -8361,7 +8369,14 @@ function brandAsk(k){const on=!BRAND[k],lab={status_page:"Statusseite ohne Login
 function goSearch(){try{localStorage.setItem("lp-mode","advanced")}catch(e){}showMode();setTimeout(()=>{const el=$("search-card");if(el)el.scrollIntoView({behavior:"smooth"});startSearch()},200)}
 const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,action:a});toast({calibrate:"Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor",feed:"Ein Etikett vorgeschoben",config:"Konfigurationsetikett wird gedruckt"}[a]||"Fortgesetzt")});
 /* 2.0.4: vereinfachte Ansicht – Vorschub und Konfigurationsetikett im ⋯-Menü; Entfernen nur in der erweiterten Ansicht */
-const zMore=n=>more(`<button onclick='closeMenus();simpleAct(${n},"feed")'>${esc(T("Vorschub (1 Etikett)"))}</button><button onclick='closeMenus();simpleAct(${n},"config")'>${esc(T("Konfigurationsetikett drucken"))}</button>`);
+/* 2.0.5: Vorschub/Konfigurationsetikett als ganze Knöpfe, wenn sie in die Zeile passen – sonst im ⋯-Menü */
+const zMore=n=>{zLater();
+ return `<button class="zx" onclick='simpleAct(${n},"feed")'>${esc(T("Vorschub (1 Etikett)"))}</button><button class="zx" onclick='simpleAct(${n},"config")'>${esc(T("Konfigurationsetikett drucken"))}</button><span class="zm">`+more(`<button onclick='closeMenus();simpleAct(${n},"feed")'>${esc(T("Vorschub (1 Etikett)"))}</button><button onclick='closeMenus();simpleAct(${n},"config")'>${esc(T("Konfigurationsetikett drucken"))}</button>`)+`</span>`};
+function zFit(){new Set([...document.querySelectorAll(".zx")].map(b=>b.parentElement)).forEach(row=>{const x=row.querySelectorAll(":scope>.zx"),m=row.querySelector(":scope>.zm");
+  x.forEach(b=>b.style.display="");if(m)m.style.display="none";const vis=[...row.children].filter(c=>c.offsetParent);if(!vis.length)return;
+  const top=vis[0].offsetTop;if(vis.some(c=>c.offsetTop>top+4)){x.forEach(b=>b.style.display="none");if(m)m.style.display=""}})}
+function zLater(){cancelAnimationFrame(zFit.r);zFit.r=requestAnimationFrame(zFit);clearTimeout(zFit.t);zFit.t=setTimeout(zFit,150)}
+addEventListener("resize",zLater);new MutationObserver(zLater).observe(document.body,{attributes:true,attributeFilter:["class"]});
 // ---- Audit-Log ----
 let AUD="";
 const AUD_TXT={LOGIN:"Angemeldet",LOGIN_FAILED:"Fehlversuch",LOGOUT:"Abgemeldet",LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_AUTH_FAILED:"Konsole: Passwort falsch",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
@@ -8662,10 +8677,10 @@ function layoutInit(){const sub=(id,into,first)=>{const a=$(id),b=$(into);if(!a|
 layoutInit();
 /* Menü links: Suche oben, flache Liste mit Trennlinien, unten Version und Einklappen (Zustand im Browser) */
 function navInit(){const sd=$("side");
- let h=`<button type="button" class="srch" id="nav-srch">${ic("search")}<span class="t">${esc(T("Suchen"))}</span><kbd>Strg+K</kbd></button>`;
+ let h=`<div class="ntop"><button type="button" class="srch" id="nav-srch">${ic("search")}<span class="t">${esc(T("Suchen"))}</span><kbd>Strg+K</kbd></button><button type="button" id="nav-col"></button></div>`;
  NAV.forEach(([l,,icn,,hid],i)=>{if(hid)return;if(NAV_SEP.includes(i))h+='<div class="sep" role="separator"></div>';
   h+=`<a href="#g${i}" data-g="${i}" aria-label="${esc(T(l))}">${ic(icn)}<span class="t">${esc(T(l))}</span><span class="nb" id="nb-${i}"></span></a>`});
- sd.innerHTML=h+`<div class="nft"><a id="nav-ver" href="#info-card"></a><button type="button" id="nav-col"></button></div>`;
+ sd.innerHTML=h+`<div class="nft"><a id="nav-ver" href="#info-card"></a></div>`;
  sd.addEventListener("click",e=>{const a=e.target.closest("a[data-g]");if(a){e.preventDefault();navTip();pgShow("g"+a.dataset.g,true);return}
   if(e.target.closest("#nav-ver")){e.preventDefault();pgShow("info-card",true);return}
   if(e.target.closest("#nav-col")){navRail(!document.body.classList.contains("rail"));return}
@@ -8695,6 +8710,9 @@ function catState(){try{const v=JSON.parse(localStorage.getItem("lp-cat")||"null
 function catSave(){const open=[...document.querySelectorAll("main .cat")].filter(c=>!c.classList.contains("closed")).map(c=>+c.dataset.g);
  try{localStorage.setItem("lp-cat",JSON.stringify(open))}catch(e){}}
 function catInit(){const main=document.querySelector("main"),open=catState();
+ /* 2.0.5: Karten aus gemeinsamen Rastern lösen (z.B. Sicherheit + Benachrichtigungen, Update + Sicherung) – jede Seite hat ihre eigene Karte */
+ NAV.forEach(([,items])=>items.forEach(([id])=>{const el=$(id),w=el&&el.parentElement;
+  if(w&&w!==main&&w.classList.contains("grid2")&&w.parentElement===main){main.insertBefore(el,w);if(!w.children.length)w.remove()}}));
  const bar=document.createElement("div");bar.className="cat-bar adv";
  bar.innerHTML=`<button onclick="catAll(true)">${esc(T("Alle aufklappen"))}</button><button onclick="catAll(false)">${esc(T("Alle zuklappen"))}</button>`;
  main.appendChild(bar);
