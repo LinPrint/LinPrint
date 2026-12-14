@@ -1202,6 +1202,10 @@
   "Weboberfläche (HTTP)": "Web interface (HTTP)",
   "Weboberfläche (HTTPS)": "Web interface (HTTPS)",
   "jedes Gerät im Netz darf drucken": "any device on the network may print",
-  "Gruppenrichtlinie: Computerkonfiguration → Richtlinien → Windows-Einstellungen → Sicherheitseinstellungen → Richtlinien für öffentliche Schlüssel → Vertrauenswürdige Stammzertifizierungsstellen → Importieren": "Group Policy: Computer Configuration → Policies → Windows Settings → Security Settings → Public Key Policies → Trusted Root Certification Authorities → Import"
+  "Gruppenrichtlinie: Computerkonfiguration → Richtlinien → Windows-Einstellungen → Sicherheitseinstellungen → Richtlinien für öffentliche Schlüssel → Vertrauenswürdige Stammzertifizierungsstellen → Importieren": "Group Policy: Computer Configuration → Policies → Windows Settings → Security Settings → Public Key Policies → Trusted Root Certification Authorities → Import",
+  "Ältere Version wählen: unter Update → „Verfügbare Versionen anzeigen“ oder": "Choose an older version: under Update → “Show available versions” or",
+  "Version {0} ist bereits installiert (neu installieren mit --force).": "Version {0} is already installed (reinstall with --force).",
+  "Weiter in der Weboberfläche: Update-Seite mit Bestätigung und Fortschritt.": "Continuing in the web interface: update page with confirmation and progress.",
+  "Neu installieren": "Reinstall"
  }
 }

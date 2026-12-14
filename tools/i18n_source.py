@@ -1364,6 +1364,11 @@ T = [
     ('Weboberfläche (HTTPS)', 'Web interface (HTTPS)', 'Interface web (HTTPS)', 'Interfaccia web (HTTPS)'),
     ('jedes Gerät im Netz darf drucken', 'any device on the network may print', 'tout appareil du réseau peut imprimer', 'qualsiasi dispositivo in rete può stampare'),
     ('Gruppenrichtlinie: Computerkonfiguration → Richtlinien → Windows-Einstellungen → Sicherheitseinstellungen → Richtlinien für öffentliche Schlüssel → Vertrauenswürdige Stammzertifizierungsstellen → Importieren', 'Group Policy: Computer Configuration → Policies → Windows Settings → Security Settings → Public Key Policies → Trusted Root Certification Authorities → Import', 'Stratégie de groupe : Configuration ordinateur → Stratégies → Paramètres Windows → Paramètres de sécurité → Stratégies de clé publique → Autorités de certification racines de confiance → Importer', 'Criteri di gruppo: Configurazione computer → Criteri → Impostazioni di Windows → Impostazioni sicurezza → Criteri chiave pubblica → Autorità di certificazione radice attendibili → Importa'),
+    ('Ältere Version wählen: unter Update → „Verfügbare Versionen anzeigen“ oder', 'Choose an older version: under Update → “Show available versions” or', 'Choisir une version plus ancienne : sous Mise à jour → « Afficher les versions disponibles » ou', 'Scegli una versione precedente: in Aggiornamento → «Mostra versioni disponibili» oppure'),
+    ('Version {0} ist bereits installiert (neu installieren mit --force).', 'Version {0} is already installed (reinstall with --force).', 'La version {0} est déjà installée (réinstaller avec --force).', 'La versione {0} è già installata (reinstallare con --force).'),
+    ('Weiter in der Weboberfläche: Update-Seite mit Bestätigung und Fortschritt.', 'Continuing in the web interface: update page with confirmation and progress.', 'Suite dans l’interface web : page de mise à jour avec confirmation et progression.', 'Prosegue nell’interfaccia web: pagina di aggiornamento con conferma e avanzamento.'),
+    ('LinPrint ist aktuell.', 'LinPrint is up to date.', 'LinPrint est à jour.', 'LinPrint è aggiornato.'),
+    ('Neu installieren', 'Reinstall', 'Réinstaller', 'Reinstalla'),
 ]
 
 LANGS = ("en", "fr", "it")

@@ -18,7 +18,7 @@ SAME = {"LinPrint", "CUPS", "ZPL", "PDF", "SVG", "HTTPS", "HTTP", "IP", "USB", "
         "Zebra", "Webhook", "SMTP", "STARTTLS", "API", "MAC", "DHCP", "Strg+K", "Esc", "Enter", "admin", "dpi", "mm", "km", "OK", "ZD410", "ZD411",
         "Alt+K", "Alt+N", "Alt+M", "Alt+1 … 6", "reset", "deinstallieren", "headless", "Bonjour", "GLPI", "Debian", "Raspberry Pi", "Version",
         "DNS", "GPO", "Hostname", "Test", "user", "PC", "Strg+K · /", "LinPrint ·", "· by Adrian Meier", "linprintStatus", "linprint-empfang",
-        "linprint-netz.txt", "s."}
+        "linprint-netz.txt", "s.", "downgrade --version X.Y.Z"}
 
 
 def load():

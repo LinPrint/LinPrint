@@ -1202,6 +1202,10 @@
   "Weboberfläche (HTTP)": "Interface web (HTTP)",
   "Weboberfläche (HTTPS)": "Interface web (HTTPS)",
   "jedes Gerät im Netz darf drucken": "tout appareil du réseau peut imprimer",
-  "Gruppenrichtlinie: Computerkonfiguration → Richtlinien → Windows-Einstellungen → Sicherheitseinstellungen → Richtlinien für öffentliche Schlüssel → Vertrauenswürdige Stammzertifizierungsstellen → Importieren": "Stratégie de groupe : Configuration ordinateur → Stratégies → Paramètres Windows → Paramètres de sécurité → Stratégies de clé publique → Autorités de certification racines de confiance → Importer"
+  "Gruppenrichtlinie: Computerkonfiguration → Richtlinien → Windows-Einstellungen → Sicherheitseinstellungen → Richtlinien für öffentliche Schlüssel → Vertrauenswürdige Stammzertifizierungsstellen → Importieren": "Stratégie de groupe : Configuration ordinateur → Stratégies → Paramètres Windows → Paramètres de sécurité → Stratégies de clé publique → Autorités de certification racines de confiance → Importer",
+  "Ältere Version wählen: unter Update → „Verfügbare Versionen anzeigen“ oder": "Choisir une version plus ancienne : sous Mise à jour → « Afficher les versions disponibles » ou",
+  "Version {0} ist bereits installiert (neu installieren mit --force).": "La version {0} est déjà installée (réinstaller avec --force).",
+  "Weiter in der Weboberfläche: Update-Seite mit Bestätigung und Fortschritt.": "Suite dans l’interface web : page de mise à jour avec confirmation et progression.",
+  "Neu installieren": "Réinstaller"
  }
 }
