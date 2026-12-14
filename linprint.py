@@ -3889,7 +3889,7 @@ SHELL_EQUIV = {
     "/ui/api/account": "passwd", "/ui/api/alerts": "config set alerts.…", "/ui/api/backup": "backup create",
     "/ui/api/restore": "backup restore", "/ui/api/branding": "logo · config set general.site_name",
     "/ui/api/capture": "capture", "/ui/api/cert/ca": "cert ca · cert self", "/ui/api/cups/add": "add-cups",
-    "/ui/api/cups/delete": "remove-printer", "/ui/api/cups/install": "cups on", "/ui/api/defaults": "default",
+    "/ui/api/cups/delete": "remove-printer", "/ui/api/cups/install": "cups on", "/ui/api/cups/remove": "cups off --purge", "/ui/api/reset": "reset", "/ui/api/defaults": "default",
     "/ui/api/features": "feature", "/ui/api/odometer": "zebra counter-clean|counter-head", "/ui/api/praxis": "praxis",
     "/ui/api/printers/add": "add-printer", "/ui/api/printers/delete": "remove-printer", "/ui/api/queue": "queue",
     "/ui/api/ports": "port set",
@@ -6296,7 +6296,7 @@ ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/restore": "BACKUP_RESTORED", "/ui/api/update": "UPDATE_STARTED",
     "/ui/api/branding": "SETTINGS_CHANGED", "/ui/api/praxis": "SETTINGS_CHANGED",
     "/ui/api/features": "SETTINGS_CHANGED", "/ui/api/statuspage": "SETTINGS_CHANGED",
-    "/ui/api/cups/install": "SETTINGS_CHANGED", "/ui/api/security/harden": "SETTINGS_CHANGED",
+    "/ui/api/cups/install": "SETTINGS_CHANGED", "/ui/api/cups/remove": "CUPS_REMOVED", "/ui/api/reset": "CONFIG_RESET", "/ui/api/security/harden": "SETTINGS_CHANGED",
     "/ui/api/security/dhcp_ack": "SETTINGS_CHANGED", "/ui/api/update/channel": "SETTINGS_CHANGED", "/ui/api/cert/ca": "SETTINGS_CHANGED", "/ui/api/rmm": "SETTINGS_CHANGED",
 }
 
@@ -6517,6 +6517,8 @@ class WebHandler(BaseHandler):
         if path == "/ui/api/pcs":
             return self.send_json({"pcs": pcs_list(self.cfg), "capture": self.cfg.getbool("features", "pc_capture"),
                                    "stations": [s["name"] for s in load_stations(self.cfg)]})
+        if path == "/ui/api/cups/remove":
+            return self.send_json(cups_remove_state(self.cfg))
         if path == "/ui/api/cups/install":
             return self.send_json({**cups_install_state(self.cfg), "enabled": self.cfg.getbool("cups", "enabled")})
         if path == "/ui/api/update":
@@ -6818,6 +6820,13 @@ class WebHandler(BaseHandler):
             result["name"] = name
         elif path == "/ui/api/cups/install":
             result.update(cups_install_start(self.cfg))
+        elif path == "/ui/api/cups/remove":
+            result.update(cups_remove_start(self.cfg))
+        elif path == "/ui/api/reset":   # 2.0.5: nur im Debugging-Modus, Bestätigungswort wird zusätzlich serverseitig geprüft
+            if str(data.get("confirm", "")).strip().lower() != "reset":
+                raise PrintError("Bestätigung fehlt – „reset“ eintippen")
+            result.update(config_reset(self.cfg, [str(p) for p in (data.get("parts") or [])], user))
+            result["restart"] = do_restart(self.cfg, "service", user, "reset")
         elif path == "/ui/api/pcs":
             a = str(data.get("action", ""))
             p = pc_action(self.cfg, a, str(data.get("id", "")), str(data.get("value", "") or ""))
@@ -7568,6 +7577,8 @@ body.simple.dbgmode #b-dbg:not([style*="none"]),body.simple.dbgmode #b-con:not([
 .cf label.typeconf input{width:100%;font:15px ui-monospace,Menlo,monospace;padding:8px 10px;border:2px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
 .cf label.typeconf input:focus{border-color:var(--bad);outline:none}
 /* ---- 2.0.5 ---- */
+.rstl{display:flex;flex-direction:column;gap:8px;margin-top:10px}.rstl label.chk{align-items:flex-start!important;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.rstl label.chk input{margin-top:3px}.rstl .bad{color:var(--bad)}
 .chip.upd{background:var(--acc);color:#0d1f1d;font-weight:600}
 input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 1000px var(--card) inset!important;-webkit-text-fill-color:var(--ink)!important;caret-color:var(--ink);transition:background-color 9999s}
 input:autofill{background:var(--card)!important;color:var(--ink)!important}
@@ -7740,7 +7751,9 @@ input:focus{border-color:var(--acc)}
  <section class="card adv" id="log-card"><h2>Systemlog <span class="sp"></span><button onclick="loadLogs()" data-t="reload">Neu laden</button>
   <button onclick="location='/ui/api/logs/export'" title="Ganzes Systemlog als Datei herunterladen"><i data-ic="download"></i> Exportieren</button></h2>
   <pre id="logs"></pre><div class="logmore" id="logs-more"></div></section>
- <section class="card adv" id="fx-card"><h2>Funktionen</h2><p class="hint">Was auf diesem Gerät aktiv ist. Änderungen werden gesammelt und gemeinsam bestätigt.</p><div id="fx"></div></section>
+ <section class="card adv" id="fx-card"><h2>Funktionen</h2><p class="hint">Was auf diesem Gerät aktiv ist. Änderungen werden gesammelt und gemeinsam bestätigt.</p><div id="fx"></div>
+  <div id="rst-box" class="dbgonly" hidden><h3 style="margin:22px 0 4px">Konfiguration zurücksetzen</h3><p class="hint">Nur im Debugging-Modus – zum Testen. IP-Adresse, Ports und das Admin-Konto bleiben. Vorher wird automatisch gesichert.</p>
+  <div class="btns"><button class="del" onclick="resetDlg()">Zurücksetzen …</button></div></div></section>
  <section class="card adv" id="spg-card"><h2>Statusseite</h2>
   <h3 class="sub">Anzeige</h3>
   <div class="fx"><div class="tx"><b>Statusseite ohne Login</b><span>Startseite für Tablet oder Bildschirm am Empfang – zeigt nur Druckername und Zustand.</span></div>
@@ -7970,7 +7983,7 @@ function sysRender(){const e=$("sys");if(!e||!S)return;
  if(S.cups&&S.cups_enabled){e.innerHTML=`<div class="btns" style="margin-bottom:10px"><button class="pri" onclick='openAdd({suggest:"cups"})'>${esc(T("Büro-/Dokumentdrucker hinzufügen…"))}</button>
    <button onclick="pgShow('search-card',true)">${esc(T("Im Netz suchen"))}</button></div>`+(S.system.length?table(S.system,sysRow,["Drucker","Geräte-URI","Status"]):`<p class="empty">${esc(T("Noch kein Büro-/Dokumentdrucker. HP und Brother werden bei der Suche als Vorschlag angezeigt."))}</p>`);return}
  if(S.cups){e.innerHTML=`<p class="hint">${esc(T("Büro-/Dokumentdrucker sind ausgeschaltet – LinPrint druckt nur auf Etikettendrucker. CUPS ist installiert."))}</p>
-   <div class="btns"><button class="pri" onclick="cupsSwitch(true)">${esc(T("Einschalten…"))}</button></div>`;return}
+   <div class="btns"><button class="pri" onclick="cupsSwitch(true)">${esc(T("Einschalten…"))}</button><button class="del" onclick="cupsRemove()">${esc(T("Deinstallieren…"))}</button></div>`;return}
  e.innerHTML=`<p class="hint">${esc(T("Für HP-, Brother- und andere A4-Drucker braucht LinPrint CUPS. Ohne CUPS bleibt LinPrint schlanker – für reine Etikettendrucker ist es nicht nötig."))}</p>
   <div class="btns"><button class="pri" onclick="cupsInstall()">${esc(T("CUPS installieren…"))}</button></div>`}
 /* 2.0.4: Ausschalten = nur deaktivieren (CUPS bleibt installiert); Deinstallieren nur per Shell */
@@ -7979,16 +7992,42 @@ async function cupsSwitch(on){if(!on){const n=(S.system||[]).length;
   <p style="margin-top:0">${esc(T("LinPrint druckt danach nicht mehr auf Büro-/Dokumentdrucker. CUPS bleibt installiert – die Warteschlangen bleiben erhalten und lassen sich jederzeit wieder einschalten."))}</p>
   ${n?`<div class="alert bad">${esc(T("{0} Büro-/Dokumentdrucker werden nicht mehr verwendet; der Standard-Dokumentdrucker wird geleert.").replace("{0}",n))}</div>`:""}
   <p><button onclick="backup()">${ic("save")} ${esc(T("Vorher Sicherung herunterladen"))}</button></p>
-  <div class="hint">${esc(T("CUPS ganz deinstallieren (löscht alle Warteschlangen) geht bewusst nur in der Shell:"))}</div><div class="cmd" style="margin-top:6px"><span>sudo linprint cups off --purge</span><button onclick="copyTxt('sudo linprint cups off --purge',this)">${ic("copy")} ${esc(T("Kopieren"))}</button></div></div>
-  <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="del" id="cups-off">${esc(T("Ausschalten"))}</button></div>`,true);
+  <div class="hint">${esc(T("Wird CUPS gar nicht mehr gebraucht, lässt es sich auch ganz entfernen (löscht alle Büro-Warteschlangen)."))}</div></div>
+  <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="del" onclick="$('cf-dlg').close();cupsRemove()">${esc(T("Deinstallieren…"))}</button><button class="del" id="cups-off">${esc(T("Nur ausschalten"))}</button></div>`,true);
   $("cups-off").onclick=()=>{d.close();api("/ui/api/features",{changes:{cups:false}}).then(()=>{toast(T("Übernommen"));load()}).catch(x=>toast(x.message,false))};return}
  cfAsk("Änderung bestätigen",`<table><tr><td>${esc(T("Büro-/Dokumentdrucker (CUPS)"))}</td><td class="o">${esc(T(on?"Aus":"Ein"))}</td><td class="a">→</td><td class="n${on?"":" off"}">${esc(T(on?"Ein":"Aus"))}</td></tr></table>`,"Bestätigen",!on,true)
  .then(o=>o&&api("/ui/api/features",{changes:{cups:on}}).then(()=>{toast(T("Übernommen"));load()}).catch(x=>toast(x.message,false)))}
+/* 2.0.5: Konfiguration zurücksetzen (nur Debugging) – Häkchen wählen, „reset“ eintippen; Knopf erst mit Auswahl + Wort */
+const RST=[["printers","Drucker",1,"Etiketten- und Büro-Drucker"],["settings","Einstellungen",1,"Funktionen, RMM, Benachrichtigungen, Sicherheit, Ansicht"],
+ ["pcs","Arbeitsplätze und PCs",1,""],["stats","Statistik, Letzte Drucke und Meldungen",1,""],["notes","Debugging-Notizen",1,""],
+ ["praxis","Praxis-Stammdaten",0,""],["statuspage","Statusseite",0,"Logo, Name, Hinweis, Support"],["certs","Zertifikate",0,"Werden neu erzeugt – alle PCs müssen das Zertifikat neu importieren."]];
+function resetDlg(){const d=cfOpen(`<h3>${esc(T("Konfiguration zurücksetzen"))}</h3><div class="bd">
+  <p style="margin-top:0">${esc(T("Ausgewählte Teile werden auf den Zustand einer Neuinstallation zurückgesetzt."))}</p>
+  <div class="rstl">${RST.map(([k,n,on,h])=>`<label class="chk"><input type="checkbox" data-r="${k}"${on?" checked":""}> <span><b>${esc(T(n))}</b>${h?`<br><span class="small${k==="certs"?" bad":""}">${esc(T(h))}</span>`:""}</span></label>`).join("")}</div>
+  <div class="alert ok" style="margin-top:12px">${esc(T("Bleibt immer: IP-Adresse/Netzwerk, Ports, Admin-Konto mit Passwort."))}</div>
+  <p class="small">${esc(T("Vorher wird automatisch eine Sicherung angelegt (System → Sicherung)."))}</p>
+  <label class="typeconf">${esc(T("Zum Bestätigen „{0}“ eintippen").replace("{0}","reset"))}<input id="rst-w" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="reset"></label></div>
+  <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="del" id="rst-go" disabled>${esc(T("Zurücksetzen"))}</button></div>`,true);
+ const w=$("rst-w"),g=$("rst-go"),sel=()=>[...d.querySelectorAll("[data-r]")].filter(c=>c.checked).map(c=>c.dataset.r);
+ const upd=()=>{g.disabled=!(sel().length&&w.value.trim().toLowerCase()==="reset")};d.querySelectorAll("[data-r]").forEach(c=>c.onchange=upd);w.oninput=upd;
+ w.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();if(!g.disabled)g.click()}};
+ g.onclick=()=>{const p=sel();d.close();api("/ui/api/reset",{parts:p,confirm:"reset"}).then(r=>{toast(T("Zurückgesetzt – LinPrint startet neu"));setTimeout(()=>location.reload(),6000)}).catch(x=>toast(x.message,false))}}
+/* 2.0.5: CUPS aus dem Browser deinstallieren – rotes Fenster, Wort eintippen, Fortschritt, läuft im Hintergrund weiter */
+async function cupsRemove(){const n=(S.system||[]).length;
+ if(!await cfAskType("CUPS deinstallieren",`<p style="margin-top:0">${esc(T("Folgende Pakete werden entfernt:"))}</p><p><code>${(S.cups_packages||[]).map(esc).join(" ")}</code></p>
+  <div class="alert bad">${esc(T("Alle Büro-/Dokumentdrucker (CUPS-Warteschlangen) werden gelöscht."))}${n?" "+esc(T("Betroffen: {0} Drucker.").replace("{0}",n)):""} ${esc(T("Etikettendrucker sind nicht betroffen."))}</div>
+  <p><button onclick="backup()">${ic("save")} ${esc(T("Vorher Sicherung herunterladen"))}</button></p><p class="small">${esc(T("Am Ende startet LinPrint kurz neu. Später wieder installierbar mit „CUPS installieren…“."))}</p>`,"deinstallieren","Deinstallieren"))return;
+ try{const r=await api("/ui/api/cups/remove",{});if(r.started===false){toast(T("CUPS ist nicht installiert"));return load()}
+  CUPSP={pct:5,step:T("Wird vorbereitet"),running:true,remove:true};sysRender();cupsRemovePoll()}catch(x){toast(x.message,false)}}
+async function cupsRemovePoll(){let u=null;try{u=await api("/ui/api/cups/remove")}catch(x){}
+ if(u){CUPSP={...u,remove:true};sysRender();if(u.error){CUPSP=null;$("sys").innerHTML=cupsProgHTML({...u,remove:true});return}
+  if(!u.installed&&!u.running){CUPSP={...u,remove:true,pct:100,step:T("Fertig – LinPrint startet kurz neu")};sysRender();toast(T("CUPS wurde deinstalliert"));setTimeout(()=>{CUPSP=null;load()},6000);return}}
+ setTimeout(cupsRemovePoll,1500)}
 function cupsInstall(){cfAsk("CUPS installieren",`<p>${esc(T("Folgende Pakete werden aus den offiziellen Paketquellen installiert:"))}</p><p><code>${(S.cups_packages||[]).map(esc).join(" ")}</code></p>
  <div class="hint">${esc(T("Etwa 100–200 MB, je nach Internet 3–15 Minuten. Die Installation läuft im Hintergrund weiter – auch wenn Sie diese Seite schliessen. Drucken auf Etikettendrucker geht währenddessen weiter. Am Ende startet LinPrint kurz neu."))}</div>`,"Installieren",false,true)
  .then(async o=>{if(!o)return;try{const r=await api("/ui/api/cups/install",{});if(r.installed){toast(T("CUPS ist bereits installiert"));return load()}CUPSP={pct:2,step:T("Wird vorbereitet"),running:true};sysRender();cupsPoll()}catch(x){toast(x.message,false)}})}
-function cupsProgHTML(u){return `<div class="updprog${u.error?" bad":u.pct>=100?" ok":""}"><div class="up-h"><b>${esc(u.error?T("Installation fehlgeschlagen"):T(u.step))}</b><span>${u.pct} %</span></div>
- <div class="up-bar"><div style="width:${u.pct}%"></div></div><div class="up-s small">${u.error?`<pre style="white-space:pre-wrap">${esc(u.error)}</pre>${esc(T("Auf dem Gerät erneut versuchen:"))} <code>sudo linprint cups on</code>`:
+function cupsProgHTML(u){return `<div class="updprog${u.error?" bad":u.pct>=100?" ok":""}"><div class="up-h"><b>${esc(u.error?T(u.remove?"Deinstallation fehlgeschlagen":"Installation fehlgeschlagen"):T(u.step))}</b><span>${u.pct} %</span></div>
+ <div class="up-bar"><div style="width:${u.pct}%"></div></div><div class="up-s small">${u.error?`<pre style="white-space:pre-wrap">${esc(u.error)}</pre>${esc(T("Auf dem Gerät erneut versuchen:"))} <code>${u.remove?"sudo linprint cups off --purge":"sudo linprint cups on"}</code>`:
  esc(T("Läuft im Hintergrund weiter – Sie können diese Seite schliessen."))}</div></div>`}
 async function cupsPoll(){let u=null;try{u=await api("/ui/api/cups/install")}catch(x){}
  if(u){CUPSP=u;sysRender();if(u.error){CUPSP=null;$("sys").innerHTML=cupsProgHTML(u);return}
@@ -9127,7 +9166,7 @@ function setHH(){const h=document.querySelector("header");if(h)document.document
 setHH();addEventListener("resize",setHH);
 /* ---- bei jedem Laden ---- */
 function ui202(){whatsNew();ntRender();if(!document.activeElement.closest("#fx"))fxRender();spgFill();$("nav-ver").textContent="v"+S.version;
- $("b-con").style.display=S.web_console?"":"none";$("b-dbg").style.display=S.debug?"":"none";document.body.classList.toggle("dbgmode",!!S.debug);if(!S.debug&&!$("dbg").hidden)dbgToggle(false);if(!S.web_console&&CON.open){CON.open=false;$("con").classList.remove("open")}
+ $("b-con").style.display=S.web_console?"":"none";$("b-dbg").style.display=S.debug?"":"none";if($("rst-box"))$("rst-box").hidden=!S.debug;document.body.classList.toggle("dbgmode",!!S.debug);if(!S.debug&&!$("dbg").hidden)dbgToggle(false);if(!S.web_console&&CON.open){CON.open=false;$("con").classList.remove("open")}
  $("con-p").innerHTML=CON.job?"":conPrompt();
  if(document.body.classList.contains("pages")!==pgOn())pgShow(location.hash.slice(1)||"g0")}
 
@@ -10819,6 +10858,34 @@ def ask(prompt, default=""):
     return v or default
 
 
+def cmd_reset(cfg, args):
+    """2.0.5: wie „Konfiguration zurücksetzen“ in der Weboberfläche – IP/Netz, Ports und Admin-Konto bleiben immer."""
+    need_root("Zurücksetzen")
+    if not args.config:
+        raise SystemExit("Bitte ausdrücklich angeben: sudo linprint reset --config [--printers --settings … | --all]")
+    if not cfg.getbool("features", "debug_mode"):
+        raise SystemExit("Nur im Debugging-Modus möglich: sudo linprint feature debug_mode on")
+    parts = list(RESET_PARTS) if args.all else [k for k in RESET_PARTS if getattr(args, k, False)]
+    if not parts:
+        if not sys.stdin.isatty():
+            raise SystemExit("Keine Auswahl – z. B. --printers --settings oder --all")
+        print("  Was soll zurückgesetzt werden?  (IP/Netzwerk, Ports und Admin-Konto bleiben immer)")
+        parts = [k for k, v in RESET_PARTS.items() if ask_yes(v, k in RESET_DEFAULT)]
+        if not parts:
+            return ok("Nichts ausgewählt – nichts geändert.")
+    print("  Wird zurückgesetzt: " + ", ".join(RESET_PARTS[k].split(" (")[0] for k in parts))
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise SystemExit("Ohne Terminal bitte mit --yes bestätigen.")
+        if input("  Zum Bestätigen „reset“ eintippen: ").strip().lower() != "reset":
+            return warn("Abgebrochen – nichts geändert.")
+    r = config_reset(cfg, parts, os.environ.get("SUDO_USER") or "root")
+    ok(f"Zurückgesetzt – Sicherung vorher: backups/{r['backup']}")
+    if service_ids():
+        subprocess.run(["systemctl", "restart", "linprint"])
+        ok("LinPrint neu gestartet.")
+
+
 def ask_yes(prompt, default=True):
     v = input(f"  {prompt} ({'J/n' if default else 'j/N'}): ").strip().lower()
     return default if not v else v in ("j", "ja", "y", "yes")
@@ -11172,6 +11239,7 @@ def cmd_remove_printer(cfg, args):
 
 CUPS_PACKAGES = ["cups", "cups-client", "hplip", "printer-driver-brlaser"]
 CUPS_UNIT = "linprint-cups-install.service"
+CUPS_REMOVE_UNIT = "linprint-cups-remove.service"   # 2.0.5: Deinstallation aus dem Browser (feste Paketliste)
 CUPS_POLKIT = "/etc/polkit-1/rules.d/50-linprint.rules"
 
 
@@ -11205,11 +11273,33 @@ TimeoutStartSec=1800
 """
 
 
+def cups_remove_log_path(cfg):
+    return os.path.join(cfg.root, "cups-remove.log")
+
+
+def cups_remove_unit_text(cfg):
+    pk = " ".join(CUPS_PACKAGES)
+    return f"""[Unit]
+Description=LinPrint: CUPS deinstallieren (feste Paketliste, löscht alle Büro-Warteschlangen)
+
+[Service]
+Type=oneshot
+Environment=DEBIAN_FRONTEND=noninteractive
+StandardOutput=truncate:{cups_remove_log_path(cfg)}
+StandardError=inherit
+ExecStart=-/bin/systemctl disable --now cups cups.socket cups.path
+ExecStart=/usr/bin/apt-get -o DPkg::Lock::Timeout=300 purge -y {pk}
+ExecStartPost=/bin/systemctl --no-block try-restart linprint.service
+TimeoutStartSec=900
+"""
+
+
 def cups_polkit_text():
     return f"""// LinPrint: der Dienst darf nur die feste CUPS-Installation starten – sonst nichts.
 polkit.addRule(function(action, subject) {{
     if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "{SERVICE_USER}" &&
-        (action.lookup("unit") == "{CUPS_UNIT}" || action.lookup("unit") == "linprint-netz-apply.service") &&
+        (action.lookup("unit") == "{CUPS_UNIT}" || action.lookup("unit") == "{CUPS_REMOVE_UNIT}" ||
+         action.lookup("unit") == "linprint-netz-apply.service") &&
         action.lookup("verb") == "start") {{
         return polkit.Result.YES;
     }}
@@ -11228,6 +11318,8 @@ def install_cups_helper(cfg):
         return False
     with open(f"/etc/systemd/system/{CUPS_UNIT}", "w") as f:
         f.write(cups_unit_text(cfg))
+    with open(f"/etc/systemd/system/{CUPS_REMOVE_UNIT}", "w") as f:
+        f.write(cups_remove_unit_text(cfg))
     if os.path.isdir("/etc/polkit-1/rules.d"):   # CUPS-Installation + Gerät neu starten
         with open(CUPS_POLKIT, "w") as f:
             f.write(cups_polkit_text())
@@ -11291,6 +11383,47 @@ def cups_install_start(cfg):
     return {"started": True}
 
 
+def cups_remove_state(cfg):
+    """Fortschritt der Deinstallation (läuft als feste Einheit weiter, auch wenn der Browser zu ist)."""
+    active, result = "inactive", ""
+    try:
+        out = subprocess.run(["systemctl", "show", "-p", "ActiveState,Result", CUPS_REMOVE_UNIT], capture_output=True,
+                             text=True, timeout=5).stdout
+        kv = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+        active, result = kv.get("ActiveState", "inactive"), kv.get("Result", "")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    lines = _read(cups_remove_log_path(cfg)).splitlines()
+    removing = sum(1 for l in lines if re.match(r"^(Removing|Purging|Entfernen|Vollständiges Entfernen)", l))
+    running, failed, installed = active == "activating", active == "failed" or result not in ("", "success"), cups_available()
+    pct, step = (5, "Wird vorbereitet") if running else (0, "")
+    if removing:
+        pct, step = 20 + int(70 * min(1, removing / (2 * len(CUPS_PACKAGES)))), "Pakete werden entfernt"
+    if not installed and not running and not failed:
+        pct, step = 100, "Fertig – CUPS ist deinstalliert"
+    return {"running": running, "pct": pct, "step": step, "installed": installed,
+            "error": ("\n".join(l for l in lines[-6:] if l.strip()) or "Deinstallation fehlgeschlagen") if failed else "",
+            "helper": os.path.exists(f"/etc/systemd/system/{CUPS_REMOVE_UNIT}")}
+
+
+def cups_remove_start(cfg):
+    if not cups_available():
+        return {"started": False, "installed": False}
+    if not os.path.exists(f"/etc/systemd/system/{CUPS_REMOVE_UNIT}"):
+        raise PrintError("Deinstallation aus dem Browser ist noch nicht eingerichtet – auf dem Gerät: sudo linprint cups off --purge")
+    cfg.set("cups", "enabled", "false")
+    doc = cfg.get("printers", "document")
+    if doc and doc not in {p["name"] for p in cfg.manual_printers()}:
+        cfg.set("printers", "document", "")
+    cfg.save()
+    r = subprocess.run(["systemctl", "start", "--no-block", CUPS_REMOVE_UNIT], capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        raise PrintError("CUPS-Deinstallation konnte nicht gestartet werden: " + (r.stderr.strip() or r.stdout.strip())[:200]
+                         + " – auf dem Gerät: sudo linprint cups off --purge")
+    log.warning("CUPS-Deinstallation gestartet (Pakete: %s)", ", ".join(CUPS_PACKAGES))
+    return {"started": True}
+
+
 def restart_risk_lines(risk):
     li = []
     if risk.get("queue"):
@@ -11298,6 +11431,78 @@ def restart_risk_lines(risk):
     if risk.get("reprint"):
         li.append(f"„Nochmals drucken“ ist danach leer ({risk['reprint']} Aufträge).")
     return li
+
+
+RESET_PARTS = {   # 2.0.5: „Konfiguration zurücksetzen“ (nur im Debugging-Modus) – Standardauswahl in Klammern
+    "printers": "Drucker (Etiketten- und Büro-Drucker)",            # an
+    "settings": "Einstellungen (Funktionen, RMM, Benachrichtigungen, Sicherheit, Ansicht)",   # an
+    "pcs": "Arbeitsplätze und PCs",                                   # an
+    "stats": "Statistik, Letzte Drucke und Meldungen",               # an
+    "notes": "Debugging-Notizen",                                     # an
+    "praxis": "Praxis-Stammdaten",                                    # aus
+    "statuspage": "Statusseite (Logo, Name, Hinweis, Support)",      # aus
+    "certs": "Zertifikate (neu erzeugen – alle PCs müssen neu importieren)",   # aus
+}
+RESET_DEFAULT = ("printers", "settings", "pcs", "stats", "notes")
+# bleibt immer: IP/Netzwerk, Ports, Admin-Konto mit Passwort; dazu Update-Kanal und Debugging-Modus (sonst wäre der Test-Pi „weg“)
+RESET_KEEP = {("security", "web_user"), ("security", "web_password_hash"), ("security", "session_secret"),
+              ("general", "config_version"), ("update", "repo"), ("update", "channel"), ("features", "debug_mode")}
+
+
+def config_reset(cfg, parts, user="-"):
+    """Ausgewählte Teile auf den Zustand einer Neuinstallation zurücksetzen. Vorher automatische Sicherung."""
+    if not cfg.getbool("features", "debug_mode"):
+        raise PrintError("Zurücksetzen ist nur im Debugging-Modus möglich (sudo linprint feature debug_mode on)")
+    parts = [p for p in parts if p in RESET_PARTS]
+    if not parts:
+        raise PrintError("Nichts ausgewählt")
+    backup = update_backup(cfg, VERSION, "reset")
+    rm = lambda p: os.path.exists(p) and os.remove(p)
+    if "printers" in parts:
+        cfg.save_manual_printers([])
+        cfg.set("printers", "label", "")
+        cfg.set("printers", "document", "")
+    if "settings" in parts:
+        for sec, opts in DEFAULTS.items():
+            if sec in ("network", "status") or not isinstance(opts, dict):
+                continue
+            for k, v in opts.items():
+                if ((sec, k) not in RESET_KEEP and not (sec == "printers" and k in ("label", "document"))
+                        and not (sec == "general" and k in ("site_name", "logo_type"))):   # gehören zur Statusseite
+                    cfg.set(sec, k, str(v))
+        cfg.set("features", "debug_mode", "true")
+    if "statuspage" in parts:
+        for k, v in (DEFAULTS.get("status") or {}).items():
+            cfg.set("status", k, str(v))
+        for k in ("site_name", "logo_type"):
+            cfg.set("general", k, str(DEFAULTS["general"].get(k, "")))
+        lp = logo_path(cfg)
+        if os.path.isdir(lp):
+            shutil.rmtree(lp, ignore_errors=True)
+        elif os.path.exists(lp):
+            os.remove(lp)
+    if "pcs" in parts:
+        rm(stations_path(cfg))
+        rm(pcs_path(cfg))
+    if "praxis" in parts:
+        rm(praxis_path(cfg))
+    if "notes" in parts:
+        rm(debug_notes_path(cfg))
+    if "stats" in parts:
+        with STATS.lock:
+            STATS.data = {"days": {}}
+            STATS.dirty = True
+        STATS.flush()
+        JOBS.clear()
+        NOTICES.dismiss("", everything=True)
+    if "certs" in parts:
+        cfg.set("security", "cert_mode", "self")
+        for p in (cfg.cert_file, os.path.join(os.path.dirname(cfg.cert_file), "server.key")) + tuple(ca_paths(cfg)):
+            rm(p)
+    cfg.save()
+    log_audit(cfg, user, "ADMIN", "CONFIG_RESET", {"parts": parts, "backup": os.path.basename(backup or "")})
+    log.warning("Konfiguration zurückgesetzt (%s) von %s – Sicherung: %s", ", ".join(parts), user, backup)
+    return {"parts": parts, "backup": os.path.basename(backup or "")}
 
 
 def do_restart(cfg, target, user="-", via="web"):
@@ -13668,6 +13873,12 @@ Dokumentation: README.md  ·  LinPrint by Adrian Meier
 """
 
 CMD_HELP = {
+    "reset": ("Setzt ausgewählte Teile der Konfiguration auf den Zustand einer Neuinstallation zurück – nur im "
+              "Debugging-Modus, zum Testen. IP-Adresse/Netzwerk, Ports und das Admin-Konto mit Passwort bleiben immer. "
+              "Vorher wird automatisch eine Sicherung unter backups/ angelegt.",
+              "  sudo linprint reset --config                       (fragt jeden Teil einzeln)\n"
+              "  sudo linprint reset --config --printers --settings\n"
+              "  sudo linprint reset --config --all --yes"),
     "sdcard": ("Weniger Schreibzugriffe für Pis, die von einer SD-Karte starten: LinPrint-Logs und Systemprotokoll im "
                "Arbeitsspeicher, Statistik nur alle 15 Minuten speichern. Bei SSD nicht nötig. Logs sind nach einem "
                "Neustart leer.", "  linprint sdcard\n  sudo linprint sdcard on\n  sudo linprint sdcard off"),
@@ -13889,6 +14100,12 @@ def build_parser():
     p = add("sdcard", "SD-Karte schonen (Logs im Arbeitsspeicher)")
     p.add_argument("action", nargs="?", default="status", choices=["status", "on", "off"])
     p.add_argument("--force", action="store_true", help="auch auf SSD einschalten")
+    p = add("reset", "Konfiguration zurücksetzen (nur im Debugging-Modus)")
+    p.add_argument("--config", action="store_true", help="Konfiguration zurücksetzen (Pflicht, Schutz vor Vertippen)")
+    for k, v in RESET_PARTS.items():
+        p.add_argument("--" + k, action="store_true", help=v)
+    p.add_argument("--all", action="store_true", help="alles inkl. Praxis, Statusseite und Zertifikate")
+    p.add_argument("--yes", action="store_true", help="ohne Rückfrage (nur mit Auswahl)")
     p = add("reprint", "Auftrag erneut drucken")
     p.add_argument("id", nargs="?", help="Auftrags-ID (ohne: Liste der verfügbaren Aufträge)")
     p.add_argument("--printer", help="auf einem anderen Drucker")
@@ -14255,7 +14472,7 @@ def interactive_shell(cfg, sub, root_args):
 CLI_AUDIT = {  # Befehl → Aktion im Audit-Log (nur ändernde Befehle, nur mit sudo)
     "passwd": "USER_UPDATED", "add-printer": "PRINTER_CREATED", "add-cups": "PRINTER_CREATED",
     "remove-printer": "PRINTER_DELETED", "default": "PRINTER_UPDATED", "zebra": "PRINTER_UPDATED",
-    "config": "SETTINGS_CHANGED", "station": "STATION_SAVED", "sdcard": "SETTINGS_CHANGED",
+    "config": "SETTINGS_CHANGED", "station": "STATION_SAVED", "sdcard": "SETTINGS_CHANGED", "reset": "CONFIG_RESET",
     "capture": "SETTINGS_CHANGED", "motd": "SETTINGS_CHANGED", "firewall": "SETTINGS_CHANGED",
     "cert": "SETTINGS_CHANGED", "setup": "SETTINGS_CHANGED", "service": "SETTINGS_CHANGED",
     "queue": "QUEUE_ACTION", "backup": "BACKUP_RESTORED", "update": "UPDATE_INSTALLED",
@@ -14324,7 +14541,7 @@ def main(argv=None):
         "port": lambda: cmd_port(cfg, args), "ping": lambda: cmd_ping(cfg, args), "printer": lambda: cmd_printer(cfg, args),
         "last": lambda: cmd_last(cfg, args), "top": lambda: cmd_top(cfg, args), "analyse": lambda: cmd_top(cfg, args),
         "most": lambda: cmd_top(cfg, args), "show": lambda: cmd_show(cfg, args),
-        "reprint": lambda: cmd_reprint(cfg, args), "sdcard": lambda: cmd_sdcard(cfg, args), "alerts": lambda: cmd_alerts(cfg, args),
+        "reprint": lambda: cmd_reprint(cfg, args), "sdcard": lambda: cmd_sdcard(cfg, args), "reset": lambda: cmd_reset(cfg, args), "alerts": lambda: cmd_alerts(cfg, args),
         "firewall": lambda: cmd_firewall(cfg, args), "web": lambda: cmd_web(cfg, args),
         "praxis": lambda: cmd_praxis(cfg, args), "logo": lambda: cmd_logo(cfg, args), "preview": lambda: cmd_preview(cfg, args), "pkg": lambda: cmd_pkg(cfg, args),
         "fix-permissions": lambda: cmd_fix_permissions(cfg, args),

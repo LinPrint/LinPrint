@@ -1421,5 +1421,43 @@ class V204Tests(Base):
         self.assertNotIn("prompt(T(\"Notiz bearbeiten\")", ui)           # kein Browser-Dialog mehr
 
 
+class V205Tests(Base):
+    def test_reset_only_debug(self):
+        with self.assertRaises(lp.PrintError):
+            lp.config_reset(self.cfg, ["printers"])
+
+    def test_reset_parts(self):
+        self.cfg.set("features", "debug_mode", "true")
+        self.cfg.set("security", "web_user", "chef")
+        self.cfg.set("network", "web_port", "43600")
+        self.cfg.set("alerts", "enabled", "true") if self.cfg.cp.has_section("alerts") else None
+        self.cfg.save()
+        self.add("Labor", 19100)
+        lp.save_praxis(self.cfg, {"name": "Praxis Test"})
+        lp.save_stations(self.cfg, [{"name": "Empfang", "printer": "Labor"}])
+        r = lp.config_reset(self.cfg, list(lp.RESET_DEFAULT), "t")
+        cfg = lp.Config(self.tmp.name)
+        self.assertEqual(cfg.manual_printers(), [])
+        self.assertEqual(cfg.get("security", "web_user"), "chef")          # Admin bleibt
+        self.assertEqual(cfg.get("network", "web_port"), "43600")          # Port bleibt
+        self.assertTrue(cfg.getbool("features", "debug_mode"))              # Test-Gerät bleibt erreichbar
+        self.assertFalse(os.path.exists(lp.stations_path(cfg)))
+        self.assertTrue(os.path.exists(lp.praxis_path(cfg)))               # Praxis nur auf Wunsch
+        self.assertTrue(os.path.exists(os.path.join(lp.backups_dir(cfg), r["backup"])))
+        with self.assertRaises(lp.PrintError):
+            lp.config_reset(cfg, [])
+
+    def test_cups_remove_unit_fixed(self):
+        u = lp.cups_remove_unit_text(self.cfg)
+        self.assertIn("purge -y " + " ".join(lp.CUPS_PACKAGES), u)
+        self.assertNotIn("linprint.py", u)                                  # Root-Helfer startet nie die beschreibbare Datei
+        self.assertIn(lp.CUPS_REMOVE_UNIT, lp.cups_polkit_text())
+
+    def test_reset_ui_needs_word_and_debug(self):
+        ui = lp.WEB_UI
+        self.assertIn('id="rst-box" class="dbgonly" hidden', ui)
+        self.assertIn('w.value.trim().toLowerCase()==="reset"', ui)
+
+
 if __name__ == "__main__":
     unittest.main()
