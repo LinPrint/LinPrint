@@ -8035,7 +8035,7 @@ input:focus{border-color:var(--acc)}
  <section class="card adv" id="dbgt-card"><h2>Werkzeuge</h2><div id="dbg-sw"></div>
   <h3 class="sub">Empfänger für „Senden …“</h3><p class="hint" id="dbg-to-h"></p>
   <label class="fl" style="display:flex;flex-direction:column;gap:4px;max-width:520px;font-size:12px;color:var(--mute)">E-Mail<input id="dbg-to" type="email" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" placeholder="leer = Support-E-Mail aus „Betreut von“"></label>
-  <div class="btns" style="margin-top:12px"><button onclick="dbgSaveTo()">Speichern …</button></div>
+  <div class="btns" style="margin:12px 0"><button onclick="dbgSaveTo()">Speichern …</button></div>
   <p class="hint">Zebra-Rohkonsole: unter Drucker → Verwalten → ZPL-/SGD-Konsole.</p>
   <div id="rst-box" class="dbgonly"><h3 class="sub">Konfiguration zurücksetzen</h3><p class="hint">Nur im Debugging-Modus – zum Testen. IP-Adresse, Ports und das Admin-Konto bleiben. Vorher wird automatisch gesichert.</p>
   <div class="btns"><button class="del" onclick="resetDlg()">Zurücksetzen …</button></div></div></section>
@@ -8239,7 +8239,7 @@ function rawRow(p){const n=J(p.name);const where=p.conn==="usb"?`USB ${esc(p.dev
  ${more(defBtns(p.name)+`<button onclick='renamePrinter(${n})'>${esc(T("Umbenennen…"))}</button><hr><button class="del" onclick='delPrinter(${n},"raw")'>Entfernen</button>`)}</td></tr>`}
 /* 2.0.5: Drucker umbenennen – derselbe Name in LinPrint, im Befundportal und auf dem Zebra */
 function renamePrinter(old){closeMenus();const d=cfOpen(`<h3>${esc(T("Drucker umbenennen"))}</h3><div class="bd">
-  <label class="fl">${esc(T("Neuer Name"))}<input id="rn-in" maxlength="20" autocomplete="off" spellcheck="false" value="${esc(old)}"></label>
+  <label class="fl" style="display:flex;flex-direction:column;gap:6px">${esc(T("Neuer Name"))}<input id="rn-in" maxlength="20" autocomplete="off" spellcheck="false" value="${esc(old)}"></label>
   <div class="alert ok" style="margin-top:10px">${esc(T("Dieser Name erscheint im Befundportal unter „Drucker“ und auf dem Zebra selbst (Gerätename)."))}</div>
   <p class="small" id="rn-prev"></p>
   <p class="small">${esc(T("Standarddrucker, Arbeitsplätze, Statistik und Warteschlange übernehmen den neuen Namen. Ist der Zebra gerade nicht erreichbar, wird der Name dort nachgetragen."))}</p>
@@ -8312,7 +8312,7 @@ function dbgPage(){const d=S&&S.debug_set;if(!d)return;
  if($("dbg-sw")&&!document.activeElement.closest("#dbg-sw")){$("dbg-sw").innerHTML=
   sw("dbg-dev",d.send_dev,"Senden an den Entwickler erlauben",d.dev?esc(d.dev)+" · "+esc(T("nur nach Klick auf „Senden …“")):esc(T("Keine Entwickler-Adresse eingetragen (Shell: sudo linprint config set debug.dev_email …)")),!d.dev)+
   sw("dbg-br",d.browser_log,"Browser-Fehler der Weboberfläche mitschreiben",esc(T("Fehler, langsame Abfragen, Browser und Bildschirmgrösse – keine Feldinhalte, keine Patientendaten")));
-  $("dbg-sw").querySelectorAll(".sw").forEach(b=>{b.classList.toggle("on",b.getAttribute("aria-checked")==="true");b.onclick=()=>dbgSet(b.id==="dbg-dev"?"send_dev":"browser_log",b.getAttribute("aria-checked")!=="true")})}
+  $("dbg-sw").querySelectorAll(".sw").forEach(b=>{b.classList.toggle("is-on",b.getAttribute("aria-checked")==="true");b.onclick=()=>dbgSet(b.id==="dbg-dev"?"send_dev":"browser_log",b.getAttribute("aria-checked")!=="true")})}
  if($("dbg-to")&&document.activeElement!==$("dbg-to"))$("dbg-to").value=d.report_email||"";
  if($("dbg-to-h"))$("dbg-to-h").innerHTML=d.to?`${esc(T("Gesendet wird an"))} <b>${esc(d.to)}</b>${d.smtp?"":" – "+esc(T("SMTP-Server fehlt (Benachrichtigungen), bis dahin nur Herunterladen"))}`:esc(T("Kein Empfänger – nur Herunterladen. Adresse unten eintragen oder unter Praxis → Statusseite die Support-E-Mail."));
  if($("dbg-tls"))$("dbg-tls").innerHTML=d.tls&&d.tls.length?d.tls.map(c=>`<div class="alert ${c.state==="rejected"?"bad":""}" style="margin-bottom:8px"><b>${esc(c.host||c.ip)}</b> (${esc(c.ip)}) – ${esc(T(c.state==="rejected"?"Zertifikat abgelehnt":"Warnung im Browser weggeklickt"))}${c.fail?" · "+esc(c.fail.replace("T"," ")):""}<br><span class="small">${esc(T("Lösung: auf diesem PC das Zertifikat installieren (Zertifikate → Eigene CA), Browser neu starten."))}</span></div>`).join(""):`<p class="empty">${esc(T("Alle PCs vertrauen dem Zertifikat."))}</p>`;
