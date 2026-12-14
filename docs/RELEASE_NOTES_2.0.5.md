@@ -41,6 +41,9 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
   2. Nur Statusseite
   3. Headless
 - Ohne Rückfrage mit `--web`, `--status-only` oder `--headless`. Ohne Terminal (z. B. RMM) gilt 1. Updates fragen nie. Die Zertifikate werden immer eingerichtet.
+- **Schlanker:** Eine Neuinstallation bringt nur noch das Nötige mit: `python3`, `openssl`, `ca-certificates`, `poppler-utils` (PDF → ZPL).
+  Bei Bedarf: `librsvg2-bin` (SVG-Druck), `avahi-daemon`/`avahi-utils` (Bonjour-Suche und Adresse `name.local`), `curl`, `iputils-ping` – mit `install.sh --with-extras`, im erweiterten Modus per Frage oder später mit `sudo apt install …`. Das Debian-Paket führt sie nur noch als Vorschlag.
+  Bestehende Installationen behalten alle Pakete. Die Diagnose zeigt fehlende Zusatzpakete als Info statt als Warnung, mit dem Befehl zum Nachinstallieren.
 
 ## Fehlerbehebungen
 - **Logs:** „Anmeldung“ konnte nicht ins Aktivitätslog geschrieben werden (Diagnose-Warnung). Bestehende Logs werden beim Start automatisch ergänzt, Einträge bleiben erhalten.

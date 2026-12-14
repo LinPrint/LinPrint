@@ -5759,7 +5759,9 @@ def doctor(cfg):
                     pass
     for prog, pkg, what in (("pdftoppm", "poppler-utils", "PDF → ZPL"), ("rsvg-convert", "librsvg2-bin", "SVG"),
                             ("avahi-browse", "avahi-utils", "Bonjour-Suche"), ("openssl", "openssl", "Zertifikate")):
-        add("ok" if shutil.which(prog) else "warn", what, prog if shutil.which(prog) else f"fehlt (Paket {pkg})")
+        opt = pkg in ("librsvg2-bin", "avahi-utils")   # 2.0.5: bei Bedarf, bei Neuinstallation nicht dabei
+        add("ok" if shutil.which(prog) else ("info" if opt else "warn"), what,
+            prog if shutil.which(prog) else (f"nicht installiert (bei Bedarf: sudo apt install {pkg})" if opt else f"fehlt (Paket {pkg})"))
     for p in raw_printers(cfg, check=True, zebra=True):
         add({"Available": "ok", "Warning": "warn"}.get(p["status"], "error"), f"Drucker {p['name']}",
             f"{p['device'] if p['conn'] == 'usb' else p['ip'] + ':' + p['port']} – {p['status_text']}")
@@ -8804,7 +8806,7 @@ function logRender(){const e=$("logs"),n=Math.min(LOG_N,LOG_L.length);e.textCont
  $("logs-more").innerHTML=`<span>${esc(T("Letzte {0} von {1} Zeilen").replace("{0}",n).replace("{1}",LOG_L.length))}</span><span>`+
   (LOG_L.length>LOG_N?`<button onclick="LOG_N+=100;logRender()">${esc(T("Mehr anzeigen"))}</button>`:"")+(LOG_N>25?` <button onclick="LOG_N=25;logRender()">${esc(T("Nur die letzten 25"))}</button>`:"")+`</span>`}
 async function loadDoctor(){$("doc").innerHTML='<p class="empty">prüfe…</p>';const r=await api("/ui/api/doctor");
- $("doc").innerHTML=`<div class="tw"><table>${r.checks.map(c=>`<tr><td class="st ${c.level}" style="width:28px">${ic(c.level==="ok"?"check":c.level==="warn"?"warn":"x")}</td><td>${esc(c.check)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</table></div>`}
+ $("doc").innerHTML=`<div class="tw"><table>${r.checks.map(c=>`<tr><td class="st ${c.level}" style="width:28px">${ic(c.level==="ok"?"check":c.level==="warn"?"warn":c.level==="info"?"info":"x")}</td><td>${esc(c.check)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</table></div>`}
 async function act(fn,okmsg){try{const r=await fn();if(okmsg)toast(okmsg);await load();return r}catch(e){toast(e.message,false)}}
 const saveDefaults=async()=>{const d={document:$("d-doc").value,label:$("d-label").value};
  if(await cfChange("Standarddrucker",[["Standard Etikett",S.defaults.label||"",d.label],["Standard Dokument",S.defaults.document||"",d.document]]))act(()=>api("/ui/api/defaults",d),"Gespeichert")};

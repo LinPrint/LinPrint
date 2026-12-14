@@ -6,6 +6,7 @@
 #   sudo bash install.sh --advanced      direkt in den erweiterten Modus
 #   sudo bash install.sh --verbose       alle Ausgaben live anzeigen (Fehlersuche)
 #   sudo bash install.sh --with-cups     zusätzlich CUPS für Büro-/Dokumentdrucker
+#   sudo bash install.sh --with-extras   zusätzlich Bonjour-Suche (avahi), SVG (librsvg), curl, ping
 #   sudo bash install.sh --web           mit Weboberfläche und Statusseite, ohne nachzufragen (Standard)
 #   sudo bash install.sh --status-only   nur die Statusseite (ohne Login, ohne Bedienung im Browser)
 #   sudo bash install.sh --headless      ohne Weboberfläche (Bedienung nur per Shell, später: sudo linprint web on)
@@ -17,7 +18,7 @@ set -Eeuo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LP_VERSION="$(grep -m1 '^VERSION = ' "$SRC/linprint.py" 2>/dev/null | cut -d'"' -f2 || echo '?')"
 LOG="/var/log/linprint-install.log"
-MODE=""; VERBOSE=0; CUPS_ARG=""; WEB_ARG=""
+MODE=""; VERBOSE=0; CUPS_ARG=""; WEB_ARG=""; EXTRAS_ARG=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -26,10 +27,11 @@ while [[ $# -gt 0 ]]; do
     -v|--verbose)  VERBOSE=1 ;;
     --with-cups)   CUPS_ARG=yes ;;
     --no-cups)     CUPS_ARG=no ;;
+    --with-extras) EXTRAS_ARG=ja ;;
     --headless|--no-web)  WEB_ARG=nein ;;
     --web|--with-web)     WEB_ARG=ja ;;
     --status-only)        WEB_ARG=status ;;
-    -h|--help)     sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)     sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unbekannte Option: $1 (Hilfe: bash install.sh --help)" >&2; exit 1 ;;
   esac; shift
 done
@@ -229,6 +231,7 @@ API_HTTP=33598; API_HTTPS=33599; WEB_HTTP=33600; WEB_HTTPS=33601
 ADMIN_USER=admin; ADMIN_PW=""; FIREWALL=ja; MOTD=ja; SEARCH=ja; UPDATE_REPO="LinPrint/LinPrint"; UI_LANG=de; LOGLEVEL=INFO
 SDPROT=nein; [[ "$STORAGE" == "SD-Karte" ]] && SDPROT=ja        # SSD: nicht nötig
 WEB=${WEB_ARG:-ja}
+EXTRAS=${EXTRAS_ARG:-nein}   # 2.0.5: Neuinstallation so schlank wie möglich – Zusatzpakete nur auf Wunsch
 [[ "$CUPS_ARG" == yes ]] && CUPS=ja
 
 if [[ -z "$MODE" ]]; then
@@ -258,6 +261,7 @@ if [[ "$MODE" == advanced ]]; then
   echo " ${BD}Erweiterte Einstellungen${CL} ${DM}(Enter übernimmt den Vorschlag)${CL}"
   ask TARGET "Installationsordner" "$TARGET" is_path
   [[ -z "$CUPS_ARG" ]] && ask_yn CUPS "CUPS für Büro-/Dokumentdrucker installieren? (j/n)" nein
+  [[ -z "$EXTRAS_ARG" ]] && ask_yn EXTRAS "Zusatzpakete: Bonjour-Suche, SVG-Druck, curl, ping? (j/n)" nein
   ask_yn HTTPS "HTTPS aktivieren (empfohlen)? (j/n)" ja
   ask API_HTTP "Druck-API Port (HTTP, Befundportal: 33598)" "$API_HTTP" is_port
   [[ $HTTPS == ja ]] && ask API_HTTPS "Druck-API Port (HTTPS)" "$API_HTTPS" is_port
@@ -295,6 +299,7 @@ elif [[ $WEB == status ]]; then show "Weboberfläche" "nur Statusseite (später:
 else show "Weboberfläche" "nein (Headless – später: sudo linprint web on)"; fi
 show "HTTPS"                   "$HTTPS"
 show "CUPS (Dokumentdrucker)"  "$CUPS"
+show "Zusatzpakete"            "$EXTRAS$([[ $EXTRAS == nein ]] && echo ' (später: sudo apt install avahi-utils librsvg2-bin)')"
 show "Admin-Konto"             "$ADMIN_USER ($([[ -n $ADMIN_PW ]] && echo 'eigenes Passwort' || echo 'zufälliges Passwort'))"
 show "Firewall freigeben"      "$FIREWALL"
 show "Drucker suchen"          "$SEARCH"
@@ -351,7 +356,8 @@ export DEBIAN_FRONTEND=noninteractive
 run apt-get "${APT_LOCK[@]}" update
 msg_ok "Paketlisten aktualisiert"
 
-PKGS=(python3 openssl poppler-utils librsvg2-bin avahi-daemon avahi-utils curl)
+PKGS=(python3 openssl ca-certificates poppler-utils)                       # nötig: Dienst, Zertifikate, PDF → ZPL
+[[ $EXTRAS == ja ]] && PKGS+=(librsvg2-bin avahi-daemon avahi-utils curl iputils-ping)   # bei Bedarf
 HINT="Eine andere Paketinstallation läuft evtl. noch (unattended-upgrades) – kurz warten und erneut starten."
 msg_info "Abhängigkeiten werden installiert"
 apt_progress() {  # liest "pmstatus:paket:prozent:text" / "dlstatus:…" von apt und schiebt den Balken innerhalb des Schritts
@@ -370,8 +376,8 @@ if [[ $VERBOSE -eq 1 ]]; then
 else
   apt-get "${APT_LOCK[@]}" -o APT::Status-Fd=4 install -y "${PKGS[@]}" 4> >(apt_progress) >>"$LOG" 2>&1
 fi
-run systemctl enable --now avahi-daemon || true
-msg_ok "Abhängigkeiten installiert ${DM}(python3, poppler, librsvg, avahi)${CL}"
+[[ $EXTRAS == ja ]] && { run systemctl enable --now avahi-daemon || true; }
+msg_ok "Abhängigkeiten installiert ${DM}(${PKGS[*]})${CL}"
 if [[ $CUPS == ja ]]; then
   msg_info "CUPS wird installiert"
   run apt-get "${APT_LOCK[@]}" install -y cups cups-client
@@ -466,22 +472,26 @@ if [[ $SDPROT == ja ]]; then
   msg_ok "SD-Karte geschont ${DM}(Logs im Arbeitsspeicher, Statistik alle 15 Min.)${CL}"
 fi
 
+# Erreichbarkeit prüfen ohne curl (nicht mehr Pflicht): python3 ist immer installiert
+lp_get() { python3 -c 'import ssl,sys,urllib.request as u;c=ssl.create_default_context();c.check_hostname=False;c.verify_mode=ssl.CERT_NONE
+try: u.urlopen(sys.argv[1],timeout=2,context=c)
+except u.HTTPError: pass' "$1" >/dev/null 2>&1; }
 PORT=$([[ $HTTPS == ja ]] && echo "$WEB_HTTPS" || echo "$WEB_HTTP")
 if [[ $WEB == ja ]]; then
 msg_info "Weboberfläche wird geprüft"
 PORT=$([[ $HTTPS == ja ]] && echo "$WEB_HTTPS" || echo "$WEB_HTTP")
 for _ in $(seq 1 20); do
-  curl -ks -o /dev/null --max-time 2 "$([[ $HTTPS == ja ]] && echo https || echo http)://127.0.0.1:${PORT}/login" && break
+  lp_get "$([[ $HTTPS == ja ]] && echo https || echo http)://127.0.0.1:${PORT}/login" && break
   sleep 0.5
 done
-if curl -ks -o /dev/null --max-time 2 "$([[ $HTTPS == ja ]] && echo https || echo http)://127.0.0.1:${PORT}/login"; then
+if lp_get "$([[ $HTTPS == ja ]] && echo https || echo http)://127.0.0.1:${PORT}/login"; then
   msg_ok "Weboberfläche antwortet auf Port ${PORT}"
 else
   msg_warn "Weboberfläche antwortet (noch) nicht – später prüfen: linprint doctor"
 fi
 fi
 msg_info "Druck-API wird geprüft"
-if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${API_HTTP}/getPrinters"; then
+if lp_get "http://127.0.0.1:${API_HTTP}/getPrinters"; then
   msg_ok "Druck-API antwortet auf Port ${API_HTTP}"
 else
   msg_warn "Druck-API antwortet (noch) nicht – später prüfen: linprint doctor"
@@ -510,8 +520,8 @@ printf '  %b━━━%b━━━━━━━━━━━━━━━━━━━
 echo "  ${GN}✓ LinPrint wurde erfolgreich installiert!${CL}"
 echo
 if [[ $WEB == ja ]]; then
-  show "Weboberfläche" "${PROTO}://${HOST}.local:${PORT}"
-  show "" "${PROTO}://${IP:-<IP>}:${PORT}"
+  if command -v avahi-daemon >/dev/null 2>&1; then show "Weboberfläche" "${PROTO}://${HOST}.local:${PORT}"; show "" "${PROTO}://${IP:-<IP>}:${PORT}"
+  else show "Weboberfläche" "${PROTO}://${IP:-<IP>}:${PORT}"; fi
 elif [[ $WEB == status ]]; then
   show "Statusseite" "${PROTO}://${IP:-<IP>}:${PORT}/status"
   show "" "Weboberfläche einschalten: sudo linprint web on"
