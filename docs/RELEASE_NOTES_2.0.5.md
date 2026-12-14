@@ -5,7 +5,7 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 
 ## Navigation
 - **Menü links als eine Liste** mit Trennlinien, ohne Überschriften: Übersicht · Drucker · Aufträge | Arbeitsplätze · Statistik | Praxis | Funktionen & RMM · Sicherheit · Benachrichtigungen · Netzwerk | Update · Sicherung · Zertifikate · Diagnose & Logs.
-- **Zusammengehörige Seiten als Reiter oben**, zum Beispiel Drucker: Etikettendrucker · Büro-Drucker (CUPS) · Drucker suchen, oder Diagnose & Logs: Diagnose · Logs · Systemlog. Der zuletzt gewählte Reiter bleibt gespeichert.
+- **Zusammengehörige Seiten als Reiter oben**, zum Beispiel Drucker: Etikettendrucker · Büro-Drucker (CUPS) · Drucker suchen, oder Diagnose & Logs: Diagnose · Logs · Systemlog. Der zuletzt gewählte Reiter bleibt gespeichert. Der Reiter „Büro-Drucker (CUPS)“ erscheint erst, wenn CUPS unter Funktionen & RMM eingeschaltet ist.
 - **Einklappbar** mit « unten links. Eingeklappt bleiben nur die Symbole, mit demselben Abstand zum Inhalt. Beim Darüberfahren erscheinen Name, Grund für einen Punkt, Inhalt und Tastenkürzel. Der Zustand bleibt im Browser gespeichert.
 - **Version unten links** („Version 2.0.5“) öffnet „Über LinPrint“. „Info“ ist aus dem Menü links nach oben rechts ins Admin-Menü gewandert („Über LinPrint“).
 - **Neue Symbole:** Zertifikat (Dokument mit Siegel), Sicherung (Archivbox), Benachrichtigungen (Umschlag, nicht mehr mit der Glocke zu verwechseln).

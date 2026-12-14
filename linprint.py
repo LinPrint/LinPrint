@@ -8674,7 +8674,8 @@ let NAV_TIP={el:null,t:0};
 function navTip(t){let b=$("nav-tip");if(!t){if(b)b.hidden=true;return}
  if(!b){b=document.createElement("div");b.id="nav-tip";b.setAttribute("role","tooltip");document.body.appendChild(b)}
  let html="";if(t.dataset.g!=null){const g=+t.dataset.g,nb=$("nb-"+g),k=NAV_KEY.indexOf(g);
-  html=`<b>${esc(T(NAV[g][0]))}</b>${nb&&nb.title?`<span class="r ${nb.classList.contains("bad")?"bad":"warn"}">● ${esc(nb.title)}</span>`:""}<span>${esc(T(NAV_HELP[g]||""))}</span>${k>=0?`<span class="k">Alt+${k+1}</span>`:""}`}
+  const help=T(NAV_HELP[g]||"").split(" · ").filter(x=>!(navOff("sys-card")&&/CUPS/.test(x))).join(" · ");
+  html=`<b>${esc(T(NAV[g][0]))}</b>${nb&&nb.title?`<span class="r ${nb.classList.contains("bad")?"bad":"warn"}">● ${esc(nb.title)}</span>`:""}<span>${esc(help)}</span>${k>=0?`<span class="k">Alt+${k+1}</span>`:""}`}
  else if(t.id==="nav-srch")html=`<b>${esc(T("Suchen"))}</b><span>${esc(T("Menü, Einstellungen, Drucker, PCs und Befehle"))}</span><span class="k">Strg+K · /</span>`;
  else if(t.id==="nav-ver")html=`<b>${esc(T("Über LinPrint"))}</b><span>${esc(T(NAV_HELP[14]))}</span>`;
  else html=`<b>${esc(T(document.body.classList.contains("rail")?"Menü ausklappen":"Menü einklappen"))}</b><span class="k">[</span>`;
@@ -8915,11 +8916,13 @@ function pgLoad(id){const L={"doc-card":()=>loadDoctor().catch(()=>{}),"info-car
 function pgFind(sel){if(sel&&/^g\d+$/.test(sel)&&NAV[+sel.slice(1)])return [+sel.slice(1),null,null];
  const el=sel&&$(sel);if(el){for(let g=0;g<NAV.length;g++)for(const [x] of NAV[g][1]){const c=$(x);if(x===sel)return [g,x,null];if(c&&c.contains(el))return [g,x,sel]}}
  return [0,null,null]}
+/* Reiter, die gerade nicht gelten: Büro-Drucker (CUPS) erst, wenn unter Funktionen eingeschaltet */
+function navOff(id){return id==="sys-card"&&!(S&&S.cups&&S.cups_enabled)}
 function pgTab(g,id){let m={};try{m=JSON.parse(localStorage.getItem("lp-tab")||"{}")}catch(e){}
- if(id===undefined)return NAV[g][1].some(x=>x[0]===m[g])?m[g]:NAV[g][1][0][0];m[g]=id;try{localStorage.setItem("lp-tab",JSON.stringify(m))}catch(e){}}
+ if(id===undefined)return NAV[g][1].some(x=>x[0]===m[g]&&!navOff(x[0]))?m[g]:NAV[g][1].find(x=>!navOff(x[0]))[0];m[g]=id;try{localStorage.setItem("lp-tab",JSON.stringify(m))}catch(e){}}
 let PG_CUR=null,PG_G=0;
 function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn());if(!pgOn()){PG_CUR=null;if(push&&sel&&$(sel)){catOpenFor($(sel));$(sel).scrollIntoView({behavior:"smooth"});pgLoad(sel)}return}
- let [g,id,inner]=pgFind(sel);if(!id)id=pgTab(g);pgTab(g,id);PG_G=g;
+ let [g,id,inner]=pgFind(sel);if(!id||navOff(id)){id=pgTab(g);inner=null}pgTab(g,id);PG_G=g;
  document.querySelectorAll("main .cat").forEach(c=>{const on=+c.dataset.g===g;c.classList.toggle("pg-on",on);c.classList.toggle("one",on);c.classList.remove("closed")});
  NAV.forEach(([,it],gi)=>it.forEach(([x])=>{const el=$(x);if(el)el.classList.toggle("pg-hide",gi===g&&x!==id)}));
  $("side").querySelectorAll("a[data-g]").forEach(a=>{const on=+a.dataset.g===g;a.classList.toggle("on",on);on?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current")});
@@ -8932,7 +8935,8 @@ function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn(
 /* Reiter oben auf der Seite; auf dem Handy alle Seiten der gewählten Kategorie (wischbar) */
 function pgTabs(){let t=$("pgtabs");const main=document.querySelector("main");if(!t){t=document.createElement("div");t.id="pgtabs";t.className="tabs";t.setAttribute("role","tablist");
   main.insertBefore(t,main.firstChild);t.addEventListener("click",e=>{const x=e.target.closest("button");if(x)pgShow(x.dataset.id,true)})}
- const g=PG_G,grp=NAV[g][3],L=MOB()?NAV.filter(n=>n[3]===grp&&!n[4]).flatMap(n=>n[1].length>1?n[1]:[[n[1][0][0],n[0]]]):NAV[g][1];
+ const g=PG_G,grp=NAV[g][3],L=(MOB()?NAV.filter(n=>n[3]===grp&&!n[4]).flatMap(n=>n[1].length>1?n[1]:[[n[1][0][0],n[0]]]):NAV[g][1]).filter(x=>!navOff(x[0]));
+ const key=L.map(x=>x[0]).join()+"|"+PG_CUR+"|"+LANG;if(t.dataset.k===key)return;t.dataset.k=key;
  if(L.length<2){t.hidden=true;t.innerHTML="";return}t.hidden=false;
  t.innerHTML=L.map(([id,l])=>`<button type="button" role="tab" data-id="${id}" class="${id===PG_CUR||($(id)&&!$(id).classList.contains("pg-hide")&&NAV[g][1].some(x=>x[0]===id))?"on":""}" aria-selected="${id===PG_CUR}">${esc(T(l))}</button>`).join("");
  const on=t.querySelector(".on");if(on&&MOB())on.scrollIntoView({block:"nearest",inline:"center"})}
@@ -8974,13 +8978,14 @@ const _catInfo=catInfo;catInfo=function(){_catInfo();if(!S)return;const bad=badP
  NAV.forEach((n,i)=>{let k="",t="";if(i===1&&bad){k="bad";t=`${bad} ${T(bad===1?"Störung":"Störungen")}`;gb[n[3]]=bad}
   else if(w[i]){k="warn";t=w[i].join(" · ");(gw[n[3]]=gw[n[3]]||[]).push(t)}
   navDot($("nb-"+i),k,bad,t)});
+ if(PG_CUR&&navOff(PG_CUR)&&pgOn())pgShow("raw-card");else pgTabs();
  GRP.forEach((_,i)=>navDot($("mb-"+i),gb[i]?"bad":gw[i]?"warn":"",gb[i],gb[i]?`${gb[i]} ${T(gb[i]===1?"Störung":"Störungen")}`:(gw[i]||[]).join(" · ")));navVer()};
 /* Klick auf „Drucker“ mit rotem Punkt → direkt zum (ersten) gestörten Drucker */
 $("side").addEventListener("click",e=>{const a=e.target.closest('a[data-g="1"]');if(!a)return;
  const b=badPrinters();if(!b.length)return;setTimeout(()=>{goPrinter(b[0].name);b.slice(1).forEach(p=>{const r=document.querySelector(`#raw [data-printer="${CSS.escape(p.name)}"],#sys [data-printer="${CSS.escape(p.name)}"]`);if(r){r.classList.remove("flash");void r.offsetWidth;r.classList.add("flash")}})},200)});
 /* 2.0.5: Suche (Strg+K oder /) und Tastenkürzel – nur Navigation; Aktionen öffnen die normalen Bestätigungsfenster */
 function palItems(){const R=[],seen=new Set(),add=(t,sub,ico,go,kw)=>{t=String(t||"").trim();if(!t)return;const k=t+"|"+sub;if(seen.has(k))return;seen.add(k);R.push({t,sub,ico,go,kw:(t+" "+sub+" "+(kw||"")).toLowerCase()})};
- NAV.forEach(([l,it,icn],g)=>{add(T(l),T("Menü"),icn,()=>pgShow("g"+g,true),T(NAV_HELP[g]||""));if(it.length>1)it.forEach(([id,tl,ti])=>add(T(tl),T(l),ti,()=>pgShow(id,true)))});
+ NAV.forEach(([l,it,icn],g)=>{add(T(l),T("Menü"),icn,()=>pgShow("g"+g,true),T(NAV_HELP[g]||""));if(it.length>1)it.forEach(([id,tl,ti])=>{if(!navOff(id))add(T(tl),T(l),ti,()=>pgShow(id,true))})});
  const C=[["Nach Updates suchen","refresh",()=>openUpdate()],["Drucker suchen","search",()=>pgShow("search-card",true)],["Sicherung herunterladen …","archive",()=>pgShow("bk-card",true)],
   ["Meldungen öffnen","bell",()=>ntToggle(true)],["Konto & Passwort","key",()=>openAccount()],["Über LinPrint","info",()=>aboutOpen()],["Tastenkürzel anzeigen","more",()=>keysDlg()]];
  if(S&&S.web_console)C.push(["Konsole öffnen","more",()=>conToggle()]);
@@ -8988,7 +8993,7 @@ function palItems(){const R=[],seen=new Set(),add=(t,sub,ico,go,kw)=>{t=String(t
  [...((S&&S.raw)||[]),...((S&&S.system)||[])].forEach(p=>add(p.name,T("Drucker")+(p.ip?" · "+p.ip:"")+(p.model?" · "+p.model:""),"printer",()=>goPrinter(p.name),[p.ip,p.uri,p.model,p.serial,p.host].join(" ")));
  ((S&&S.stations)||[]).forEach(s=>add(s.name,T("Arbeitsplatz")+(s.match?" · "+s.match:""),"desk",()=>pgShow("st-card",true),s.match));
  ((PCS&&PCS.pcs)||[]).forEach(p=>add(p.display||p.host||p.ip,T("PC")+" · "+[p.ip,p.mac].filter(Boolean).join(" · "),"pc",()=>{pgShow("pc-card",true);setTimeout(()=>{const q=$("pc-q");if(q){q.value=p.ip||p.host||"";pcRender()}},150)},[p.host,p.ip,p.mac].join(" ")));
- NAV.forEach(([l,it],g)=>it.forEach(([id,tl])=>{const c=$(id);if(!c)return;c.querySelectorAll("h2,h3,h4,label,.fx .tx b").forEach(e=>{if(e.closest("[hidden],.tab-off"))return;
+ NAV.forEach(([l,it],g)=>it.forEach(([id,tl])=>{const c=$(id);if(!c||navOff(id))return;c.querySelectorAll("h2,h3,h4,label,.fx .tx b").forEach(e=>{if(e.closest("[hidden],.tab-off"))return;
    const n=[...e.childNodes].find(x=>x.nodeType===3&&x.textContent.trim()),f=e.firstElementChild,tx=(n?n.textContent:f&&f.tagName==="SPAN"&&f.textContent.trim()?f.textContent:e.textContent).trim().replace(/\s+/g," ").replace(/[:…]+$/,"").slice(0,70);if(tx.length<3)return;
    add(tx,T(l)+(it.length>1?" › "+T(tl):""),"sliders",()=>{pgShow(id,true);setTimeout(()=>palFlash(e),150)})})}));
  return R}
