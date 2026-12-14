@@ -1,0 +1,64 @@
+# LinPrint 2.0.5 – Linux
+
+Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
+2.0.4 bleibt als Pre-release bestehen und wird durch 2.0.5 abgelöst. Die Handbücher (PDF) gelten weiter. Sie werden mit dem nächsten grösseren Update angepasst.
+
+## Navigation
+- **Menü links als eine Liste** mit Trennlinien, ohne Überschriften: Übersicht · Drucker · Aufträge | Arbeitsplätze · Statistik | Praxis | Funktionen & RMM · Sicherheit · Benachrichtigungen · Netzwerk | Update · Sicherung · Zertifikate · Diagnose & Logs.
+- **Zusammengehörige Seiten als Reiter oben**, zum Beispiel Drucker: Etikettendrucker · Büro-Drucker (CUPS) · Drucker suchen, oder Diagnose & Logs: Diagnose · Logs · Systemlog. Der zuletzt gewählte Reiter bleibt gespeichert.
+- **Einklappbar** mit « unten links. Eingeklappt bleiben nur die Symbole, mit demselben Abstand zum Inhalt. Beim Darüberfahren erscheinen Name, Grund für einen Punkt, Inhalt und Tastenkürzel. Der Zustand bleibt im Browser gespeichert.
+- **Version unten links** („Version 2.0.5“) öffnet „Über LinPrint“. „Info“ ist aus dem Menü links nach oben rechts ins Admin-Menü gewandert („Über LinPrint“).
+- **Neue Symbole:** Zertifikat (Dokument mit Siegel), Sicherung (Archivbox), Benachrichtigungen (Umschlag, nicht mehr mit der Glocke zu verwechseln).
+
+## Suche und Tastenkürzel (erweiterte Ansicht)
+- **Suche** mit `Strg+K` (Mac: `Cmd+K`), `/` oder dem Suchfeld oben im Menü: Menüpunkte, Reiter, Einstellungen, Drucker (Name, IP, Modell), Arbeitsplätze, PCs und Befehle. Pfeiltasten wählen, Enter öffnet, Esc schliesst. Druckinhalte sind nicht durchsuchbar.
+- **Tastenkürzel:** `?` Übersicht, `Alt+1…6` Bereiche, `Alt+K` Konsole, `Alt+M` Glocke, `Alt+N` Debugging-Notizen (nur im Debugging-Modus), `[` Menü ein-/ausklappen. Tastenkürzel öffnen nur Bereiche und ändern nie etwas. Beim Schreiben in einem Feld sind sie aus.
+
+## Handy
+- **Leiste unten** mit sechs Symbolen (Übersicht, Drucker, Arbeitsplätze, Praxis, Einstellungen, System). Roter Punkt mit Zahl oder gelber Punkt wie im Menü. Langes Drücken zeigt den Namen.
+- **Reiter oben wischbar**, die zuletzt gewählte Seite pro Bereich bleibt gespeichert. Die bisherige Klappliste entfällt.
+- Konsole, Notizen, Hinweise und Änderungsleiste liegen über der Leiste. Auf dem iPhone wird der untere Rand berücksichtigt.
+
+## Updates
+- **Update oben als Pille** („Update 2.0.5 verfügbar“, auf dem Handy kurz „2.0.5“), dazu ein gelber Punkt bei „Update“ (Handy: „System“) und eine Meldung in der Glocke.
+- **Vereinfachte Ansicht:** Die Kachel „Updates“ zeigt jetzt „aktuell“ oder „Update verfügbar“ (mit Auszug der Änderungen und „Installieren …“ hinter einer Bestätigung) bzw. den Grund, warum nicht geprüft werden konnte. Mit Kanal und Zeit der Prüfung.
+
+## Büro-Drucker (CUPS)
+- **Deinstallieren im Browser:** Beim Ausschalten gibt es zwei Wege: „Nur ausschalten“ (wie bisher) oder „Deinstallieren …“. Rotes Fenster, Wort „deinstallieren“ eintippen, vorher „Sicherung herunterladen“. Fortschrittsbalken, am Ende eine Meldung. Alle Büro-Warteschlangen werden gelöscht, Etikettendrucker sind nicht betroffen.
+- Die Deinstallation läuft über einen festen Hilfsdienst (`linprint-cups-remove.service`), der nur eine fest eingebaute Paketliste entfernt. Er führt nie die Programmdatei von LinPrint aus. Der Hilfsdienst wird bei der Installation bzw. beim Update eingerichtet. Fehlt er, zeigt LinPrint den Shell-Befehl `sudo linprint cups off --purge`.
+
+## Debugging
+- **„Konfiguration zurücksetzen“** unter Funktionen & RMM, nur im Debugging-Modus. Auswahl mit Häkchen:
+  - vorgewählt: Drucker, Einstellungen, Arbeitsplätze und PCs, Statistik/Letzte Drucke/Meldungen, Debugging-Notizen
+  - nicht vorgewählt: Praxis-Stammdaten, Statusseite, Zertifikate (mit Warnung)
+  - bleibt immer: IP-Adresse/Netzwerk, Ports, Admin-Konto mit Passwort
+- Vorher wird automatisch eine Sicherung angelegt. Bestätigen mit dem Wort „reset“. Danach startet LinPrint neu.
+- Shell: `sudo linprint reset --config` (fragt jeden Teil einzeln) oder z. B. `sudo linprint reset --config --printers --settings`, `--all`.
+
+## Installation
+- **Frage bei jeder Neuinstallation** (Shell):
+  1. Weboberfläche mit Statusseite (Standard)
+  2. Nur Statusseite
+  3. Headless
+- Ohne Rückfrage mit `--web`, `--status-only` oder `--headless`. Ohne Terminal (z. B. RMM) gilt 1. Updates fragen nie. Die Zertifikate werden immer eingerichtet.
+
+## Fehlerbehebungen
+- **Logs:** „Anmeldung“ konnte nicht ins Aktivitätslog geschrieben werden (Diagnose-Warnung). Bestehende Logs werden beim Start automatisch ergänzt, Einträge bleiben erhalten.
+- **Nach einem Portwechsel** zeigen Links und Befehle (z. B. Zertifikat verteilen) den Port, auf dem LinPrint tatsächlich läuft.
+- **Linux-Befehle für das Zertifikat** laden die Datei zuerst nach `/tmp` und kopieren sie dann mit `sudo`. Für Firefox/Chrome ist der Hinweis auf `libnss3-tools` (certutil) ergänzt.
+- **Sicherheit:** „Nur HTTPS“ und „Druck-API nur für das Praxisnetz“ erscheinen nicht mehr doppelt, sondern einmal in der Prüfliste mit Schalter bzw. „Einstellen…“.
+- **Passwort-Manager** bieten bei E-Mail- und SMTP-Feldern nicht mehr an, das Admin-Passwort zu speichern (die gängigen Manager werden ausgeschlossen, eine Garantie gibt es nicht).
+- **Anmeldefenster** in Petrol statt Orange, auch bei automatisch ausgefüllten Feldern.
+- **Drucker suchen:** Bereits hinzugefügte Drucker zeigen nicht mehr „Hinzufügen…“.
+- **Web-Konsole:** mehrere Befehle auf einmal, getrennt mit `;` oder Zeilenumbruch (z. B. eingefügt). Sie laufen nacheinander. Bricht einer ab, werden die restlichen nicht ausgeführt.
+- **Texte ohne Bezug auf den Pi**, wenn LinPrint nicht auf einem Raspberry Pi läuft („Gerät“).
+- **Fehlende Übersetzungen** (Englisch, Französisch, Italienisch) ergänzt. Eine automatische Prüfung meldet künftig jeden fehlenden Text.
+- **Abstände:** Kleine Beschreibungstexte stehen nicht mehr direkt an der Box darunter.
+
+## Für Entwickler
+- `tools/i18n_audit.py` listet Texte ohne Übersetzung (auch als Test).
+- `tools/ui_check.py` prüft alle Seiten in allen Sprachen und Bildschirmgrössen auf abgeschnittene Knöpfe und deutsche Reste.
+
+## Installation / Update
+- Update in der Weboberfläche (Kanal „Test“) oder `sudo linprint update`.
+- Neu: `sudo apt install ./linprint_2.0.5_all.deb` bzw. `sudo bash install.sh`.

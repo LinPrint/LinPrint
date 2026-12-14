@@ -1458,6 +1458,13 @@ class V205Tests(Base):
         self.assertIn('id="rst-box" class="dbgonly" hidden', ui)
         self.assertIn('w.value.trim().toLowerCase()==="reset"', ui)
 
+    def test_no_missing_translations(self):
+        import importlib.util as iu
+        spec = iu.spec_from_file_location("i18n_audit", os.path.join(HERE, "..", "tools", "i18n_audit.py"))
+        au = iu.module_from_spec(spec); spec.loader.exec_module(au)
+        for lang in ("en", "fr", "it"):
+            self.assertEqual(au.missing(lp, lang), [], f"fehlende Übersetzungen ({lang}) – tools/i18n_source.py ergänzen")
+
     def test_nav_2_0_5(self):
         ui = lp.WEB_UI
         for k in ('"Diagnose & Logs"', "function palOpen", "function mbarInit", "function navRail", 'id="b-about"', "NAV_SEP=[3,5,6,10]",
