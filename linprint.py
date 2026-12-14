@@ -2191,16 +2191,32 @@ def audit_path(cfg):
     return os.path.join(cfg.root, "audit.db")
 
 
-def _audit_db(cfg):
-    db = sqlite3.connect(audit_path(cfg), timeout=5)
-    db.execute("""CREATE TABLE IF NOT EXISTS audit_logs (
+AUDIT_CATEGORIES = ("PRINT", "ADMIN", "AUTH")
+_AUDIT_TABLE = """CREATE TABLE IF NOT EXISTS {name} (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         created_at TEXT NOT NULL,
         username TEXT NOT NULL,
-        category TEXT NOT NULL CHECK (category IN ('PRINT','ADMIN')),
+        category TEXT NOT NULL CHECK (category IN ('PRINT','ADMIN','AUTH')),
         action TEXT NOT NULL,
-        details TEXT NOT NULL DEFAULT '{}',
-        status TEXT NOT NULL CHECK (status IN ('SUCCESS','ERROR')))""")
+        details TEXT NOT NULL DEFAULT '{{}}',
+        status TEXT NOT NULL CHECK (status IN ('SUCCESS','ERROR')))"""
+
+
+def _audit_db(cfg):
+    db = sqlite3.connect(audit_path(cfg), timeout=5)
+    db.execute(_AUDIT_TABLE.format(name="audit_logs"))
+    row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='audit_logs'").fetchone()
+    if row and "'AUTH'" not in (row[0] or ""):
+        # 2.0.5: ältere Datenbanken kannten nur PRINT/ADMIN → Anmeldungen wurden abgelehnt.
+        # Tabelle mit erweiterter Prüfung neu anlegen, alle bisherigen Einträge bleiben erhalten.
+        with db:
+            db.execute("DROP INDEX IF EXISTS audit_logs_cat")
+            db.execute("ALTER TABLE audit_logs RENAME TO audit_logs_old")
+            db.execute(_AUDIT_TABLE.format(name="audit_logs"))
+            db.execute("INSERT INTO audit_logs (id, created_at, username, category, action, details, status) "
+                       "SELECT id, created_at, username, category, action, details, status FROM audit_logs_old")
+            db.execute("DROP TABLE audit_logs_old")
+        log.info("Audit-Log: Kategorie Anmeldung ergänzt (bestehende Einträge übernommen)")
     db.execute("CREATE INDEX IF NOT EXISTS audit_logs_cat ON audit_logs(category, id)")
     return db
 
@@ -3312,11 +3328,23 @@ def cert_fingerprint(path):
         return "", b""
 
 
+RUNNING_PORTS = {}   # 2.0.5: tatsächlich geöffnete Ports je Dienst ("API"/"Web") – nach Port-Änderung bis zum Neustart ≠ Konfiguration
+
+
+def web_port_now(cfg):
+    """Port der Weboberfläche, unter dem LinPrint *jetzt* erreichbar ist (für Links und Befehle)."""
+    want = cfg.get("network", "web_port_https") if cfg.getbool("network", "https_enabled") else cfg.get("network", "web_port_http")
+    running = RUNNING_PORTS.get("Web") or []
+    if running and _int(want) not in running:
+        return str(running[-1])   # Port geändert, Dienst noch nicht neu gestartet → laufenden Port verwenden
+    return want
+
+
 def cert_distribution(cfg):
     """Alles für das Verteilen: Links, Fingerabdruck, Befehle für RMM/GPO."""
     fp, _ = cert_fingerprint(trust_anchor(cfg))
     ip = primary_ip()
-    port = cfg.get("network", "web_port_https") if cfg.getbool("network", "https_enabled") else cfg.get("network", "web_port_http")
+    port = web_port_now(cfg)
     scheme = "https" if cfg.getbool("network", "https_enabled") else "http"
     base = f"{scheme}://{ip}:{port}"
     name = "linprint-ca.cer" if cert_mode(cfg) == "ca" else "linprint.cer"
@@ -3334,13 +3362,17 @@ def cert_distribution(cfg):
             "file_pem": f"{base}/zertifikat/{pem}", "name_pem": pem,
             "mac": (f"curl -fsSLko /tmp/{pem} {base}/zertifikat/{pem} && "
                     f"sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain /tmp/{pem}"),
-            "linux_deb": (f"curl -fsSLk {base}/zertifikat/{pem} | sudo tee /usr/local/share/ca-certificates/{pem} >/dev/null && "
-                          "sudo update-ca-certificates"),
-            "linux_rpm": (f"curl -fsSLk {base}/zertifikat/{pem} | sudo tee /etc/pki/ca-trust/source/anchors/{pem} >/dev/null && "
-                          "sudo update-ca-trust"),
-            "linux_suse": (f"curl -fsSLk {base}/zertifikat/{pem} | sudo tee /etc/pki/trust/anchors/{pem} >/dev/null && "
-                           "sudo update-ca-certificates"),
-            "nss": f"certutil -d sql:$HOME/.pki/nssdb -A -t \"C,,\" -n LinPrint -i /tmp/{pem}",
+            # 2.0.5: zuerst nach /tmp laden – so funktionieren Fingerabdruck-Prüfung und der NSS-Befehl danach
+            "linux_deb": (f"curl -fsSLko /tmp/{pem} {base}/zertifikat/{pem} && "
+                          f"sudo cp /tmp/{pem} /usr/local/share/ca-certificates/{pem} && sudo update-ca-certificates"),
+            "linux_rpm": (f"curl -fsSLko /tmp/{pem} {base}/zertifikat/{pem} && "
+                          f"sudo cp /tmp/{pem} /etc/pki/ca-trust/source/anchors/{pem} && sudo update-ca-trust"),
+            "linux_suse": (f"curl -fsSLko /tmp/{pem} {base}/zertifikat/{pem} && "
+                           f"sudo cp /tmp/{pem} /etc/pki/trust/anchors/{pem} && sudo update-ca-certificates"),
+            # Chrome/Chromium und Firefox unter Linux haben einen eigenen Speicher (NSS) – braucht certutil aus libnss3-tools
+            "nss": (f"curl -fsSLko /tmp/{pem} {base}/zertifikat/{pem} && "
+                    f"certutil -d sql:$HOME/.pki/nssdb -A -t \"C,,\" -n LinPrint -i /tmp/{pem}"),
+            "nss_pkg": "sudo apt install libnss3-tools   (Fedora: nss-tools)",
             "verify": f"openssl x509 -noout -fingerprint -sha256 -in /tmp/{pem}"}
 
 
@@ -3361,7 +3393,7 @@ h1{font-size:22px}code,.fp{font:13px ui-monospace,monospace;background:#e8edf1;p
 <div class="box"><b>Firefox</b>: Einstellungen → Datenschutz &amp; Sicherheit → Zertifikate anzeigen → Zertifizierungsstellen → Importieren.</div>
 <div class="box"><b>macOS</b> (Terminal, Administrator):<br><code>{{mac}}</code><br><small>Oder: {{name_pem}} herunterladen, doppelklicken → Schlüsselbund „System“ → Zertifikat öffnen → „Immer vertrauen“.</small></div>
 <div class="box"><b>Linux</b> – Debian/Ubuntu:<br><code>{{linux_deb}}</code><br>Fedora/RHEL:<br><code>{{linux_rpm}}</code><br>openSUSE/SLES:<br><code>{{linux_suse}}</code><br>
-<small>Chrome und Firefox unter Linux haben einen eigenen Speicher: <code>{{nss}}</code><br>Vorher den Fingerabdruck vergleichen: <code>{{verify}}</code></small></div>
+<small>Chrome und Firefox unter Linux haben einen eigenen Speicher: <code>{{nss}}</code> (braucht <code>libnss3-tools</code>)<br>Vorher den Fingerabdruck vergleichen: <code>{{verify}}</code></small></div>
 <p><small>{{note}}</small></p></body></html>"""
 
 
@@ -4212,7 +4244,7 @@ CLOCK = {"drift": None, "source": "", "warned": False}
 
 
 def clock_from_http(date_hdr):
-    """Uhrzeit-Prüfung nebenbei: Datum der GitHub-Antwort mit der Uhr des Pi vergleichen."""
+    """Uhrzeit-Prüfung nebenbei: Datum der GitHub-Antwort mit der Uhr des Geräts vergleichen."""
     if not date_hdr:
         return
     try:
@@ -4923,9 +4955,18 @@ class Discovery:
         self.state = {"running": False, "progress": 0, "total": 0, "results": [], "error": "",
                       "started": None, "finished": None, "networks": []}
 
-    def snapshot(self):
+    def snapshot(self, cfg=None):
         with self.lock:
-            return json.loads(json.dumps(self.state))
+            snap = json.loads(json.dumps(self.state))
+        if cfg is not None and snap.get("results"):
+            # 2.0.5: Ergebnisse stammen evtl. von vor dem Hinzufügen → „eingerichtet“ bei jeder Abfrage neu bestimmen
+            conf_ips, conf_uris = _configured_index(cfg)
+            for e in snap["results"]:
+                conf = conf_ips.get(e.get("ip")) if e.get("ip") else ""
+                if not conf and e.get("device"):
+                    conf = conf_uris.get("usbdev:" + e.get("usb_id", "")) or conf_uris.get("usbdev:" + e["device"])
+                e["configured"] = conf or next((n for u, n in conf_uris.items() if u in (e.get("uris") or {}).values()), "")
+        return snap
 
     def start(self, cfg, subnets=None, scan=True):
         with self.lock:
@@ -6429,7 +6470,7 @@ class WebHandler(BaseHandler):
             return self.send_json({"ok": True, "idle_left": session_idle_left(self.cfg, self.session_token()),
                                    "idle_minutes": idle_limit(self.cfg) // 60})
         if path == "/ui/api/discover":
-            return self.send_json(DISCOVERY.snapshot())
+            return self.send_json(DISCOVERY.snapshot(self.cfg))
         if path == "/ui/api/drivers":
             return self.send_json({"drivers": cups_drivers(q.get("q", ""))})
         if path == "/ui/api/doctor":
@@ -7173,7 +7214,10 @@ body{display:flex;flex-direction:column;min-height:100vh;align-items:center;just
 h1{margin:0;font-size:22px}h1 .brand b span{color:var(--acc)}.sub{color:var(--mute);font-size:13px;margin:4px 0 22px}
 label{display:block;font-size:12px;color:var(--mute);margin:0 0 4px}input{width:100%;margin-bottom:14px}
 button{width:100%;padding:10px}.err{background:var(--badbg);color:var(--bad);padding:8px 10px;border-radius:6px;font-size:13px}
-.note{background:var(--warnbg);color:var(--warnink);padding:8px 10px;border-radius:6px;font-size:13px}.note.warn{background:var(--soft);color:var(--mute)}
+.note{background:var(--accbg);color:var(--ink);border-left:3px solid var(--acc);padding:8px 10px;border-radius:6px;font-size:13px}.note.warn{background:var(--soft);color:var(--mute)}
+input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 1000px var(--card) inset!important;-webkit-text-fill-color:var(--ink)!important;caret-color:var(--ink);transition:background-color 9999s}
+input:autofill{background:var(--card)!important;color:var(--ink)!important}
+input:focus{border-color:var(--acc)}
 .foot{margin-top:18px;font-size:11px;color:var(--mute);text-align:center}
 .langs{margin-top:10px;font-size:12px;text-align:center;color:var(--mute)}.langs a{color:var(--mute);text-decoration:none;padding:2px 4px}
 .langs a.on{color:var(--acc);font-weight:700}
@@ -7523,6 +7567,11 @@ body.simple.dbgmode #b-dbg:not([style*="none"]),body.simple.dbgmode #b-con:not([
 .cf label.typeconf{display:flex;flex-direction:column;gap:8px;margin-top:14px;padding:12px;border:1px solid var(--bad);border-radius:10px;background:var(--badbg);color:var(--ink);font-weight:600;font-size:13.5px}
 .cf label.typeconf input{width:100%;font:15px ui-monospace,Menlo,monospace;padding:8px 10px;border:2px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
 .cf label.typeconf input:focus{border-color:var(--bad);outline:none}
+/* ---- 2.0.5 ---- */
+.chip.upd{background:var(--acc);color:#0d1f1d;font-weight:600}
+input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 1000px var(--card) inset!important;-webkit-text-fill-color:var(--ink)!important;caret-color:var(--ink);transition:background-color 9999s}
+input:autofill{background:var(--card)!important;color:var(--ink)!important}
+input:focus{border-color:var(--acc)}
 </style></head><body>
 <header><h1>{{brand}}</h1><span class="chip" id="svc-chip">…</span><span class="chip q" id="q-chip" style="display:none"></span>
  <button class="chip upd" id="upd-chip" style="display:none" onclick="openUpdate()"></button>
@@ -7625,11 +7674,6 @@ body.simple.dbgmode #b-dbg:not([style*="none"]),body.simple.dbgmode #b-con:not([
    <div><button onclick="rmmSave()">Speichern …</button></div></section>
   <section class="card" id="sec-card"><h2>Sicherheit &amp; Druckverhalten</h2>
    <div class="form" style="padding:0;max-height:none">
-    <div class="inl"><label>Druck-API nur für diese PCs/Netze (leer = alle)<input id="sec-allow" placeholder="z.B. 192.168.1.0/24, empfang-pc"></label>
-     <button onclick="saveAllow()">Speichern</button></div>
-    <p class="hint" id="sec-allow-hint"></p>
-    <div class="fx"><div class="tx"><b>Nur HTTPS</b><span>HTTP-Ports schliessen – Portale müssen https:// verwenden</span></div>
-     <button class="sw" id="sec-https" role="switch" onclick="httpsOnly()"><span class="lb">Aus</span><span class="tr"></span></button></div>
     <div class="fx"><div class="tx"><b>Zebra-Status vor jedem Druck prüfen</b><span>Papier leer, Deckel offen … im Auftrag vermerken</span></div>
      <button class="sw" id="sec-check" role="switch" onclick='swAsk("sec-check","Zebra-Status vor jedem Druck prüfen",S.status_check,v=>api("/ui/api/security",{status_check:v}))'><span class="lb">Aus</span><span class="tr"></span></button></div>
     <div class="fx"><div class="tx"><b>Aufträge bei Papier leer / Deckel offen zurückhalten</b><span>in LinPrint (umleitbar) statt im Drucker warten lassen</span></div>
@@ -7641,9 +7685,9 @@ body.simple.dbgmode #b-dbg:not([style*="none"]),body.simple.dbgmode #b-con:not([
    <p class="hint">Meldung an den IT-Support, wenn ein Drucker länger gestört ist, Aufträge verworfen wurden oder das Gerät neu gestartet hat. Ohne Patientendaten.</p>
    <div class="form" style="padding:0;max-height:none;margin-top:8px">
     <label>Webhook (Teams, Slack, Discord, ntfy …)<input id="al-webhook_url" placeholder="https://ntfy.sh/meine-praxis-drucker"></label>
-    <div class="two"><label>E-Mail an<input id="al-email_to" placeholder="support@example.ch"></label><label>Absender<input id="al-email_from"></label></div>
+    <div class="two"><label>E-Mail an<input id="al-email_to" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="support@example.ch"></label><label>Absender<input id="al-email_from" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label></div>
     <div class="two"><label>SMTP-Server<input id="al-smtp_host"></label><label>Port<input id="al-smtp_port" type="number"></label></div>
-    <div class="two"><label>SMTP-Benutzer<input id="al-smtp_user" autocomplete="off"></label><label>SMTP-Passwort<input id="al-smtp_password" type="password" autocomplete="new-password"></label></div>
+    <div class="two"><label>SMTP-Benutzer<input id="al-smtp_user" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label><label>SMTP-Passwort<input id="al-smtp_password" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label></div>
     <div class="two"><label>Melden nach (Minuten)<input id="al-after_minutes" type="number" min="1"></label>
      <label style="flex-direction:row;align-items:center;gap:8px;margin-top:18px"><input type="checkbox" id="al-on_start" style="width:auto"> Meldung bei Neustart</label></div>
     <div><button class="pri" onclick="alertSave()">Speichern</button></div><div id="al-last"></div>
@@ -7652,11 +7696,11 @@ body.simple.dbgmode #b-dbg:not([style*="none"]),body.simple.dbgmode #b-con:not([
  <div class="grid2 adv">
   <section class="card" id="bk-card"><h2>Sicherung</h2>
    <p class="hint">Einstellungen, Drucker, Arbeitsplätze, Statistik und HTTPS-Zertifikat als eine Datei – für Hardwaretausch oder ein neues Gerät. Druckinhalte sind nie enthalten.</p>
-   <div class="row" style="margin-top:10px"><label>Passwort (optional, verschlüsselt die Datei)<input id="bk-pw" type="password" autocomplete="new-password"></label>
+   <div class="row" style="margin-top:10px"><label>Passwort (optional, verschlüsselt die Datei)<input id="bk-pw" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label>
     <button class="pri" onclick="backup()">Sicherung herunterladen</button></div>
    <h4 style="margin-top:14px">Wiederherstellen</h4>
    <div class="row"><label>Sicherungsdatei<input id="rs-file" type="file" accept=".gz,.enc,.tar.gz"></label>
-    <label>Passwort<input id="rs-pw" type="password" autocomplete="off"></label><button class="del" onclick="restore()">Wiederherstellen</button></div></section>
+    <label>Passwort<input id="rs-pw" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label><button class="del" onclick="restore()">Wiederherstellen</button></div></section>
   <section class="card" id="upd-card"><h2>Update<span class="sp"></span><button onclick="checkUpdate()">Jetzt prüfen</button></h2><div id="upd"></div></section>
  </div>
  <section class="card adv" id="tk-card"><h2>Support-Ticket</h2>
@@ -7677,7 +7721,7 @@ body.simple.dbgmode #b-dbg:not([style*="none"]),body.simple.dbgmode #b-con:not([
     <label>Ansprechperson<input id="px-contact" maxlength="120" placeholder="z.B. Frau Muster (MPA)"></label></div>
    <label>Adresse<textarea id="px-address" rows="2" maxlength="300" placeholder="Strasse Nr., PLZ Ort"></textarea></label>
    <div class="two"><label>Telefon<input id="px-phone" maxlength="120" inputmode="tel" placeholder="044 123 45 67"></label>
-    <label>E-Mail<input id="px-email" maxlength="120" type="email" placeholder="info@praxis.ch"></label></div>
+    <label>E-Mail<input id="px-email" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" maxlength="120" type="email" placeholder="info@praxis.ch"></label></div>
    <div class="two"><label>Kunden-/Vertragsnummer beim IT-Support<input id="px-customer_no" maxlength="120"></label>
     <label>GLPI-Entität / Standort<span class="pair"><input id="px-glpi_entity" maxlength="120" placeholder="Entität"><input id="px-glpi_location" maxlength="120" placeholder="Standort"></span></label></div>
    <label>Externer IT-Dienstleister der Praxis (nur zur Info)<input id="px-external_it" maxlength="120" placeholder="z.B. Muster Informatik AG, 044 123 45 67"><span class="small">Für PCs, Netzwerk und Internet der Praxis. LinPrint-Support, Fernwartung und Info verweisen immer auf Ihr IT-Büro (Statusseite → Support).</span></label>
@@ -8018,9 +8062,9 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
   ["Zeit","Typ","Drucker","Quelle","Status","Info"]):`<p class="empty">Noch keine Aufträge.</p>`;
  const lbl=[...S.raw,...S.system].map(p=>p.name),pv=$("pv-printer"),cur=pv.value||S.defaults.label;
  pv.innerHTML=lbl.map(n=>`<option ${n===cur?"selected":""}>${esc(n)}</option>`).join("");
- if(document.activeElement!==$("sec-allow"))$("sec-allow").value=S.api_allow||"";
- $("sec-allow-hint").innerHTML=S.api_allow?`Andere Geräte erhalten „403“. Die Weboberfläche ist davon nicht betroffen.`:`Derzeit darf jedes Gerät im Netz drucken.${S.api_key?" (API-Token aktiv)":""} Empfohlen: Praxisnetz eintragen, z.B. <code>${esc((S.subnets[0]||"192.168.1.0/24"))}</code>.`;
- swSet("sec-https",S.net.http_enabled!=="true");swSet("sec-check",!!S.status_check);swSet("sec-hold",!!S.hold_on_problem);
+ /* 2.0.5: „Nur HTTPS“ und „Druck-API nur für das Praxisnetz“ stehen nur noch im Sicherheitscheck (kein doppelter Eintrag) */
+ if($("sec-allow-hint"))$("sec-allow-hint").innerHTML=S.api_allow?`Andere Geräte erhalten „403“. Die Weboberfläche ist davon nicht betroffen.`:`Derzeit darf jedes Gerät im Netz drucken.${S.api_key?" (API-Token aktiv)":""} Empfohlen: Praxisnetz eintragen, z.B. <code>${esc((S.subnets[0]||"192.168.1.0/24"))}</code>.`;
+ if($("sec-https"))swSet("sec-https",S.net.http_enabled!=="true");swSet("sec-check",!!S.status_check);swSet("sec-hold",!!S.hold_on_problem);
  if(document.activeElement!==$("sec-rp"))$("sec-rp").value=S.reprint_minutes;
  for(const k of ["webhook_url","email_to","email_from","smtp_host","smtp_port","smtp_user","after_minutes"]){const e=$("al-"+k);if(document.activeElement!==e&&!e.dataset.dirty)e.value=S.alerts[k]||""}
  $("al-on_start").checked=S.alerts.on_start==="true";$("al-smtp_password").placeholder=S.alerts.smtp_password_set?"(gespeichert – leer lassen)":"";
@@ -8127,7 +8171,7 @@ function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Eti
  const b=S.branding||{};$("st-link").style.display=b.status_page?"":"none";
  if(S.raw.length===1&&S.single){$("sum").innerHTML="";renderSingle();return renderRecent()}
  if(!S.raw.length&&!S.system.length){$("sum").innerHTML="";$("simple").innerHTML=`<div class="one"><div class="hero"><div class="lamp bad"></div><div class="tx"><div class="big bad">Noch kein Drucker</div>
-  <p class="hint">Zebra-Drucker einschalten und mit dem Netzwerk oder per USB mit dem Pi verbinden, dann suchen.</p></div></div>
+  <p class="hint">${esc(T(S.pi?"Zebra-Drucker einschalten und mit dem Netzwerk oder per USB mit dem Pi verbinden, dann suchen.":"Zebra-Drucker einschalten und mit dem Netzwerk oder per USB mit diesem Gerät verbinden, dann suchen."))}</p></div></div>
   <div class="bigbtns"><button class="pri" onclick="simpleSearch()">Drucker suchen</button><button onclick="openAdd({suggest:'raw'})">Manuell hinzufügen</button></div></div>`;return renderRecent()}
  const all=sortPs([...S.raw,...S.system].map(p=>({...p,kind:kindOf(p)}))),id=x=>x,sv=S.service.active;
  $("sum").innerHTML=sumHTML(all,S.queue.length,S.today,id,`<span>Dienst <b>${sv==="active"||sv==="unbekannt"?"aktiv":esc(sv)}</b></span>`);
@@ -8243,6 +8287,10 @@ async function printFile(){const f=$("pv-file").files[0];if(!f)return toast("Bit
 // ---- Sicherheit ----
 const secSave=b=>act(async()=>{const r=await api("/ui/api/security",b);if(r.restart)waitRestart()},"Gespeichert");
 const saveAllow=async()=>{const v=$("sec-allow").value.trim();if(await cfChange("Druck-API",[["Druck-API nur für",S.api_allow||"alle",v||"alle"]],v?"":"Jedes Gerät im Netz darf dann drucken."))secSave({api_allow:v})};
+function allowDlg(){const d=cfOpen(`<h3>${esc(T("Druck-API nur für das Praxisnetz"))}</h3><div class="bd"><label>${esc(T("Druck-API nur für diese PCs/Netze (leer = alle)"))}<input id="sec-allow" autocomplete="off" placeholder="z.B. 192.168.1.0/24, empfang-pc" style="display:block;width:100%;margin-top:6px"></label><p class="hint" id="sec-allow-hint"></p></div>
+ <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="pri" id="allow-ok">${esc(T("Speichern"))}</button></div>`);
+ $("sec-allow").value=S.api_allow||"";$("sec-allow-hint").innerHTML=S.api_allow?esc(T("Andere Geräte erhalten „403“. Die Weboberfläche ist davon nicht betroffen.")):`${esc(T("Derzeit darf jedes Gerät im Netz drucken."))} ${esc(T("Empfohlen: Praxisnetz eintragen, z.B."))} <code>${esc(S.subnets[0]||"192.168.1.0/24")}</code>`;
+ $("allow-ok").onclick=()=>{d.close();saveAllow()};setTimeout(()=>$("sec-allow").focus(),40)}
 function httpsOnly(){const cb={checked:S.net.http_enabled==="true"};const n=S.net;const msg=cb.checked?`HTTP-Ports ${n.api_port_http} und ${n.web_port_http} werden geschlossen.\n\nWICHTIG: Wenn das Befundportal heute http://…:${n.api_port_http} verwendet, muss die Adresse vorher auf https://…:${n.api_port_https} umgestellt werden – sonst wird nicht mehr gedruckt.\n\nDer Dienst startet kurz neu. Fortfahren?`:"HTTP-Ports wieder öffnen? Der Dienst startet kurz neu.";
  cfAsk(cb.checked?"Nur HTTPS":"HTTP wieder öffnen",msg,"Übernehmen",cb.checked).then(o=>{if(o)secSave({https_only:cb.checked})})}
 /* Neustart von LinPrint bzw. des Geräts – rotes Fenster mit allem, was dabei verloren geht */
@@ -8260,8 +8308,9 @@ async function loadSec(){try{SEC=await api("/ui/api/security/check");secRender()
 function secRender(){if(!SEC||!$("sc"))return;swSet("sc-hard",SEC.hardened);const sy={ok:'<span class="st ok">✓</span>',warn:'<span class="st warn">!</span>',info:'<span class="st" style="color:var(--acc)">i</span>'};
  const n=SEC.checks.filter(c=>c.level==="ok").length;
  const fixBtn=c=>c.fix==="dhcp_ack"?`<button onclick="dhcpAck()">${esc(T("Ist reserviert – nicht mehr anzeigen"))}</button>`:c.fix==="cert:ca"&&SEC.cert.mode!=="ca"?`<button onclick="pgShow('ca-card',true)">${esc(T("Einrichten…"))}</button>`:
-  c.fix==="lna"?`<button onclick="pgShow('ca-card',true)">${esc(T("Anleitung"))}</button>`:c.fix.startsWith("feature:")?`<button onclick="pgShow('fx-card',true)">${esc(T("Funktionen"))}</button>`:c.fix.startsWith("security:")?`<button onclick="pgShow('sec-card',true)">${esc(T("Ändern"))}</button>`:"";
- $("sc").innerHTML=`<p class="small">${esc(T("{0} von {1} Punkten sicher eingestellt").replace("{0}",n).replace("{1}",SEC.checks.length))}</p>`+table(SEC.checks,c=>`<tr><td style="width:26px">${sy[c.level]}</td><td><b>${esc(T(c.title))}</b><div class="small">${esc(c.detail)}</div></td><td class="act">${c.level==="ok"?"":fixBtn(c)}</td></tr>`,["","Punkt"])}
+  c.fix==="lna"?`<button onclick="pgShow('ca-card',true)">${esc(T("Anleitung"))}</button>`:c.fix.startsWith("feature:")?`<button onclick="pgShow('fx-card',true)">${esc(T("Funktionen"))}</button>`:c.fix==="security:api_allow"?`<button onclick="allowDlg()">${esc(T("Einstellen…"))}</button>`:c.fix.startsWith("security:")?`<button onclick="pgShow('sec-card',true)">${esc(T("Ändern"))}</button>`:"";
+ $("sc").innerHTML=`<p class="small">${esc(T("{0} von {1} Punkten sicher eingestellt").replace("{0}",n).replace("{1}",SEC.checks.length))}</p>`+table(SEC.checks,c=>`<tr><td style="width:26px">${sy[c.level]}</td><td><b>${esc(T(c.title))}</b><div class="small">${esc(c.detail)}</div></td><td class="act">${c.key==="https"?`<button class="sw" id="sec-https" role="switch" onclick="httpsOnly()" title="${esc(T("HTTP-Ports schliessen – Portale müssen https:// verwenden"))}"><span class="lb">Aus</span><span class="tr"></span></button>`:c.key==="api_allow"?fixBtn(c):c.level==="ok"?"":fixBtn(c)}</td></tr>`,["","Punkt"]);
+ if($("sec-https"))swSet("sec-https",S.net.http_enabled!=="true")}
 function hardAsk(){const on=!SEC.hardened;const li=on?(SEC.plan.length?SEC.plan:[T("Alles ist schon sicher eingestellt.")]):[T("Die einzelnen Einstellungen bleiben, wie sie sind – nur die Web-Konsole ist wieder möglich.")];
  cfAsk(on?"Gehärteten Modus einschalten":"Gehärteten Modus ausschalten",`<div class="hint">${li.map(x=>"• "+esc(x)).join("<br>")}</div><p class="small">${esc(T("Der Dienst startet kurz neu."))}</p>`,"Bestätigen",on,true)
  .then(async o=>{if(!o)return;try{const r=await api("/ui/api/security/harden",{on});toast(T("Übernommen"));if(r.restart)waitRestart();else loadSec()}catch(e){toast(e.message,false)}})}
@@ -8272,7 +8321,7 @@ function caRender(){if(!SEC||!$("ca"))return;const c=SEC.cert,ca=c.mode==="ca",L
   esc(T("Zurzeit selbst signiertes Zertifikat: nach jeder Erneuerung müssen alle PCs neu importieren. Mit der eigenen Zertifizierungsstelle nur noch einmal."))+` <button class="pri" style="margin-left:6px" onclick="caAsk(true)">${esc(T("Eigene CA einrichten…"))}</button>`}</div>
  <div class="kv" style="grid-template-columns:170px 1fr">${row("Seite für die PCs",c.page,1)}${row("Datei",c.file,1)}${row("Fingerabdruck",c.fingerprint||"–")}
   ${row("Nur dieser Benutzer, ohne Admin (PowerShell)",c.ps_user,1)}${row("Alle Benutzer (Admin)",c.certutil,1)}${row("Per RMM (PowerShell)",c.rmm,1)}<span>GPO</span><span class="small">${esc(T(c.gpo))}</span>
-  ${c.mac?row("macOS (Terminal)",c.mac,1)+row("Linux Debian/Ubuntu",c.linux_deb,1)+row("Linux Fedora/RHEL",c.linux_rpm,1)+row("Linux openSUSE/SLES",c.linux_suse,1)+row("Chrome/Firefox unter Linux",c.nss,1)+row("Fingerabdruck prüfen",c.verify,1):""}</div>
+  ${c.mac?row("macOS (Terminal)",c.mac,1)+row("Linux Debian/Ubuntu",c.linux_deb,1)+row("Linux Fedora/RHEL",c.linux_rpm,1)+row("Linux openSUSE/SLES",c.linux_suse,1)+row("Chrome/Firefox unter Linux",c.nss,1)+`<span></span><span class="small">${esc(T("Braucht certutil: "))}<code>${esc(c.nss_pkg||"")}</code></span>`+row("Fingerabdruck prüfen",c.verify,1):""}</div>
  <div class="btns" style="margin-top:12px"><button onclick="window.open('/zertifikat','_blank','noopener')">${esc(T("Seite öffnen"))}</button>
   ${ca?`<button class="del" onclick="caAsk(false)">${esc(T("Zurück auf bisheriges Zertifikat…"))}</button>`:`<button class="pri" onclick="caAsk(true)">${esc(T("Auf eigene Zertifizierungsstelle umstellen…"))}</button>`}</div>
  <h3 class="sub" style="margin-top:18px">${esc(T("Browser: Zugriff aufs lokale Netzwerk"))}</h3>
@@ -8579,7 +8628,19 @@ function showVer(){const v=VREL.find(x=>x.tag===$("v-sel").value);if(!v)return;c
   +(v.notes?`<h4>Änderungen in ${esc(v.tag)}</h4><div class="notes">${mdLite(v.notes)}</div>`:"")}
 function installVer(){const v=$("v-sel").value;if(v)doUpdate(v)}
 const checkUpdate=()=>renderUpdate(true).then(load);
-function openUpdate(){$("upd").scrollIntoView({behavior:"smooth"});renderUpdate(false)}
+function openUpdate(){if(document.body.classList.contains("simple"))return updCheckDlg();pgShow("upd-card",true);renderUpdate(false)}
+/* 2.0.5: Update-Prüfung als Fenster – zeigt sofort „aktuell“, „Update verfügbar“ oder den Grund, warum nicht geprüft werden konnte */
+async function updCheckDlg(){const ch=T((S.update_channel||"stable")==="test"?"Test":"Stabil");
+ const d=cfOpen(`<h3>${esc(T("Updates"))}</h3><div class="bd" id="ucd"><p class="empty">${esc(T("prüfe GitHub…"))}</p></div><div class="ft" id="ucd-ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Schliessen"))}</button></div>`);
+ const u=await api("/ui/api/update?check=1").catch(x=>({error:x.message}));UPD=u;if(!d.open)return;
+ const when=u.checked?String(u.checked).replace("T"," ").slice(0,16):"";let h;
+ if(!u.repo)h=`<div class="alert warn">${esc(T("Updates sind aus – kein GitHub-Repository eingetragen."))}</div>`;
+ else if(u.error&&!u.latest)h=`<div class="alert bad">${esc(T("Update-Prüfung nicht möglich"))}: ${esc(u.error)}</div><p class="small">${esc(T("Internetverbindung des Geräts prüfen und später erneut versuchen."))}</p>`;
+ else if(u.available){h=`<div class="alert warn"><b>${esc(T("Update {0} verfügbar").replace("{0}",u.latest))}</b> · ${esc(T("installiert"))}: ${esc(u.current)}</div>`+
+  (u.notes?`<pre class="small" style="white-space:pre-wrap;max-height:200px;overflow:auto;margin:10px 0 0">${esc(String(u.notes).slice(0,900))}</pre>`:"");
+  $("ucd-ft").insertAdjacentHTML("beforeend",`<button class="pri" onclick="$('cf-dlg').close();doUpdate()">${esc(T("Installieren …"))}</button>`)}
+ else h=`<div class="alert ok"><b>${esc(T("LinPrint {0} ist aktuell").replace("{0}",u.current))}</b></div>`;
+ $("ucd").innerHTML=h+`<p class="small" style="margin-top:10px">${esc(T("Kanal"))}: ${esc(ch)}${when?" · "+esc(T("geprüft"))+" "+esc(when):""}</p>`}
 async function doUpdate(ver){const down=ver&&$("v-info")&&$("v-info").querySelector(".warn");
  const to=ver||(UPD&&UPD.latest)||"",rk=(UPD&&UPD.risk)||{};
  const li=[T("Vorher wird automatisch gesichert (Einstellungen + Programm, die letzten 3 bleiben)."),T("Der Druckdienst ist einige Sekunden nicht erreichbar."),
@@ -9004,16 +9065,28 @@ async function conOpen(pw){$("con-err").textContent="";try{await api("/ui/api/co
   $("con-err").textContent=wrong?T("Passwort falsch"):T(e.message);$("con-pw").select()}}
 async function conExit(){if(CON.job)await conCancel();try{await api("/ui/api/console/exit",{})}catch(e){}CON.ok=false;CON.open=false;CON.hist=[];
  $("con").classList.remove("open","max","min");$("b-con").classList.remove("on");$("con-out").innerHTML="";toast(T("LinPrint-Konsole beendet"))}
-async function conRun(line){const t=line.trim();conOut(conPrompt()+esc(line)+"\n");if(!t)return;CON.hist.push(t);CON.hi=CON.hist.length;
+/* 2.0.5: mehrere Befehle auf einmal – getrennt durch „;“, Zeilenumbruch oder ein weiteres „linprint …“; nacheinander ausgeführt.
+   Nur LinPrint-Befehle: &&, ||, | und > werden abgelehnt (keine Linux-Shell). */
+function conSplit(s){const out=[];let cur="",q="";for(let i=0;i<s.length;i++){const c=s[i];
+  if(q){cur+=c;if(c===q)q="";continue}if(c==="'"||c==='"'){q=c;cur+=c;continue}
+  if(c===";"||c==="\n"||c==="\r"){out.push(cur);cur="";continue}
+  if(cur.trim()&&/\s$/.test(cur)&&/^(sudo\s+)?linprint\s/i.test(s.slice(i))){out.push(cur);cur=""}
+  cur+=c}out.push(cur);return out.map(x=>x.trim()).filter(Boolean)}
+function conBad(s){let q="";for(const c of s){if(q){if(c===q)q="";continue}if(c==="'"||c==='"'){q=c;continue}if("|&><`$".includes(c))return c}return ""}
+async function conRun(line){const parts=conSplit(line);
+ if(parts.length>1&&!CON.job){const b=parts.map(conBad).find(Boolean);if(b){conOut(conPrompt()+esc(line)+"\n"+`<span style="color:#ff7b72">✗ ${esc(T("„{0}“ ist in der Web-Konsole nicht erlaubt – nur LinPrint-Befehle, getrennt mit „;“.").replace("{0}",b))}</span>\n`);return}
+  CON.q=parts.slice(1);line=parts[0]}
+ const t=line.trim();conOut(conPrompt()+esc(line)+"\n");if(!t)return conNext();CON.hist.push(t);CON.hi=CON.hist.length;
  const tl=t.toLowerCase();if(tl==="exit"||tl==="quit")return conExit();if(tl==="clear"){$("con-out").innerHTML="";conBanner().catch(()=>{});return}
  if(tl==="banner"){try{const b=await api("/ui/api/console/banner");conOut(`<div class="logo">${ansi(b.wide.join("\n"))}</div>\n`)}catch(e){}return}
  try{const r=await api("/ui/api/console/run",{cmd:t});if(!r.job)return;CON.job=r.job;CON.pos=0;CON.raw="";
-  CON.el=document.createElement("span");$("con-out").appendChild(CON.el);conPoll()}catch(e){conOut(`<span style="color:#ff7b72">✗ ${esc(e.message)}</span>\n`);if(/abgelaufen|nicht geöffnet/.test(e.message)){CON.ok=false;conAuth()}}}
+  CON.el=document.createElement("span");$("con-out").appendChild(CON.el);conPoll()}catch(e){CON.q=[];conOut(`<span style="color:#ff7b72">✗ ${esc(e.message)}</span>\n`);if(/abgelaufen|nicht geöffnet/.test(e.message)){CON.ok=false;conAuth()}}}
+function conNext(){if(CON.q&&CON.q.length&&!CON.job)setTimeout(()=>conRun(CON.q.shift()),150)}
 async function conPoll(){if(!CON.job)return;try{const r=await api(`/ui/api/console/poll?job=${CON.job}&pos=${CON.pos}`);
   CON.err=0;if(r.out){const o=$("con-out"),stick=!CON.pos||o.scrollHeight-o.scrollTop-o.clientHeight<120;   /* 2.0.4: Abstand VOR dem Einfügen messen – sonst bleibt die Ansicht bei langen Ausgaben oben stehen */
    CON.raw+=r.out;CON.pos=r.pos;CON.el.insertAdjacentHTML("beforeend",ansi(r.out));if(stick)o.scrollTop=o.scrollHeight}
   if(r.done){const o=$("con-out");if(o.scrollHeight-o.scrollTop-o.clientHeight<200)requestAnimationFrame(()=>{o.scrollTop=o.scrollHeight})}
-  if(r.done){if(CON.raw&&!CON.raw.endsWith("\n"))conOut("\n");CON.job=null;$("con-p").innerHTML=conPrompt();return}
+  if(r.done){if(CON.raw&&!CON.raw.endsWith("\n"))conOut("\n");CON.job=null;$("con-p").innerHTML=conPrompt();conNext();return}
   $("con-p").innerHTML="";CON.timer=setTimeout(conPoll,300)}catch(e){CON.err=(CON.err||0)+1;   /* kurze Netz-Aussetzer (z.B. beim Seitenwechsel) nicht als Abbruch werten */
   if(CON.err<6&&!/abgelaufen|nicht geöffnet|unbekannt/i.test(e.message)){CON.timer=setTimeout(conPoll,600*CON.err);return}
   CON.job=null;CON.err=0;conOut(`<span style="color:#ff7b72">✗ ${esc(e.message)}</span>\n`);$("con-p").innerHTML=conPrompt()}}
@@ -9021,6 +9094,8 @@ async function conCancel(){if(!CON.job)return;clearTimeout(CON.timer);const j=CO
 function conComplete(inp){const v=inp.value,parts=v.split(/\s+/);let opts;
  if(parts.length<=1)opts=CMDS.filter(c=>c.startsWith(parts[0]));else opts=(SUBS[parts[0]]||[]).filter(c=>c.startsWith(parts[parts.length-1]));
  if(opts.length===1){parts[parts.length-1]=opts[0];inp.value=parts.join(" ")+" "}else if(opts.length>1){conOut(conPrompt()+esc(v)+"\n  "+opts.map(esc).join("  ")+"\n")}}
+$("con-in").addEventListener("paste",e=>{const t=(e.clipboardData||window.clipboardData).getData("text");   /* 2.0.5: mehrere Zeilen einfügen → mit „;“ verbinden */
+ if(/[\r\n]/.test(t)){e.preventDefault();const i=e.target;i.value=(i.value+(i.value.trim()?"; ":"")+t.split(/[\r\n]+/).map(x=>x.trim()).filter(Boolean).join("; ")).trim()}});
 $("con-in").addEventListener("keydown",e=>{const i=e.target;
  if(e.key==="Enter"){e.preventDefault();const v=i.value;i.value="";if(CON.job){conOut(esc(v)+"\n");api("/ui/api/console/input",{job:CON.job,text:v}).catch(()=>{});return}conRun(v);return}
  if(e.key==="c"&&e.ctrlKey){e.preventDefault();if(CON.job)conCancel();else{conOut(conPrompt()+esc(i.value)+"^C\n");i.value=""}return}
@@ -9723,6 +9798,7 @@ def serve(cfg, debug=False):
         srv.ssl_ctx, srv.allow_plain = ctx, plain
         servers.append(srv)
         threading.Thread(target=srv.serve_forever, name=f"{name}:{port}", daemon=True).start()
+        RUNNING_PORTS.setdefault(name, []).append(port)
         log.info("%s läuft auf Port %d (%s)", name, port,
                  "HTTP + HTTPS" if ctx and plain else ("HTTPS" if ctx else "HTTP"))
 
@@ -10225,6 +10301,10 @@ def cmd_sdcard(cfg, args):
     label = {"sd": "SD-Karte", "ssd": "SSD/Festplatte"}.get(kind, "unbekannt")
     if args.action == "status":
         on = cfg.getbool("system", "sd_protect")
+        if not is_raspberry_pi() and kind != "sd":   # 2.0.5: VM/Server – Schutz ergibt dort keinen Sinn
+            print(f"Datenträger:        {label}")
+            print("SD-Karten-Schutz:   nicht nötig (kein Raspberry Pi mit SD-Karte)")
+            return
         print(f"Datenträger:        {label}")
         print(f"SD-Karten-Schutz:   {'an' if on else 'aus'}")
         print(f"Logs:               {cfg.log_dir}" + ("  (Arbeitsspeicher, nach Neustart leer)" if on else ""))
@@ -10235,7 +10315,7 @@ def cmd_sdcard(cfg, args):
     need_root(f"sdcard {args.action}")
     on = args.action == "on"
     if on and kind == "ssd" and not args.force:
-        print("Der Pi startet von einer SSD/Festplatte – der Schutz ist dort nicht nötig.")
+        print(("Der Pi" if is_raspberry_pi() else "Dieses Gerät") + " startet von einer SSD/Festplatte – der Schutz ist dort nicht nötig.")
         print("Trotzdem einschalten:  sudo linprint sdcard on --force")
         return
     cfg.set("system", "sd_protect", "true" if on else "false")
@@ -12430,7 +12510,7 @@ def cmd_net(cfg, args):
         if bd and is_root() and not os.path.exists(os.path.join(bd, "linprint-netz.txt")):
             with open(os.path.join(bd, "linprint-netz.txt"), "w", encoding="utf-8", newline="\r\n") as f:
                 f.write(NETZ_TEMPLATE)
-            ok(f"Vorlage abgelegt: {bd}/linprint-netz.txt (am PC als Laufwerk „bootfs“ sichtbar)")
+            ok(f"Vorlage abgelegt: {bd}/linprint-netz.txt" + (" (am PC als Laufwerk „bootfs“ sichtbar)" if is_raspberry_pi() else ""))
         else:
             print(NETZ_TEMPLATE)
         return
@@ -12472,7 +12552,7 @@ def cmd_net(cfg, args):
     backend = net_backend()
     if backend not in ("networkmanager", "dhcpcd"):
         raise SystemExit(f"Netzwerkverwaltung „{backend or 'unbekannt'}“ wird für Änderungen nicht unterstützt "
-                         "(nur NetworkManager – Standard ab Raspberry Pi OS Bookworm/Debian Desktop – und dhcpcd).\n"
+                         "(nur NetworkManager und dhcpcd).\n"
                          "Bitte manuell ändern, z.B. /etc/network/interfaces oder /etc/systemd/network/.")
     cur_ip = next((f"{x['ip']}/{x['prefix']}" for e in net_interfaces() if e["name"] == iface
                    for x in e["addrs"] if x["family"] == "inet"), "–")
@@ -13249,7 +13329,7 @@ def cmd_cert(cfg, args, quiet=False):
     sys_copy = "/usr/local/share/ca-certificates/linprint.crt"
     if os.path.exists(sys_copy):
         (ok if _read(sys_copy).strip() == _read(cfg.cert_file).strip() else warn)(
-            "Im System-Trust-Store des Pi eingetragen" if _read(sys_copy).strip() == _read(cfg.cert_file).strip()
+            "Im System-Trust-Store des Geräts eingetragen" if _read(sys_copy).strip() == _read(cfg.cert_file).strip()
             else "System-Trust-Store enthält ein ALTES LinPrint-Zertifikat – sudo linprint cert trust")
     served = _served_fingerprint(cfg)
     if served:
@@ -13397,7 +13477,7 @@ def check_url(url, timeout=6):
             issuer = dict(x[0] for x in cert.get("issuer", ())).get("organizationName", "?")
             out.append(("ok" if days > 14 else "warn", "Zertifikat", f"gültig, {ver}, Aussteller {issuer}, noch {days} Tage"))
         except ssl.SSLCertVerificationError as e:
-            hint = " – evtl. SSL-Inspektion der Firewall (deren Zertifikat fehlt auf dem Pi)" if "self" in str(e) or "issuer" in str(e) else ""
+            hint = " – evtl. SSL-Inspektion der Firewall (deren Zertifikat fehlt auf diesem Gerät)" if "self" in str(e) or "issuer" in str(e) else ""
             out.append(("error", "Zertifikat", f"{e.verify_message}{hint}"))
             ctx = ssl._create_unverified_context()
         except (ssl.SSLError, OSError) as e:
@@ -13659,7 +13739,7 @@ CMD_HELP = {
              "portal = DNS, Verbindung, Zertifikat und HTTP eines Online-Portals (diagnose.targets); all = alles.",
              "  linprint test print Empfang\n  linprint test --printer Empfang --type zpl\n  linprint test --printer Empfang --file etikett.pdf\n"
              "  linprint test api\n  linprint test net\n  linprint test portal https://portal.example.ch\n  linprint test all"),
-    "cert": ("HTTPS-Zertifikat: Gültigkeit, enthaltene Adressen, Fingerabdruck, ob Pi und Dienst es verwenden und welche "
+    "cert": ("HTTPS-Zertifikat: Gültigkeit, enthaltene Adressen, Fingerabdruck, ob Gerät und Dienst es verwenden und welche "
              "Browser/PCs ihm vertrauen (✓ vertraut, ! Warnung weggeklickt, ✗ abgelehnt – seit Dienststart). "
              "Download für die PCs: http://PI:33600/linprint.crt",
              "  linprint cert\n  linprint cert clients\n  sudo linprint cert renew\n"
