@@ -278,6 +278,7 @@ DEFAULTS = {
         "dhcp_ack": "false",
     },
     "features": {"discovery_background": "true", "pc_capture": "true", "debug_mode": "false"},
+    "debug": {"report_email": "", "dev_email": "", "send_dev": "false", "browser_log": "false"},
     "cups": {"enabled": "false"},
     "ticket": {"email": ""},
     "rmm": {"ninjaone": "false", "action1": "false", "checkmk": "false", "kuma": "false", "kuma_push_url": "",
@@ -331,11 +332,17 @@ CONFIG_DOCS = {
     "general.status_actions": ("Auf der Statusseite Testetikett und „Fortsetzen“ erlauben (true/false)", "bool", False),
     "general.cli_banner": ("Schriftzug und Status bei jedem linprint-Befehl anzeigen (true/false)", "bool", False),
     "system.sd_protect": ("SD-Karte schonen: Logs im Arbeitsspeicher, Statistik seltener speichern (sudo linprint sdcard on|off)", "bool", True),
+    "debug.report_email": ("Debugging: Empfänger für „Senden …“ (leer = Support-E-Mail aus „Betreut von“)", "str", False),
+    "debug.dev_email": ("Debugging: Adresse des Entwicklers (erscheint unter „Über LinPrint“ und als Option beim Einschalten)", "str", False),
+    "debug.send_dev": ("Debugging: Senden an den Entwickler erlauben (true/false, aus beim Beenden des Debugging-Modus)", "bool", False),
+    "debug.browser_log": ("Debugging: Browser-Fehler der Weboberfläche mitschreiben (true/false)", "bool", False),
     "printers.portal_image": ("Etiketten vom Befundportal als Bild drucken statt der mitgeschickten ZPL (true/false)", "bool", False),
     "printers.status_check": ("Zebra-Status vor jedem Druck prüfen und im Auftrag vermerken (Papier leer, Deckel offen …)", "bool", False),
     "queue.hold_on_problem": ("Bei Papier leer/Deckel offen/Pause den Auftrag in LinPrint zurückhalten statt an den Drucker senden", "bool", False),
     "jobs.reprint_minutes": ("Druckinhalte so viele Minuten im Arbeitsspeicher halten für „Erneut drucken“ (0 = aus, max. 120)", "int", False),
-    "security.api_allow": ("Druck-API nur für diese PCs/Netze, z.B. 192.168.1.0/24, empfang-pc (leer = alle)", "str", False),
+    "security.api_allow": ("Druck-API nur für diese PCs/Netze, z.B. 192.168.1.0/24, empfang-pc (leer = alle). Pro Login im "
+                           "Befundportal lässt sich nur eine Druckdienst-Adresse eintragen – sinnvoll vor allem, wenn die Praxis "
+                           "mehrere Logins (Zugangsdaten) im Befundportal hat", "str", False),
     "alerts.webhook_url": ("Benachrichtigung per Webhook (Teams, Slack, Discord, ntfy …)", "str", False),
     "alerts.email_to": ("Benachrichtigung per E-Mail an (mehrere mit Komma)", "str", False),
     "alerts.email_from": ("Absender der E-Mails", "str", False),
@@ -531,6 +538,28 @@ class Config:
                 json.dump(printers, f, indent=2, ensure_ascii=False)
             os.replace(tmp, self.printer_conf)
             own(self.printer_conf)
+
+
+def log_lines(cfg, limit=None):
+    """2.0.5: Systemlog über alle Tage in zeitlicher Reihenfolge (älteste oben, neueste unten).
+    Rotierte Dateien heissen linprint.log.JJJJ-MM-TT; Folgezeilen ohne Zeitstempel bleiben bei ihrer Meldung."""
+    files = sorted(glob.glob(cfg.log_file + ".*")) + [cfg.log_file]
+    entries, seq = [], 0
+    for f in files:
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    ln = ln.rstrip("\n")
+                    if re.match(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", ln) or not entries:
+                        entries.append([ln[:23], seq, [ln]])
+                        seq += 1
+                    else:
+                        entries[-1][2].append(ln)
+        except OSError:
+            pass
+    entries.sort(key=lambda e: (e[0], e[1]))
+    out = [ln for e in entries for ln in e[2]]
+    return out[-limit:] if limit else out
 
 
 def ensure_layout(cfg):
@@ -1156,7 +1185,7 @@ def find_printer(cfg, token, strict=True):
     return token
 
 
-PRINTER_ARGS = {"remove-printer": ["name"], "zebra": ["name"], "printer": ["name"], "reprint": ["printer"],
+PRINTER_ARGS = {"remove-printer": ["name"], "rename-printer": ["old"], "zebra": ["name"], "printer": ["name"], "reprint": ["printer"],
                 "stats": ["printer"], "last": ["printer"], "queue": ["printer"], "default": ["label", "document"],
                 "test": ["printer"]}
 
@@ -3893,7 +3922,9 @@ SHELL_EQUIV = {
     "/ui/api/capture": "capture", "/ui/api/cert/ca": "cert ca · cert self", "/ui/api/cups/add": "add-cups",
     "/ui/api/cups/delete": "remove-printer", "/ui/api/cups/install": "cups on", "/ui/api/cups/remove": "cups off --purge", "/ui/api/reset": "reset", "/ui/api/defaults": "default",
     "/ui/api/features": "feature", "/ui/api/odometer": "zebra counter-clean|counter-head", "/ui/api/praxis": "praxis",
-    "/ui/api/printers/add": "add-printer", "/ui/api/printers/delete": "remove-printer", "/ui/api/queue": "queue",
+    "/ui/api/printers/add": "add-printer", "/ui/api/printers/delete": "remove-printer", "/ui/api/printers/rename": "rename-printer", "/ui/api/queue": "queue",
+    "/ui/api/debug/send": "debugging send", "/ui/api/debug/preview": "debugging preview", "/ui/api/debug/settings": "debugging browser|send-dev|to",
+    "/ui/api/debug/browser": "debugging browser",
     "/ui/api/ports": "port set",
     "/ui/api/rmm": "config set rmm.…", "/ui/api/security": "config set security.… · net", "/ui/api/security/dhcp_ack": "security dhcp-ok",
     "/ui/api/security/harden": "security harden|unharden", "/ui/api/stations/delete": "station remove",
@@ -5627,11 +5658,7 @@ def diagnose_report(cfg):
         for n in notes:
             L.append(f"{n.get('time', '')} {n.get('user', '')}: {n.get('text', '')}")
     L += ["", "== Systemlog (letzte 300 Zeilen) =="]
-    try:
-        with open(cfg.log_file, encoding="utf-8", errors="replace") as f:
-            L += f.read().splitlines()[-300:]
-    except OSError:
-        L.append("(kein Systemlog)")
+    L += log_lines(cfg, 300) or ["(kein Systemlog)"]
     text = "\n".join(L) + "\n"
     return re.sub(r"(?i)(password|passwort|token|secret|api_key)(\s*[=:]\s*)\S+", r"\1\2***", text)
 
@@ -6361,7 +6388,8 @@ def portal_documents(cfg, payload, client_ip=None, client_user=None):
 ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
     "/ui/api/account": "USER_UPDATED",
     "/ui/api/printers/add": "PRINTER_CREATED", "/ui/api/cups/add": "PRINTER_CREATED", "/ui/api/ports": "SETTINGS_CHANGED",
-    "/ui/api/printers/delete": "PRINTER_DELETED", "/ui/api/cups/delete": "PRINTER_DELETED",
+    "/ui/api/printers/delete": "PRINTER_DELETED", "/ui/api/cups/delete": "PRINTER_DELETED", "/ui/api/printers/rename": "PRINTER_UPDATED",
+    "/ui/api/debug/settings": "SETTINGS_CHANGED",
     "/ui/api/defaults": "PRINTER_UPDATED", "/ui/api/zebra/settings": "PRINTER_UPDATED",
     "/ui/api/zebra/action": "PRINTER_UPDATED", "/ui/api/zebra/send": "PRINTER_UPDATED",
     "/ui/api/odometer": "PRINTER_UPDATED",
@@ -6629,22 +6657,12 @@ class WebHandler(BaseHandler):
             name = f"linprint-diagnose-{socket.gethostname()}-{datetime.datetime.now():%Y%m%d-%H%M}.txt"
             return self.send_body(200, data, "text/plain; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
         if path == "/ui/api/logs/export":
-            data = b""
-            for f in sorted(glob.glob(self.cfg.log_file + "*"), reverse=True):  # ältere Rotationen zuerst
-                try:
-                    with open(f, "rb") as fh:
-                        data += fh.read()
-                except OSError:
-                    pass
+            data = ("\n".join(log_lines(self.cfg)) + "\n").encode("utf-8")
             log_audit(self.cfg, user, "ADMIN", "LOGS_EXPORTED", {"what": "systemlog"})
             name = f"linprint-systemlog-{socket.gethostname()}-{datetime.date.today().isoformat()}.log"
             return self.send_body(200, data, "text/plain; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
         if path == "/ui/api/logs":
-            lines = []
-            if os.path.exists(self.cfg.log_file):
-                with open(self.cfg.log_file, encoding="utf-8", errors="replace") as f:
-                    lines = collections.deque(f, maxlen=300)
-            return self.send_body(200, "".join(lines).encode("utf-8"), "text/plain; charset=utf-8")
+            return self.send_body(200, ("\n".join(log_lines(self.cfg, 300)) + "\n").encode("utf-8"), "text/plain; charset=utf-8")
         self.send_json({"error": "not found"}, 404)
 
     def do_POST(self):
@@ -6836,6 +6854,11 @@ class WebHandler(BaseHandler):
                 "hold_on_problem": self.cfg.getbool("queue", "hold_on_problem"),
                 "default_view": self.cfg.get("general", "default_view", "auto"),
                 "praxis": load_praxis(self.cfg), "web_mode": web_mode(self.cfg), "packaged": is_packaged(),
+                "debug_set": {"send_dev": self.cfg.getbool("debug", "send_dev"), "browser_log": self.cfg.getbool("debug", "browser_log"),
+                              "report_email": self.cfg.get("debug", "report_email", ""), "to": debug_recipient(self.cfg),
+                              "dev": dev_email(self.cfg), "support": self.cfg.get("status", "support_email", ""),
+                              "smtp": bool(self.cfg.get("alerts", "smtp_host")),
+                              "tls": [c for c in tls_clients(self.cfg) if c["state"] != "trusted"][:10]},
                 "branding": {"site_name": self.cfg.get("general", "site_name", ""), "logo": bool(logo_info(self.cfg)),
                              "status_page": self.cfg.getbool("general", "status_page"),
                              "status_actions": self.cfg.getbool("general", "status_actions")},
@@ -6882,8 +6905,31 @@ class WebHandler(BaseHandler):
                                     data.get("usb_id", ""), data.get("model", ""))
             self._set_default(entry["name"], data.get("set_default"))
             result["printer"] = entry
+        elif path == "/ui/api/debug/preview":
+            result.update(text=debug_report(self.cfg, data.get("parts") or ["diag", "log", "notes"], bool(data.get("anon"))),
+                          to=debug_recipient(self.cfg))
+        elif path == "/ui/api/debug/send":
+            result.update(debug_send(self.cfg, data.get("parts") or [], bool(data.get("anon")), user))
+        elif path == "/ui/api/debug/settings":
+            if not self.cfg.getbool("features", "debug_mode"):
+                raise PrintError("Nur im Debugging-Modus möglich")
+            for k in ("send_dev", "browser_log"):
+                if k in data:
+                    self.cfg.set("debug", k, "true" if data[k] else "false")
+            if "report_email" in data:
+                v = _clean_text(data["report_email"], 120)
+                if v and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
+                    raise PrintError("Ungültige E-Mail-Adresse")
+                self.cfg.set("debug", "report_email", v)
+            self.cfg.save()
+        elif path == "/ui/api/debug/browser":
+            result["logged"] = browser_log(self.cfg, data.get("events"), self.client_ip)
+        elif path == "/ui/api/printers/rename":
+            result.update(rename_printer(self.cfg, data.get("name"), data.get("new"), user))
         elif path == "/ui/api/printers/delete":
             name = data.get("name")
+            if not any(p["name"] == name for p in self.cfg.manual_printers()):
+                raise PrintError(f"Drucker „{name}“ ist nicht (mehr) vorhanden – die Liste wurde bereits aktualisiert")
             self.cfg.save_manual_printers([p for p in self.cfg.manual_printers() if p["name"] != name])
             for k in ("document", "label"):
                 if self.cfg.get("printers", k) == name:
@@ -7909,7 +7955,7 @@ input:focus{border-color:var(--acc)}
  <section class="card adv" id="log-card"><h2>Systemlog <span class="sp"></span><button onclick="loadLogs()" data-t="reload">Neu laden</button>
   <button onclick="location='/ui/api/logs/export'" title="Ganzes Systemlog als Datei herunterladen"><i data-ic="download"></i> Exportieren</button></h2>
   <pre id="logs"></pre><div class="logmore" id="logs-more"></div></section>
- <section class="card adv" id="fx-card"><h2>Funktionen</h2><p class="hint">Was auf diesem Gerät aktiv ist. Änderungen werden gesammelt und gemeinsam bestätigt.</p><div id="fx"></div>
+ <section class="card adv" id="fx-card"><h2>Funktionen</h2><p class="hint">Was auf diesem Gerät aktiv ist. Änderungen werden gesammelt und gemeinsam bestätigt.</p><div id="fx-cupsp"></div><div id="fx"></div>
   <div id="rst-box" class="dbgonly" hidden><h3 style="margin:22px 0 4px">Konfiguration zurücksetzen</h3><p class="hint">Nur im Debugging-Modus – zum Testen. IP-Adresse, Ports und das Admin-Konto bleiben. Vorher wird automatisch gesichert.</p>
   <div class="btns"><button class="del" onclick="resetDlg()">Zurücksetzen …</button></div></div></section>
  <section class="card adv" id="spg-card"><h2>Statusseite</h2>
@@ -8136,7 +8182,7 @@ function rawRow(p){const n=J(p.name);const where=p.conn==="usb"?`USB ${esc(p.dev
  ${more(defBtns(p.name)+`<hr><button class="del" onclick='delPrinter(${n},"raw")'>Entfernen</button>`)}</td></tr>`}
 /* Büro-/Dokumentdrucker: Schalter, Installation aus dem Browser, Liste */
 let CUPSP=null;
-function sysRender(){const e=$("sys");if(!e||!S)return;
+function sysRender(){const fp=$("fx-cupsp");if(fp)fp.innerHTML=CUPSP&&!CUPSP.remove?cupsProgHTML(CUPSP):"";const e=$("sys");if(!e||!S)return;
  if(CUPSP){e.innerHTML=cupsProgHTML(CUPSP);return}
  if(S.cups&&S.cups_enabled){e.innerHTML=`<div class="btns" style="margin-bottom:10px"><button class="pri" onclick='openAdd({suggest:"cups"})'>${esc(T("Büro-/Dokumentdrucker hinzufügen…"))}</button>
    <button onclick="pgShow('search-card',true)">${esc(T("Im Netz suchen"))}</button></div>`+(S.system.length?table(S.system,sysRow,["Drucker","Geräte-URI","Status"]):`<p class="empty">${esc(T("Noch kein Büro-/Dokumentdrucker. HP und Brother werden bei der Suche als Vorschlag angezeigt."))}</p>`);return}
@@ -9214,6 +9260,7 @@ function fxRender(){if(!S||!S.features)return;let g=null,h="";
 function fxToggle(k){const f=S.features.find(x=>x.key===k);if(!f)return;const cur=k in PEND?PEND[k]:f.on;
  if(k==="web_ui"&&cur)return headlessDlg();
  if(k==="cups"&&cur&&f.on)return cupsSwitch(false);
+ if(k==="cups"&&!cur&&!S.cups){delete PEND.cups;fxRender();return cupsInstall()}   /* 2.0.5: nicht installiert → direkt installieren */
  if(!cur===f.on)delete PEND[k];else PEND[k]=!cur;fxRender()}
 function fxDiscard(){PEND={};fxRender()}
 function fxConfirm(){const rows=Object.keys(PEND).map(k=>{const f=S.features.find(x=>x.key===k);
@@ -9582,7 +9629,8 @@ def apply_features(cfg, changes, user="-"):
         elif kind == "minutes":
             cfg.set(sec, opt, "10" if on else "0")
         elif kind == "cups" and on and not cups_available():
-            raise ValueError("CUPS ist nicht installiert – unter Drucker → Büro-/Dokumentdrucker „CUPS installieren“ wählen")
+            raise ValueError("CUPS ist nicht installiert – unter Funktionen den Schalter „Büro-/Dokumentdrucker (CUPS)“ einschalten, "
+                             "dann wird es installiert (Shell: sudo linprint cups on)")
         elif kind == "cups" and not on:   # 2.0.4: wie „linprint cups off“ – Standard-Dokumentdrucker leeren, wenn er ein CUPS-Drucker war
             cfg.set(sec, opt, "false")
             doc = cfg.get("printers", "document")
@@ -9590,12 +9638,90 @@ def apply_features(cfg, changes, user="-"):
                 cfg.set("printers", "document", "")
         else:
             cfg.set(sec, opt, "true" if on else "false")
+        if key == "debug_mode":   # 2.0.5: Erlaubnisse aus dem Einschalt-Fenster; beim Beenden alles zurück
+            opts = val if isinstance(val, dict) else {}
+            cfg.set("debug", "send_dev", "true" if on and opts.get("send_dev") else "false")
+            cfg.set("debug", "browser_log", "true" if on and opts.get("browser_log") else "false")
         applied.append({"key": key, "label": label, "on": on})
     if applied:
         cfg.save()
     if restart:
         restart_self_later(2.5)
     return applied
+
+
+def dev_email(cfg):
+    """Entwickler-Adresse für Debugging (debug.dev_email, vom Betreiber gesetzt) – nur mit ausdrücklicher Erlaubnis verwendet."""
+    return (cfg.get("debug", "dev_email", "") or os.environ.get("LINPRINT_DEV_EMAIL", "")).strip()
+
+
+def debug_recipient(cfg):
+    """Empfänger für Debugging-Infos: Entwickler (nur mit Erlaubnis), sonst eigenes Feld, sonst Support aus „Betreut von“."""
+    if cfg.getbool("debug", "send_dev") and dev_email(cfg):
+        return dev_email(cfg)
+    return (cfg.get("debug", "report_email", "") or cfg.get("status", "support_email", "") or "").strip()
+
+
+def debug_report(cfg, parts=("diag", "log", "notes"), anon=False):
+    """Text zum Senden: Diagnose, Systemlog und/oder Notizen. Keine Druckinhalte, keine Passwörter.
+    anon: IP-Adressen und Rechnernamen unkenntlich (gleiche Adresse → gleiches Kürzel)."""
+    full = diagnose_report(cfg)
+    sec, cur = {"diag": []}, "diag"
+    for ln in full.splitlines():
+        if ln.startswith("== Debug-Notizen"):
+            cur = "notes"
+        elif ln.startswith("== Systemlog"):
+            cur = "log"
+        elif ln.startswith("== ") and cur != "diag":
+            cur = "diag"
+        sec.setdefault(cur, []).append(ln)
+    text = "\n".join(ln for p in ("diag", "notes", "log") if p in parts for ln in sec.get(p, [])) + "\n"
+    if anon:
+        ips = {}
+        text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
+                      lambda m: m.group(0) if m.group(0).startswith(("127.", "0.")) else ips.setdefault(m.group(0), f"IP{len(ips) + 1}"), text)
+        names = {socket.gethostname()} | {str(p.get("host") or "") for p in load_pcs(cfg).values() if isinstance(p, dict)} \
+            if isinstance(load_pcs(cfg), dict) else {socket.gethostname()}
+        for i, n in enumerate(sorted(x for x in names if len(x) > 2), 1):
+            text = text.replace(n, f"Rechner{i}")
+    return text
+
+
+def debug_send(cfg, parts, anon=False, user="-"):
+    if not cfg.getbool("features", "debug_mode"):
+        raise PrintError("Senden ist nur im Debugging-Modus möglich")
+    to = debug_recipient(cfg)
+    if not to:
+        raise PrintError("Kein Empfänger: unter Debugging → Senden eine Adresse eintragen oder unter Praxis → Statusseite die Support-E-Mail")
+    parts = [p for p in parts if p in ("diag", "log", "notes")] or ["diag", "log", "notes"]
+    body = debug_report(cfg, parts, anon)
+    send_mail(cfg, to, f"LinPrint {VERSION} – Debugging-Infos von {'Rechner' if anon else socket.gethostname()}",
+              "Gesendet aus dem Debugging-Bereich von LinPrint (ohne Druckinhalte und Passwörter).\n\n" + body)
+    log.info("Debugging-Infos gesendet an %s (%s%s)", to, ", ".join(parts), ", anonymisiert" if anon else "")
+    log_audit(cfg, user, "ADMIN", "LOGS_EXPORTED", {"what": "debug-mail", "to": to, "parts": parts, "anon": bool(anon)})
+    return {"to": to, "bytes": len(body)}
+
+
+BROWSER_LOG = {"t": 0.0, "n": 0}
+
+
+def browser_log(cfg, events, ip=""):
+    """Browser-Fehler der Weboberfläche ins Systemlog (nur Debugging + Schalter). Keine Feldinhalte, begrenzt."""
+    if not (cfg.getbool("features", "debug_mode") and cfg.getbool("debug", "browser_log")):
+        return 0
+    now = time.time()
+    if now - BROWSER_LOG["t"] > 60:
+        BROWSER_LOG.update(t=now, n=0)
+    n = 0
+    for e in (events or [])[:20]:
+        if BROWSER_LOG["n"] >= 60 or not isinstance(e, dict):
+            break
+        BROWSER_LOG["n"] += 1
+        n += 1
+        log.warning("[Browser] %s · %s · %s · %s · %s",
+                    _clean_text(e.get("kind"), 20), _clean_text(e.get("msg"), 300), _clean_text(e.get("where"), 120),
+                    _clean_text(e.get("ctx"), 160), ip)
+    return n
 
 
 def _clean_text(v, n=200):
@@ -9830,7 +9956,7 @@ CONSOLE_SUBWORDS = {   # Unterbefehle, die in der Web-Konsole klein geschrieben 
 CONSOLE_ALLOWED = {
     "status", "queue", "station", "stats", "top", "analyse", "most", "last", "printer", "ping", "net", "ifconfig",
     "ipconfig", "port", "show", "backup", "sdcard", "reprint", "alerts", "update", "downgrade", "rollback", "doctor",
-    "discover", "probe", "printers", "add-printer", "add-cups", "drivers", "remove-printer", "default", "zebra",
+    "discover", "probe", "printers", "add-printer", "rename-printer", "debugging", "add-cups", "drivers", "remove-printer", "default", "zebra",
     "config", "capture", "test", "cert", "firewall", "web", "praxis", "preview", "version", "help", "info", "feature",
     "cups", "restart", "reboot", "pc", "ticket", "rmm", "security", "notes", "printer-web",
 }
@@ -10159,6 +10285,7 @@ def serve(cfg, debug=False):
                     last["flush"] = now
                 if now - last["odo"] >= 1800:
                     refresh_odometers(cfg)
+                    zebra_names_pending(cfg)
                     last["odo"] = now
                 if now - last["update"] >= 12 * 3600 and cfg.getbool("update", "check") and cfg.get("update", "repo"):
                     check_update(cfg)
@@ -10964,9 +11091,50 @@ def cmd_feature(cfg, args):
     if not args.yes and not ask_confirm(f"{FEATURE_KEYS[key][4]}: {'Aus → Ein' if on else 'Ein → Aus'} – übernehmen?"):
         print("Abgebrochen – nichts verändert.")
         return
-    apply_features(cfg, {key: on}, actor())
+    val = on
+    if key == "debug_mode" and on:   # 2.0.5: wie das Fenster in der Weboberfläche – beide Erlaubnisse standardmässig aus
+        sd, bl = getattr(args, "send_to_developer", False), getattr(args, "browser_log", False)
+        if not args.yes and sys.stdin.isatty():
+            if dev_email(cfg) and not sd:
+                sd = ask_yes(f"Debugging-Infos an den Entwickler senden erlauben ({dev_email(cfg)})? Gesendet wird nur auf Befehl", False)
+            if not bl:
+                bl = ask_yes("Browser-Fehler der Weboberfläche mitschreiben (keine Feldinhalte, keine Patientendaten)?", False)
+        val = {"on": True, "send_dev": bool(sd and dev_email(cfg)), "browser_log": bool(bl)}
+    apply_features(cfg, {key: val}, actor())
     log_audit(cfg, actor(), "ADMIN", "SETTINGS_CHANGED", {"feature": key, "on": on, "via": "shell"})
     ok(f"{FEATURE_KEYS[key][4]}: {'Ein' if on else 'Aus'}")
+
+
+def cmd_debug(cfg, args):
+    """2.0.5: Debugging-Werkzeuge in der Shell (wie der Bereich „Debugging“)."""
+    if not cfg.getbool("features", "debug_mode"):
+        raise SystemExit(f"Debugging-Modus ist aus – einschalten: {sudo_hint()}linprint feature debug_mode on")
+    a, v = args.action, (args.value or "").strip()
+    if a == "status":
+        print(f"  Empfänger:            {debug_recipient(cfg) or '– (nur Download)'}")
+        print(f"  Senden an Entwickler: {'erlaubt' if cfg.getbool('debug', 'send_dev') else 'aus'}"
+              + (f" ({dev_email(cfg)})" if dev_email(cfg) else " (keine Entwickler-Adresse eingetragen)"))
+        print(f"  Browser-Fehler:       {'werden mitgeschrieben' if cfg.getbool('debug', 'browser_log') else 'aus'}")
+        return
+    parts = [p.strip() for p in args.parts.split(",") if p.strip()]
+    if a == "preview":
+        return print(debug_report(cfg, parts, args.anon))
+    if a == "send":
+        r = debug_send(cfg, parts, args.anon, actor())
+        return ok(f"Gesendet an {r['to']} ({r['bytes']} Bytes)")
+    need_root(f"debugging {a}", console=True)
+    if a in ("browser", "send-dev"):
+        if v not in ("on", "off"):
+            raise SystemExit(f"Aufruf: linprint debugging {a} on|off")
+        if a == "send-dev" and v == "on" and not dev_email(cfg):
+            raise SystemExit("Keine Entwickler-Adresse – zuerst: sudo linprint config set debug.dev_email ADRESSE")
+        cfg.set("debug", "browser_log" if a == "browser" else "send_dev", "true" if v == "on" else "false")
+    elif a == "to":
+        if v and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
+            raise SystemExit("Ungültige E-Mail-Adresse")
+        cfg.set("debug", "report_email", v)
+    cfg.save()
+    ok("Übernommen")
 
 
 def ask_confirm(prompt):
@@ -11509,7 +11677,108 @@ def cmd_add_printer(cfg, args):
         print("Als Standard-Etikettendrucker gesetzt.")
 
 
+PRINTER_NAME_RX = re.compile(r"^[A-Za-z0-9ÄÖÜäöüÀ-ÿ][A-Za-z0-9ÄÖÜäöüÀ-ÿ _-]{0,19}$")
+
+
+def zebra_set_name(p, name):
+    """Gerätenamen im Zebra setzen (device.friendly_name) – erscheint in der Druckeroberfläche und auf dem Konfig-Etikett."""
+    safe = name.replace('"', "")
+    zebra_send(p, f'! U1 setvar "device.friendly_name" "{safe}"\r\n', read_reply=False)
+
+
+def rename_printer(cfg, old, new, user="-"):
+    """2.0.5: Drucker umbenennen – derselbe Name in LinPrint, im Befundportal (getPrinters) und auf dem Zebra.
+    Standards, Arbeitsplätze, Statistik, Zähler und Warteschlange ziehen mit. Zebra nicht erreichbar → später nachgetragen."""
+    old, new = str(old or "").strip(), str(new or "").strip()
+    if not PRINTER_NAME_RX.match(new):
+        raise PrintError("Name: 1–20 Zeichen, Buchstaben, Zahlen, Leerzeichen, - und _")
+    printers = cfg.manual_printers()
+    p = next((x for x in printers if x["name"] == old), None)
+    if not p:
+        raise PrintError(f"Drucker „{old}“ ist nicht (mehr) vorhanden")
+    if new == old:
+        return {"name": new, "zebra": "unchanged"}
+    if any(x["name"].lower() == new.lower() for x in all_printers(cfg, check=False) if x["name"] != old):
+        raise PrintError(f"Es gibt bereits einen Drucker „{new}“")
+    p["name"] = new
+    cfg.save_manual_printers(printers)
+    for k in ("document", "label"):
+        if cfg.get("printers", k) == old:
+            cfg.set("printers", k, new)
+    cfg.save()
+    st = load_stations(cfg)
+    if any(s.get("label") == old or s.get("document") == old for s in st):
+        for s in st:
+            for k in ("label", "document"):
+                if s.get(k) == old:
+                    s[k] = new
+        save_stations(cfg, st)
+    with STATS.lock:
+        d = STATS.data
+        for m in [d.get("units", {})] + list(d.get("days", {}).values()) + [c for day in d.get("cdays", {}).values() for c in day.values()]:
+            if isinstance(m, dict) and old in m and new not in m:
+                m[new] = m.pop(old)
+        STATS.dirty = True
+    if old in ODOMETER:
+        ODOMETER[new] = ODOMETER.pop(old)
+    with QUEUE.lock:
+        for it in QUEUE.items:
+            if isinstance(it, dict) and it.get("printer") == old:
+                it["printer"] = new
+            elif getattr(it, "printer", None) == old:
+                it.printer = new
+    with JOBS_LOCK:
+        for j in JOBS:
+            if j.get("printer") == old:
+                j["printer"] = new
+    zebra = "skipped"
+    if p.get("language", "zpl") == "zpl":
+        try:
+            zebra_set_name(p, new)
+            zebra = "ok"
+        except Exception as e:   # nicht erreichbar → beim nächsten Statusabgleich nachtragen
+            p2 = cfg.manual_printers()
+            for x in p2:
+                if x["name"] == new:
+                    x["zebra_name_pending"] = True
+            cfg.save_manual_printers(p2)
+            zebra = "pending"
+            log.info("Zebra %s: Name wird nachgetragen, sobald erreichbar (%s)", new, e)
+    log.info("Drucker umbenannt: %s → %s (Zebra: %s)", old, new, zebra)
+    log_audit(cfg, user, "ADMIN", "PRINTER_UPDATED", {"rename": f"{old} → {new}", "zebra": zebra})
+    return {"name": new, "zebra": zebra}
+
+
+def zebra_names_pending(cfg):
+    """Ausstehende Gerätenamen nachtragen (nach Umbenennen, als der Zebra aus war)."""
+    printers = cfg.manual_printers()
+    changed = False
+    for p in printers:
+        if p.get("zebra_name_pending"):
+            try:
+                zebra_set_name(p, p["name"])
+                p.pop("zebra_name_pending", None)
+                changed = True
+                log.info("Zebra %s: Gerätename nachgetragen", p["name"])
+            except Exception:
+                pass
+    if changed:
+        cfg.save_manual_printers(printers)
+
+
+def cmd_rename_printer(cfg, args):
+    need_root("printer rename", console=True)
+    r = rename_printer(cfg, args.old, args.new, actor())
+    ok(f"Drucker umbenannt: {args.old} → {r['name']}  (erscheint so auch im Befundportal)")
+    if r["zebra"] == "ok":
+        ok("Name auch im Zebra gesetzt (Gerätename)")
+    elif r["zebra"] == "pending":
+        warn("Zebra gerade nicht erreichbar – der Name wird nachgetragen, sobald er erreichbar ist")
+
+
 def cmd_remove_printer(cfg, args):
+    if not any(p["name"] == args.name for p in all_printers(cfg, check=False)):
+        raise SystemExit(f"Drucker „{args.name}“ ist nicht (mehr) vorhanden.")
     if any(p["name"] == args.name for p in cfg.manual_printers()):
         cfg.save_manual_printers([p for p in cfg.manual_printers() if p["name"] != args.name])
         print(f"Drucker '{args.name}' entfernt.")
@@ -14226,6 +14495,9 @@ CMD_HELP = {
                  "  linprint add-cups Buero ipp://192.168.1.20/ipp/print\n  linprint add-cups Buero socket://192.168.1.21:9100 --model <Treiber>"),
     "drivers": ("Sucht CUPS-Treiber.", "  linprint drivers brother hl"),
     "remove-printer": ("Entfernt einen Drucker (Zebra/RAW oder CUPS).", "  linprint remove-printer Empfang"),
+    "rename-printer": ("Benennt einen Drucker um. Der neue Name erscheint so in LinPrint, im Befundportal (Druckerauswahl) und als "
+                       "Gerätename auf dem Zebra. Standarddrucker, Arbeitsplätze, Statistik und Warteschlange übernehmen ihn.",
+                       "  linprint rename-printer ZD411 Labor"),
     "default": ("Zeigt oder setzt die Standarddrucker.", "  linprint default\n  linprint default --label Empfang --document Buero"),
     "zebra": ("Zebra-Drucker verwalten (ZD410, ZD411, ZD420/421, ZD620/621, ZT, GK/GX …).",
               "  linprint zebra status Empfang\n  linprint zebra calibrate Empfang\n  linprint zebra config-label Empfang\n"
@@ -14431,6 +14703,13 @@ def build_parser():
     fp.add_argument("name", nargs="?", help="Funktion, z.B. retry, web_console, status_page")
     fp.add_argument("state", nargs="?", choices=["on", "off"], help="on oder off")
     fp.add_argument("--yes", action="store_true", help="ohne Rückfrage (für RMM-Skripte)")
+    fp.add_argument("--send-to-developer", action="store_true", help="debug_mode: Senden an den Entwickler erlauben")
+    fp.add_argument("--browser-log", action="store_true", help="debug_mode: Browser-Fehler mitschreiben")
+    p = add("debugging", "Debugging: senden, Browser-Fehler, Empfänger (nur im Debugging-Modus)")
+    p.add_argument("action", nargs="?", default="status", choices=["status", "preview", "send", "browser", "send-dev", "to"])
+    p.add_argument("value", nargs="?", help="on|off bzw. E-Mail-Adresse")
+    p.add_argument("--anon", action="store_true", help="IP-Adressen und Rechnernamen unkenntlich")
+    p.add_argument("--parts", default="diag,log,notes", help="diag,log,notes")
     p = add("passwd", "Admin-Konto setzen/ändern")
     p.add_argument("--user", help="Benutzername")
     p.add_argument("--password-stdin", action="store_true", help="Passwort von der Standardeingabe lesen")
@@ -14486,6 +14765,9 @@ def build_parser():
     p.add_argument("-y", "--yes", action="store_true", help="ohne Rückfrage")
     p = add("drivers", "CUPS-Treiber suchen")
     p.add_argument("query", nargs="*")
+    p = add("rename-printer", "Drucker umbenennen (auch im Befundportal und auf dem Zebra)")
+    p.add_argument("old", help="bisheriger Name")
+    p.add_argument("new", help="neuer Name (1–20 Zeichen)")
     p = add("remove-printer", "Drucker entfernen")
     p.add_argument("name")
     p = add("default", "Standarddrucker anzeigen/setzen")
@@ -14761,7 +15043,7 @@ def interactive_shell(cfg, sub, root_args):
 
 CLI_AUDIT = {  # Befehl → Aktion im Audit-Log (nur ändernde Befehle, nur mit sudo)
     "passwd": "USER_UPDATED", "add-printer": "PRINTER_CREATED", "add-cups": "PRINTER_CREATED",
-    "remove-printer": "PRINTER_DELETED", "default": "PRINTER_UPDATED", "zebra": "PRINTER_UPDATED",
+    "remove-printer": "PRINTER_DELETED", "rename-printer": "PRINTER_UPDATED", "default": "PRINTER_UPDATED", "zebra": "PRINTER_UPDATED",
     "config": "SETTINGS_CHANGED", "station": "STATION_SAVED", "sdcard": "SETTINGS_CHANGED", "reset": "CONFIG_RESET",
     "capture": "SETTINGS_CHANGED", "motd": "SETTINGS_CHANGED", "firewall": "SETTINGS_CHANGED",
     "cert": "SETTINGS_CHANGED", "setup": "SETTINGS_CHANGED", "service": "SETTINGS_CHANGED",
@@ -14818,7 +15100,7 @@ def main(argv=None):
         "pc": lambda: cmd_pc(cfg, args), "ticket": lambda: cmd_ticket(cfg, args),
         "rmm": lambda: cmd_rmm(cfg, args), "security": lambda: cmd_security(cfg, args), "cups": lambda: cmd_cups(cfg, args), "restart": lambda: cmd_restart(cfg, args),
         "reboot": lambda: (setattr(args, "device", True), cmd_restart(cfg, args)),
-        "remove-printer": lambda: cmd_remove_printer(cfg, args), "default": lambda: cmd_default(cfg, args),
+        "debugging": lambda: cmd_debug(cfg, args), "remove-printer": lambda: cmd_remove_printer(cfg, args), "rename-printer": lambda: cmd_rename_printer(cfg, args), "default": lambda: cmd_default(cfg, args),
         "zebra": lambda: cmd_zebra(cfg, args), "config": lambda: cmd_config(cfg, args),
         "test": lambda: cmd_test(cfg, args), "cert": lambda: cmd_cert(cfg, args),
         "capture": lambda: cmd_capture(cfg, args),
