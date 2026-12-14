@@ -18,6 +18,7 @@ Credits: Adrian Meier
 
 import argparse
 import base64
+import binascii
 import codecs
 import collections
 import concurrent.futures
@@ -233,7 +234,7 @@ def is_raspberry_pi():
 
 DEFAULTS = {
     "logging": {"level": "INFO", "retention_days": "7", "capture_until": "0"},
-    "printers": {"document": "", "label": "", "unknown_fallback": "true", "status_check": "false"},
+    "printers": {"document": "", "label": "", "unknown_fallback": "true", "status_check": "false", "portal_image": "false"},
     "jobs": {"reprint_minutes": "10"},
     "alerts": {"webhook_url": "", "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": "587",
                "smtp_user": "", "smtp_password": "", "smtp_starttls": "true", "after_minutes": "10", "on_start": "true"},
@@ -330,6 +331,7 @@ CONFIG_DOCS = {
     "general.status_actions": ("Auf der Statusseite Testetikett und „Fortsetzen“ erlauben (true/false)", "bool", False),
     "general.cli_banner": ("Schriftzug und Status bei jedem linprint-Befehl anzeigen (true/false)", "bool", False),
     "system.sd_protect": ("SD-Karte schonen: Logs im Arbeitsspeicher, Statistik seltener speichern (sudo linprint sdcard on|off)", "bool", True),
+    "printers.portal_image": ("Etiketten vom Befundportal als Bild drucken statt der mitgeschickten ZPL (true/false)", "bool", False),
     "printers.status_check": ("Zebra-Status vor jedem Druck prüfen und im Auftrag vermerken (Papier leer, Deckel offen …)", "bool", False),
     "queue.hold_on_problem": ("Bei Papier leer/Deckel offen/Pause den Auftrag in LinPrint zurückhalten statt an den Drucker senden", "bool", False),
     "jobs.reprint_minutes": ("Druckinhalte so viele Minuten im Arbeitsspeicher halten für „Erneut drucken“ (0 = aus, max. 120)", "int", False),
@@ -6090,6 +6092,22 @@ class ApiHandler(BaseHandler):
             path = path[7:] or "/"
         return path, q
 
+    def post_documents(self):
+        """POST / mit {"function": "print", "documents": […]} (Befundportal)."""
+        try:
+            payload = json.loads(self.read_body().decode("utf-8") or "{}")
+            note_client(self.client_ip, self.headers.get("User-Agent", ""), self.headers.get("Origin", ""))
+            note_pc(self.cfg, self.client_ip, self.headers.get("User-Agent", ""), str(self.headers.get("X-LinPrint-PC") or "")[:40])
+            jobs = portal_documents(self.cfg, payload, self.client_ip,
+                                    str(payload.get("user") or self.headers.get("X-User") or "")[:60] if isinstance(payload, dict) else None)
+            st = "queued" if any(j["status"] == "queued" for j in jobs) else jobs[-1]["status"]
+            return self.send_json({"success": True, "status": st, "jobs": jobs, "job": jobs[-1]})
+        except (PrintError, ValueError, json.JSONDecodeError, binascii.Error) as e:
+            return self.send_json({"success": False, "status": "error", "error": str(e), "message": str(e)}, 400)
+        except Exception as e:
+            log.exception("Unerwarteter Fehler")
+            return self.send_json({"success": False, "status": "error", "error": str(e), "message": str(e)}, 500)
+
     def authorized(self, q):
         key = self.cfg.get("security", "api_key", "")
         if not key:
@@ -6210,6 +6228,8 @@ class ApiHandler(BaseHandler):
         kinds = {"/print": None, "/printdocument": "pdf", "/printpdf": "pdf", "/printsvg": "svg",
                  "/printzpl": "zpl", "/printlabel": None, "/printraw": "raw"}
         lp = path.lower()
+        if lp == "/" and "json" in self.headers.get("Content-Type", "").lower():
+            return self.post_documents()
         if lp not in kinds:
             return self.send_json({"success": False, "error": "not found"}, 404)
         try:
@@ -6282,6 +6302,55 @@ class ApiHandler(BaseHandler):
         except Exception as e:
             log.exception("Unerwarteter Fehler")
             self.send_json({"success": False, "status": "error", "error": str(e)}, 500)
+
+
+def portal_documents(cfg, payload, client_ip=None, client_user=None):
+    """2.0.5: Auftrag im Format {"function": "print", "documents": [{type, data, zpl, mimeType, jobName, nbCopies}]}
+    (Befundportal, POST an die Grundadresse). Ohne Druckername: Etikettendrucker des Arbeitsplatzes bzw. Standard.
+    Mitgeschickte ZPL wird direkt gedruckt, wenn der Drucker ZPL kann (printers.portal_image=true: immer das Bild).
+    jobName enthält oft Patientendaten – wird weder gespeichert noch protokolliert."""
+    if not isinstance(payload, dict):
+        raise ValueError("Auftrag muss ein JSON-Objekt sein")
+    fn = str(payload.get("function") or "print").strip().lower()
+    if fn != "print":
+        raise ValueError(f"Funktion „{fn[:20]}“ wird nicht unterstützt (nur print)")
+    docs = payload.get("documents")
+    if isinstance(docs, dict):
+        docs = [docs]
+    if not isinstance(docs, list) or not docs:
+        raise ValueError("Keine Dokumente im Auftrag (documents)")
+    printer = payload.get("printer") or payload.get("printerName") or None
+    image = cfg.getbool("printers", "portal_image")
+    jobs = []
+    for d in docs[:50]:
+        if not isinstance(d, dict):
+            continue
+        dtype = str(d.get("type") or "").lower()
+        role = "label" if dtype in ("", "sticker", "label", "etikett") else "document"
+        target = d.get("printer") or d.get("printerName") or printer
+        zpl_ok = False
+        if d.get("zpl") and not image:
+            try:
+                name = resolve_printer(cfg, target, "zpl", role, client_ip)[0]
+                p = next((x for x in cfg.manual_printers() if x.get("name") == name), None)
+                zpl_ok = bool(p) and p.get("language", "zpl") == "zpl"
+            except PrintError:
+                zpl_ok = False
+        if zpl_ok:
+            data, kind = str(d["zpl"]).encode("utf-8"), "zpl"
+        elif d.get("data"):
+            data = decode_value(d["data"])
+            mt = str(d.get("mimeType") or "").lower()
+            kind = detect_kind(data) or ("svg" if "svg" in mt else "pdf" if "pdf" in mt else None)
+        elif d.get("zpl"):
+            data, kind = str(d["zpl"]).encode("utf-8"), "zpl"
+        else:
+            raise ValueError("Dokument ohne Inhalt (data/zpl)")
+        jobs.append(print_document(cfg, data, kind=kind, printer=target, copies=d.get("nbCopies") or d.get("copies") or 1,
+                                   title="Befundportal", role=role, client_ip=client_ip, client_user=client_user))
+    if not jobs:
+        raise ValueError("Keine druckbaren Dokumente im Auftrag")
+    return jobs
 
 
 ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
@@ -7583,9 +7652,10 @@ body.simple.dbgmode #b-dbg:not([style*="none"]),body.simple.dbgmode #b-con:not([
 section.card p.hint:not(:last-child),section.card div.hint:not(:last-child),.cf .bd p.hint:not(:last-child),.cf .bd div.hint:not(:last-child){margin-bottom:12px}
 section.card .hint+.btns,section.card .hint+table,section.card .hint+.tw,section.card .hint+.alert,section.card .hint+.cmd{margin-top:0}
 /* Punkt 43: Menü links – flache Liste, Suche oben, Version und Einklappen unten */
-#side .ntop{display:flex;gap:6px;margin:0 0 10px;align-items:stretch}#side .ntop .srch{margin:0!important;flex:1;min-width:0}
-#side #nav-col{height:auto!important;min-height:34px}
-body.rail #side .ntop{flex-direction:column;align-items:center;margin-bottom:8px}body.rail #side #nav-col{width:44px;min-height:32px}
+/* Fokus mit der Tastatur in Petrol (statt schwarzem Rahmen) */
+#side a:focus-visible,#side button:focus-visible,#pgtabs button:focus-visible,#mbar button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px;box-shadow:none}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc)!important;outline-offset:0;border-color:var(--acc)!important}
+#side .nft{position:sticky;bottom:-12px;background:var(--card);padding-bottom:2px;z-index:1}
 #side .srch{display:flex;align-items:center;gap:9px;width:100%;margin:0 0 10px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:none;color:var(--mute);font:inherit;font-size:14px;cursor:pointer;text-align:left}
 #side .srch:hover{border-color:var(--acc);color:var(--ink)}#side .srch .ic{width:17px;height:17px;flex:none}
 /* Auswahllisten im Admin-Menü passend zum Farbmodus */
@@ -7910,7 +7980,7 @@ input:focus{border-color:var(--acc)}
 <dialog id="zdlg"><form method="dialog" onsubmit="return false">
  <h3 id="z-title">Zebra</h3>
  <div class="form" id="z-body"><p class="empty">Verbinde…</p></div>
- <div class="foot"><button type="button" onclick="zdlg.close()">Schliessen</button></div>
+ <div class="foot"><button type="button" onclick="zdlg.close()">Schliessen</button><button class="pri" type="button" id="z-save" onclick="zSave()" hidden>Im Drucker speichern</button></div>
 </form></dialog>
 
 <dialog id="adlg"><form method="dialog" onsubmit="return false">
@@ -8677,16 +8747,21 @@ function layoutInit(){const sub=(id,into,first)=>{const a=$(id),b=$(into);if(!a|
 layoutInit();
 /* Menü links: Suche oben, flache Liste mit Trennlinien, unten Version und Einklappen (Zustand im Browser) */
 function navInit(){const sd=$("side");
- let h=`<div class="ntop"><button type="button" class="srch" id="nav-srch">${ic("search")}<span class="t">${esc(T("Suchen"))}</span><kbd>Strg+K</kbd></button><button type="button" id="nav-col"></button></div>`;
+ let h=`<button type="button" class="srch" id="nav-srch">${ic("search")}<span class="t">${esc(T("Suchen"))}</span><kbd>Strg+K</kbd></button>`;
  NAV.forEach(([l,,icn,,hid],i)=>{if(hid)return;if(NAV_SEP.includes(i))h+='<div class="sep" role="separator"></div>';
   h+=`<a href="#g${i}" data-g="${i}" aria-label="${esc(T(l))}">${ic(icn)}<span class="t">${esc(T(l))}</span><span class="nb" id="nb-${i}"></span></a>`});
- sd.innerHTML=h+`<div class="nft"><a id="nav-ver" href="#info-card"></a></div>`;
+ sd.innerHTML=h+`<div class="nft"><a id="nav-ver" href="#info-card"></a><button type="button" id="nav-col"></button></div>`;
  sd.addEventListener("click",e=>{const a=e.target.closest("a[data-g]");if(a){e.preventDefault();navTip();pgShow("g"+a.dataset.g,true);return}
   if(e.target.closest("#nav-ver")){e.preventDefault();pgShow("info-card",true);return}
   if(e.target.closest("#nav-col")){navRail(!document.body.classList.contains("rail"));return}
   if(e.target.closest("#nav-srch"))palOpen()});
  sd.addEventListener("mouseover",e=>{const t=e.target.closest("a[data-g],#nav-ver,#nav-col,#nav-srch");if(t!==NAV_TIP.el){clearTimeout(NAV_TIP.t);navTip();if(t)NAV_TIP.t=setTimeout(()=>navTip(t),350);NAV_TIP.el=t}});
  sd.addEventListener("mouseleave",()=>{clearTimeout(NAV_TIP.t);NAV_TIP.el=null;navTip()});
+ /* 2.0.5: mit der Tastatur bedienbar – ↑/↓ nächster Eintrag, Pos1/Ende erster/letzter, Enter öffnet (scrollt mit) */
+ sd.addEventListener("keydown",e=>{if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key)||e.altKey||e.ctrlKey||e.metaKey)return;
+  const L=[...sd.querySelectorAll("#nav-srch,a[data-g],#nav-ver,#nav-col")].filter(x=>x.offsetParent);let i=L.indexOf(document.activeElement);if(i<0)return;
+  e.preventDefault();i=e.key==="Home"?0:e.key==="End"?L.length-1:Math.max(0,Math.min(L.length-1,i+(e.key==="ArrowDown"?1:-1)));
+  L[i].focus();L[i].scrollIntoView({block:"nearest"})});
  let r=false;try{r=localStorage.getItem("lp-rail")==="1"}catch(e){}navRail(r,true)}
 const NAV_KEY=[0,1,3,5,6,10];   /* Alt+1…6 → Bereich (wie die Leiste unten auf dem Handy) */
 let NAV_TIP={el:null,t:0};
@@ -8850,8 +8925,9 @@ function openAccount(){$("a-user").value=S.user;$("a-cur").value=$("a-pw").value
 async function saveAccount(){try{await api("/ui/api/account",{user:$("a-user").value,current:$("a-cur").value,password:$("a-pw").value,password2:$("a-pw2").value});adlg.close();toast("Konto gespeichert");load()}catch(e){toast(e.message,false)}}
 // ---- Zebra ----
 let ZN="";
-async function openZebra(name){ZN=name;$("z-title").textContent="Zebra verwalten: "+name;$("z-body").innerHTML='<p class="empty">Verbinde mit dem Drucker…</p>';zdlg.showModal();
+async function openZebra(name){ZN=name;$("z-title").textContent="Zebra verwalten: "+name;$("z-save").hidden=true;$("z-body").innerHTML='<p class="empty">Verbinde mit dem Drucker…</p>';zdlg.showModal();
  const d=await api("/ui/api/zebra?name="+encodeURIComponent(name)).catch(e=>({reachable:false,error:e.message}));
+ $("z-save").hidden=!d.reachable;
  if(!d.reachable){$("z-body").innerHTML=`<div class="alert bad">Drucker nicht erreichbar: ${esc(d.error||"")}</div>`;return}
  const st=d.status,v=Object.fromEntries(d.vars.map(x=>[x.key,x.value])),i=d.info||{};
  const stat=!st?`<div class="alert">Status nicht verfügbar</div>`:st.problems.length?`<div class="alert bad">${ic("warn")} ${esc(st.problems.join(" · "))}</div>`:`<div class="alert ok">${ic("check")} Bereit</div>`;
@@ -8867,7 +8943,6 @@ async function openZebra(name){ZN=name;$("z-title").textContent="Zebra verwalten
  <label>Medium<select id="z-media"><option value="">unverändert</option><option value="gap" ${mt.includes("gap")||mt.includes("web")?"selected":""}>Etiketten mit Lücke</option><option value="mark" ${mt.includes("mark")?"selected":""}>Schwarze Markierung</option><option value="continuous" ${mt.includes("cont")?"selected":""}>Endlos</option></select></label>
  <label>Druckbreite (Punkte)<input id="z-width" type="number" value="${esc(v["ezpl.print_width"]||"")}"></label>
  <label>Etikettenlänge (Punkte)<input id="z-len" type="number" placeholder="unverändert"></label></div>
- <div><button class="pri" type="button" onclick="zSave()">Im Drucker speichern</button></div>
  <h4>ZPL-/SGD-Konsole</h4><textarea id="z-cmd" rows="3" placeholder='z.B. ! U1 getvar "ip.addr"'></textarea>
  <div><button type="button" onclick="zSend()">Senden</button></div><pre id="z-out" style="display:none"></pre>`}
 async function zAction(a){if(["cancel","reset"].includes(a)&&!await cfAsk("Befehl an den Drucker",a==="reset"?"Drucker zurücksetzen?":"Aufträge im Drucker abbrechen?","Ausführen",true))return;try{await api("/ui/api/zebra/action",{name:ZN,action:a});toast("Befehl gesendet")}catch(e){toast(e.message,false)}}
@@ -8958,7 +9033,10 @@ function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn(
  if(inner)setTimeout(()=>{const e=$(inner);if(e)e.scrollIntoView({behavior:"smooth",block:"start"})},80)}
 /* Reiter oben auf der Seite; auf dem Handy alle Seiten der gewählten Kategorie (wischbar) */
 function pgTabs(){let t=$("pgtabs");const main=document.querySelector("main");if(!t){t=document.createElement("div");t.id="pgtabs";t.className="tabs";t.setAttribute("role","tablist");
-  main.insertBefore(t,main.firstChild);t.addEventListener("click",e=>{const x=e.target.closest("button");if(x)pgShow(x.dataset.id,true)})}
+  main.insertBefore(t,main.firstChild);t.addEventListener("click",e=>{const x=e.target.closest("button");if(x)pgShow(x.dataset.id,true)});
+  t.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;const B=[...t.querySelectorAll("button")];let i=B.indexOf(document.activeElement);if(i<0)return;
+   e.preventDefault();i=e.key==="Home"?0:e.key==="End"?B.length-1:(i+(e.key==="ArrowRight"?1:-1)+B.length)%B.length;const id=B[i].dataset.id;pgShow(id,true);
+   const n=t.querySelector(`[data-id="${id}"]`);if(n)n.focus()})}
  const g=PG_G,grp=NAV[g][3],L=(MOB()?NAV.filter(n=>n[3]===grp&&!n[4]).flatMap(n=>n[1].length>1?n[1]:[[n[1][0][0],n[0]]]):NAV[g][1]).filter(x=>!navOff(x[0]));
  const key=L.map(x=>x[0]).join()+"|"+PG_CUR+"|"+LANG;if(t.dataset.k===key)return;t.dataset.k=key;
  if(L.length<2){t.hidden=true;t.innerHTML="";return}t.hidden=false;
@@ -9445,6 +9523,8 @@ FEATURES = [
     ("debug_mode", "features", "debug_mode", "Oberfläche", "Debugging-Modus",
      "Symbol neben „>_“ für Notizen beim Testen, ausführlicheres Systemlog – keine Patientendaten notieren", "bool"),
     ("reprint", "jobs", "reprint_minutes", "Drucken", "„Nochmals drucken“", "Letzte Aufträge 10 Min. im Arbeitsspeicher", "minutes"),
+    ("portal_image", "printers", "portal_image", "Drucken", "Etiketten vom Befundportal als Bild drucken",
+     "Aus = mitgeschickte ZPL direkt (schärfer, schneller). Ein = Bild umwandeln, falls die ZPL anders aussieht als die Vorschau", "bool"),
     ("retry", "queue", "enabled", "Drucken", "Nachdrucken, wenn der Drucker wieder erreichbar ist",
      "Aus = Auftrag schlägt sofort fehl (empfohlen). Ein = wartet höchstens 5 Min.", "bool"),
     ("cups", "cups", "enabled", "Drucken", "Büro-/Dokumentdrucker (CUPS)",

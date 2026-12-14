@@ -1465,6 +1465,30 @@ class V205Tests(Base):
         for lang in ("en", "fr", "it"):
             self.assertEqual(au.missing(lp, lang), [], f"fehlende Übersetzungen ({lang}) – tools/i18n_source.py ergänzen")
 
+    def _portal_payload(self):
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect x="10" y="10" width="80" height="40"/></svg>'
+        return {"function": "print", "documents": [{"type": "sticker", "mimeType": "image/svg+xml",
+                "data": "data:image/svg+xml;base64," + base64.b64encode(svg).decode(),
+                "zpl": "^XA^CI28^FO24,24^ANN,28^FDTest^FS^XZ", "jobName": "Muster Max 01.01.1970", "nbCopies": 2,
+                "twoSidedPrinting": True}]}
+
+    def test_portal_documents_zpl(self):
+        sink = Sink(19387); self.addCleanup(sink.close)
+        self.cfg.save_manual_printers([{"name": "ZD411", "conn": "network", "ip": "127.0.0.1", "port": "19387", "language": "zpl", "dpi": 203}])
+        self.cfg.set("printers", "label", "ZD411"); self.cfg.save()
+        jobs = lp.portal_documents(self.cfg, self._portal_payload(), "127.0.0.1")
+        time.sleep(1.5)
+        self.assertEqual(jobs[0]["printer"], "ZD411"); self.assertEqual(jobs[0]["type"], "zpl"); self.assertEqual(jobs[0]["copies"], 2)
+        sent = b"".join(sink.data)
+        self.assertIn(b"^FDTest^FS", sent)
+        self.assertNotIn("Muster", json.dumps(jobs))                         # jobName (Patientendaten) wird nicht gespeichert
+        with self.assertRaises(ValueError):
+            lp.portal_documents(self.cfg, {"function": "print", "documents": []})
+
+    def test_portal_post_root_routed(self):
+        src = open(lp.SCRIPT_PATH, encoding="utf-8").read()
+        self.assertIn('if lp == "/" and "json" in self.headers.get("Content-Type", "").lower():', src)
+
     def test_nav_2_0_5(self):
         ui = lp.WEB_UI
         for k in ('"Diagnose & Logs"', "function palOpen", "function mbarInit", "function navRail", 'id="b-about"', "NAV_SEP=[3,5,6,10]",

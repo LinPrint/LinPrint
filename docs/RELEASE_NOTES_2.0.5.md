@@ -3,9 +3,15 @@
 Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 2.0.4 bleibt als Pre-release bestehen und wird durch 2.0.5 abgelöst. Die Handbücher (PDF) gelten weiter. Sie werden mit dem nächsten grösseren Update angepasst.
 
+## Befundportal
+- **Neues Auftragsformat:** LinPrint nimmt jetzt auch Aufträge an, die das Befundportal als JSON direkt an die Grundadresse schickt (`POST /` mit `documents`). Ohne Druckername druckt LinPrint auf den Etikettendrucker des Arbeitsplatzes bzw. den Standard-Etikettendrucker. Die Anzahl Kopien wird übernommen.
+- Schickt das Portal fertiges ZPL mit, wird es direkt gedruckt (schärfer, schneller). Neuer Schalter unter Funktionen → Drucken: **„Etiketten vom Befundportal als Bild drucken“**, falls die ZPL anders aussieht als die Vorschau. Shell: `sudo linprint config set printers.portal_image true`.
+- Der Auftragsname des Portals (enthält oft Patientendaten) wird weder gespeichert noch protokolliert.
+
 ## Navigation
 - **Menü links als eine Liste** mit Trennlinien, ohne Überschriften: Übersicht · Drucker · Aufträge | Arbeitsplätze · Statistik | Praxis | Funktionen & RMM · Sicherheit · Benachrichtigungen · Netzwerk | Update · Sicherung · Zertifikate · Diagnose & Logs.
 - **Zusammengehörige Seiten als Reiter oben**, zum Beispiel Drucker: Etikettendrucker · Büro-Drucker (CUPS) · Drucker suchen, oder Diagnose & Logs: Diagnose · Logs · Systemlog. Der zuletzt gewählte Reiter bleibt gespeichert. Der Reiter „Büro-Drucker (CUPS)“ erscheint erst, wenn CUPS unter Funktionen & RMM eingeschaltet ist.
+- **Mit der Tastatur bedienbar:** ↑/↓ wechselt den Eintrag, Pos1/Ende springt zum ersten/letzten, Enter öffnet. Bei den Reitern oben ←/→. Fokusrahmen in Petrol.
 - **Einklappbar** mit « unten links. Eingeklappt bleiben nur die Symbole, mit demselben Abstand zum Inhalt. Beim Darüberfahren erscheinen Name, Grund für einen Punkt, Inhalt und Tastenkürzel. Der Zustand bleibt im Browser gespeichert.
 - **Version unten links** („Version 2.0.5“) öffnet „Über LinPrint“. „Info“ ist aus dem Menü links nach oben rechts ins Admin-Menü gewandert („Über LinPrint“).
 - **Neue Symbole:** Zertifikat (Dokument mit Siegel), Sicherung (Archivbox), Benachrichtigungen (Umschlag, nicht mehr mit der Glocke zu verwechseln).
@@ -18,6 +24,9 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 - **Leiste unten** mit sechs Symbolen (Übersicht, Drucker, Arbeitsplätze, Praxis, Einstellungen, System). Roter Punkt mit Zahl oder gelber Punkt wie im Menü. Langes Drücken zeigt den Namen.
 - **Reiter oben wischbar**, die zuletzt gewählte Seite pro Bereich bleibt gespeichert. Die bisherige Klappliste entfällt.
 - Konsole, Notizen, Hinweise und Änderungsleiste liegen über der Leiste. Auf dem iPhone wird der untere Rand berücksichtigt.
+
+## Drucker
+- **Zebra verwalten:** „Im Drucker speichern“ steht jetzt unten neben „Schliessen“.
 
 ## Updates
 - **Update oben als Pille** („Update 2.0.5 verfügbar“, auf dem Handy kurz „2.0.5“), dazu ein gelber Punkt bei „Update“ (Handy: „System“) und eine Meldung in der Glocke.
