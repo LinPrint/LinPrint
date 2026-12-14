@@ -8,6 +8,7 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 - Schickt das Portal fertiges ZPL mit, wird es direkt gedruckt (schärfer, schneller). Neuer Schalter unter Funktionen → Drucken: **„Etiketten vom Befundportal als Bild drucken“**, falls die ZPL anders aussieht als die Vorschau. Shell: `sudo linprint config set printers.portal_image true`.
 - **Druckerliste für das Portal:** `getPrinters` liefert die Drucker jetzt als Liste mit Namen (`printers[].name`) und den Standard-Etikettendrucker (`default.sticker`). Im Portal steht dadurch der richtige Drucker statt „undefined“. Die reinen Namen stehen weiter unter `printerNames`.
 - Der Auftragsname des Portals (enthält oft Patientendaten) wird weder gespeichert noch protokolliert.
+- **„Druck-API nur für das Praxisnetz“** mit Hinweis: Pro Login im Befundportal lässt sich nur eine Druckdienst-Adresse eintragen. Die Einschränkung ist vor allem sinnvoll, wenn die Praxis mehrere Logins hat.
 
 ## Navigation
 - **Menü links als eine Liste** mit Trennlinien, ohne Überschriften: Übersicht · Drucker · Aufträge | Arbeitsplätze · Statistik | Praxis | Funktionen & RMM · Sicherheit · Benachrichtigungen · Netzwerk | Update · Sicherung · Zertifikate · Diagnose & Logs.
@@ -15,6 +16,8 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 - **Mit der Tastatur bedienbar:** ↑/↓ wechselt den Eintrag, Pos1/Ende springt zum ersten/letzten, Enter öffnet. Bei den Reitern oben ←/→. Fokusrahmen in Petrol.
 - **Einklappbar** mit « unten links. Eingeklappt bleiben nur die Symbole, mit demselben Abstand zum Inhalt. Beim Darüberfahren erscheinen Name, Grund für einen Punkt, Inhalt und Tastenkürzel. Der Zustand bleibt im Browser gespeichert.
 - **Version unten links** („Version 2.0.5“) öffnet „Über LinPrint“. „Info“ ist aus dem Menü links nach oben rechts ins Admin-Menü gewandert („Über LinPrint“).
+- **Logo oben links** führt zur Übersicht.
+- Ein **Verlauf am Rand** zeigt, dass es bei den Reitern oben weitergeht.
 - **Neue Symbole:** Zertifikat (Dokument mit Siegel), Sicherung (Archivbox), Benachrichtigungen (Umschlag, nicht mehr mit der Glocke zu verwechseln).
 
 ## Suche und Tastenkürzel (erweiterte Ansicht)
@@ -25,9 +28,17 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 - **Leiste unten** mit sechs Symbolen (Übersicht, Drucker, Arbeitsplätze, Praxis, Einstellungen, System). Roter Punkt mit Zahl oder gelber Punkt wie im Menü. Langes Drücken zeigt den Namen.
 - **Reiter oben wischbar**, die zuletzt gewählte Seite pro Bereich bleibt gespeichert. Die bisherige Klappliste entfällt.
 - Konsole, Notizen, Hinweise und Änderungsleiste liegen über der Leiste. Auf dem iPhone wird der untere Rand berücksichtigt.
+- **Kopfzeile bleibt oben** beim Scrollen.
+- **⋯-Menüs** öffnen als Fenster von unten. Am Computer öffnen sie je nach Platz nach oben oder unten.
+- **Desktop-Ansicht auf dem Handy:** keine Hover-Hinweise bei Touch, volle Bildschirmhöhe, Version unten links nicht mehr abgeschnitten.
+- **Keine seitliche Verschiebung** mehr: Die Statistik zeigt bei wenig Platz Karten. Werte mit Einheit (z. B. „1.05 km“) werden nie getrennt.
+- **Konsole:** Titel unter dem Logo bündig, auf dem Handy nicht mehr abgeschnitten.
 
 ## Drucker
 - **Zebra verwalten:** „Im Drucker speichern“ steht jetzt unten neben „Schliessen“.
+- **Umbenennen** (⋯ → „Umbenennen…“): Der Name erscheint im Befundportal und wird auch auf dem Zebra gesetzt (Gerätename). Standarddrucker, Arbeitsplätze, Statistik und Warteschlange übernehmen ihn. Ist der Zebra nicht erreichbar, wird der Name nachgetragen. Shell: `sudo linprint rename-printer ALT NEU`.
+- **„Fortsetzen“** direkt in der Druckerliste, wenn der Drucker pausiert ist.
+- Einen bereits entfernten Drucker nochmals entfernen meldet jetzt klar „nicht (mehr) vorhanden“.
 
 ## Updates
 - **Update oben als Pille** („Update 2.0.5 verfügbar“, auf dem Handy kurz „2.0.5“), dazu ein gelber Punkt bei „Update“ (Handy: „System“) und eine Meldung in der Glocke.
@@ -35,10 +46,17 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 
 ## Büro-Drucker (CUPS)
 - **Deinstallieren im Browser:** Beim Ausschalten gibt es zwei Wege: „Nur ausschalten“ (wie bisher) oder „Deinstallieren …“. Rotes Fenster, Wort „deinstallieren“ eintippen, vorher „Sicherung herunterladen“. Fortschrittsbalken, am Ende eine Meldung. Alle Büro-Warteschlangen werden gelöscht, Etikettendrucker sind nicht betroffen.
+- **Installieren direkt unter Funktionen:** Der Schalter „Büro-/Dokumentdrucker (CUPS)“ installiert CUPS mit Fortschrittsanzeige. Vorher verwies die Meldung auf den Reiter, der erst danach erscheint.
 - Die Deinstallation läuft über einen festen Hilfsdienst (`linprint-cups-remove.service`), der nur eine fest eingebaute Paketliste entfernt. Er führt nie die Programmdatei von LinPrint aus. Der Hilfsdienst wird bei der Installation bzw. beim Update eingerichtet. Fehlt er, zeigt LinPrint den Shell-Befehl `sudo linprint cups off --purge`.
 
 ## Debugging
-- **„Konfiguration zurücksetzen“** unter Funktionen & RMM, nur im Debugging-Modus. Auswahl mit Häkchen:
+- **Eigener Bereich „Debugging“** (Käfer, Petrol, „Test“), nur im Debugging-Modus. Auf dem Handy als 7. Symbol unten. Reiter: Notizen · Logs · Mitschnitt · Werkzeuge.
+- **Beim Einschalten** ein Fenster mit zwei Häkchen (beide leer): „Debugging-Infos an den Entwickler senden erlauben“ und „Browser-Fehler der Weboberfläche mitschreiben“. Beides lässt sich unter Werkzeuge wieder ausschalten und geht beim Beenden des Debugging-Modus automatisch aus.
+- **Notizen / Log senden per E-Mail:** Auswahl (Diagnose, Systemlog, Notizen), Option „IP-Adressen und Rechnernamen unkenntlich machen“, Vorschau vor dem Senden. Es wird nie automatisch gesendet. Ohne SMTP nur „Herunterladen“.
+- **Empfänger:** eigenes Feld unter Werkzeuge; leer = Support-E-Mail aus „Betreut von“. Mit Erlaubnis geht es an die Entwickler-Adresse (`sudo linprint config set debug.dev_email …`), die auch unter „Über LinPrint“ steht.
+- **Browser-Fehler** (optional): JS-Fehler, fehlgeschlagene oder langsame Abfragen, Browser, Fenstergrösse und Seite im Systemlog – keine Feldinhalte. PCs mit abgelehntem Zertifikat stehen unter Logs.
+- Shell: `sudo linprint debugging status|preview|send|browser on|off|send-dev on|off|to ADRESSE`, `sudo linprint feature debug_mode on --send-to-developer --browser-log`.
+- **„Konfiguration zurücksetzen“** unter Debugging → Werkzeuge (vorher Funktionen & RMM). Auswahl mit Häkchen:
   - vorgewählt: Drucker, Einstellungen, Arbeitsplätze und PCs, Statistik/Letzte Drucke/Meldungen, Debugging-Notizen
   - nicht vorgewählt: Praxis-Stammdaten, Statusseite, Zertifikate (mit Warnung)
   - bleibt immer: IP-Adresse/Netzwerk, Ports, Admin-Konto mit Passwort
@@ -66,7 +84,8 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 - **Web-Konsole:** mehrere Befehle auf einmal, getrennt mit `;` oder Zeilenumbruch (z. B. eingefügt). Sie laufen nacheinander. Bricht einer ab, werden die restlichen nicht ausgeführt.
 - **Texte ohne Bezug auf den Pi**, wenn LinPrint nicht auf einem Raspberry Pi läuft („Gerät“).
 - **Fehlende Übersetzungen** (Englisch, Französisch, Italienisch) ergänzt. Eine automatische Prüfung meldet künftig jeden fehlenden Text.
-- **Abstände:** Kleine Beschreibungstexte stehen nicht mehr direkt an der Box darunter.
+- **Abstände:** Kleine Beschreibungstexte stehen nicht mehr direkt an der Box darunter. Einheitliche Abstände um Knöpfe; eine automatische Prüfung kontrolliert Abstände, Menüs und Breite in allen Ansichten, Grössen und Sprachen.
+- **Systemlog** in richtiger zeitlicher Reihenfolge (auch Export und Diagnose).
 
 ## Für Entwickler
 - `tools/i18n_audit.py` listet Texte ohne Übersetzung (auch als Test).

@@ -1266,6 +1266,8 @@
   "Zur Übersicht": "Alla panoramica",
   "leer = Support-E-Mail aus „Betreut von“": "vuoto = e-mail di supporto da «Assistito da»",
   "Arbeitsplatz/PC": "postazione/PC",
-  "Arbeitsplätze/PCs": "postazioni/PC"
+  "Arbeitsplätze/PCs": "postazioni/PC",
+  "Etiketten vom Befundportal als Bild drucken": "Stampa le etichette del portale referti come immagine",
+  "Aus = mitgeschickte ZPL direkt (schärfer, schneller). Ein = Bild umwandeln, falls die ZPL anders aussieht als die Vorschau": "Disattivato = stampa direttamente lo ZPL inviato (più nitido, più veloce). Attivato = converti l’immagine se lo ZPL appare diverso dall’anteprima"
  }
 }

@@ -1266,6 +1266,8 @@
   "Zur Übersicht": "To the overview",
   "leer = Support-E-Mail aus „Betreut von“": "empty = support e-mail from “Supported by”",
   "Arbeitsplatz/PC": "workstation/PC",
-  "Arbeitsplätze/PCs": "workstations/PCs"
+  "Arbeitsplätze/PCs": "workstations/PCs",
+  "Etiketten vom Befundportal als Bild drucken": "Print labels from the results portal as image",
+  "Aus = mitgeschickte ZPL direkt (schärfer, schneller). Ein = Bild umwandeln, falls die ZPL anders aussieht als die Vorschau": "Off = print the supplied ZPL directly (sharper, faster). On = convert the image, if the ZPL looks different from the preview"
  }
 }

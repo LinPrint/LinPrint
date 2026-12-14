@@ -17,7 +17,7 @@ from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:33600"
 USER = sys.argv[2] if len(sys.argv) > 2 else "admin"
 PW = sys.argv[3] if len(sys.argv) > 3 else ""
-SIZES = {"desktop": (1366, 820), "laptop": (1024, 700), "handy": (390, 844)}
+SIZES = {"desktop": (1366, 820), "laptop": (1024, 700), "handy": (390, 844), "handy-desktopansicht": (980, 1900)}
 DE = re.compile(r"[äöüÄÖÜß]|\b(und|nicht|oder|wird|werden|Drucker|Einstellungen|Speichern|Abbrechen|hinzufügen|löschen|Sicherung|Arbeitsplätze?)\b")
 ALLOW = re.compile(r"Adrian Meier|IT-Büro|Praxis Dr\. Muster|LinPrint|Zebra|Labor|Empfang|Befundportal|^[A-ZÄÖÜ][a-zäöü]+ ?[A-ZÄÖÜ]?[a-zäöü]*$")
 
@@ -28,6 +28,19 @@ JS_TRUNC = r"""() => [...document.querySelectorAll('button, a.btn, summary')].fi
   const t = b.innerText.trim(); if (!t || t.length < 2) return false;
   return b.scrollWidth > b.clientWidth + 1 || [...b.querySelectorAll('*')].some(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow === 'ellipsis');
 }).map(b => b.innerText.trim().replace(/\s+/g, ' ').slice(0, 60))"""
+JS_LAYOUT = r"""() => { const out = [], vis = e => { const r = e.getBoundingClientRect(); return r.width && r.height && getComputedStyle(e).visibility !== 'hidden' };
+  if (document.documentElement.scrollWidth > innerWidth + 1) out.push('Seite breiter als Fenster: ' + (document.documentElement.scrollWidth - innerWidth) + ' px');
+  const blocks = [...document.querySelectorAll('main h2,main h3,main h4,main label,main input,main select,main textarea,main p,main .alert')].filter(vis);
+  for (const b of [...document.querySelectorAll('main button')].filter(vis)) { const r = b.getBoundingClientRect();
+    for (const e of blocks) { if (e.contains(b) || b.contains(e)) continue; const q = e.getBoundingClientRect();
+      if (q.right <= r.left || q.left >= r.right) continue;
+      const gap = q.top >= r.bottom ? q.top - r.bottom : r.top >= q.bottom ? r.top - q.bottom : -1;
+      if (gap >= 0 && gap < 6) { out.push('Abstand ' + Math.round(gap) + ' px: „' + b.innerText.trim().slice(0, 30) + '“ ↔ ' + e.tagName.toLowerCase() + ' „' + (e.innerText || e.placeholder || '').trim().slice(0, 30) + '“'); break } } }
+  return out }"""
+JS_MENU = r"""async () => { const out = []; const ds = [...document.querySelectorAll('main details.menu')].filter(d => d.getBoundingClientRect().width).slice(0, 3);
+  for (const d of ds) { d.scrollIntoView({block:'center'}); await new Promise(r => setTimeout(r, 80)); d.open = true; d.dispatchEvent(new Event('toggle')); await new Promise(r => setTimeout(r, 120)); const p = d.querySelector('.pop');
+    if (p) { const r = p.getBoundingClientRect(); if (r.left < 0 || r.right > innerWidth + 1 || r.top < 0 || r.bottom > innerHeight + 1) out.push('Menü ausserhalb: ' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + '×' + Math.round(r.height)) }
+    d.open = false; document.body.classList.remove('sheet') } return out }"""
 JS_TEXT = r"""() => { const out = new Set(); const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n; (n = w.nextNode());) { const p = n.parentElement; if (!p || p.closest('script,style,code,pre,kbd,textarea,#con,.notes,#dbg,[data-noi18n]')) continue;
     const r = p.getBoundingClientRect(); if (!r.width || !r.height) continue; const t = n.nodeValue.replace(/\s+/g, ' ').trim(); if (t.length > 2) out.add(t) }
@@ -35,14 +48,14 @@ JS_TEXT = r"""() => { const out = new Set(); const w = document.createTreeWalker
 
 
 async def run():
-    trunc, german = {}, {}
+    trunc, german, layout = {}, {}, {}
     async with async_playwright() as pw:
         br = await pw.chromium.launch()
         for lang in os.environ.get("LANGS", "de,en,fr,it").split(","):
             for size, (w, h) in SIZES.items():
                 if os.environ.get("SIZES") and size not in os.environ["SIZES"].split(","):
                     continue
-                ctx = await br.new_context(viewport={"width": w, "height": h}, is_mobile=size == "handy", has_touch=size == "handy")
+                ctx = await br.new_context(viewport={"width": w, "height": h}, is_mobile=size.startswith("handy"), has_touch=size.startswith("handy"))
                 q = await ctx.new_page()
                 await q.goto(BASE + "/login")
                 await q.fill("#u", USER); await q.fill("#p", PW); await q.press("#p", "Enter")
@@ -60,6 +73,9 @@ async def run():
                         key = f"{lang}/{size}/{view}/{pg}"
                         for t in await q.evaluate(JS_TRUNC):
                             trunc.setdefault(t, set()).add(key)
+                        if lang == "de":
+                            for t in await q.evaluate(JS_LAYOUT) + await q.evaluate(JS_MENU):
+                                layout.setdefault(t, set()).add(f"{size}/{view}/{pg}")
                         if lang != "de":
                             for t in await q.evaluate(JS_TEXT):
                                 if DE.search(t) and not ALLOW.search(t):
@@ -72,7 +88,10 @@ async def run():
     print(f"Deutsche Reste in en/fr/it: {len(german)}")
     for t, where in sorted(german.items()):
         print(f"  „{t[:90]}“  {', '.join(sorted(where)[:3])}{' …' if len(where) > 3 else ''}")
-    return 1 if trunc or german else 0
+    print(f"Layout (Breite, Abstände, Menüs): {len(layout)}")
+    for t, where in sorted(layout.items()):
+        print(f"  {t}  {', '.join(sorted(where)[:3])}{' …' if len(where) > 3 else ''}")
+    return 1 if trunc or german or layout else 0
 
 if __name__ == "__main__":
     sys.exit(asyncio.run(run()))

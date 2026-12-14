@@ -1429,6 +1429,8 @@ T = [
     ('leer = Support-E-Mail aus „Betreut von“', 'empty = support e-mail from “Supported by”', 'vide = e-mail du support de « Suivi par »', 'vuoto = e-mail di supporto da «Assistito da»'),
     ('Arbeitsplatz/PC', 'workstation/PC', 'poste/PC', 'postazione/PC'),
     ('Arbeitsplätze/PCs', 'workstations/PCs', 'postes/PC', 'postazioni/PC'),
+    ('Etiketten vom Befundportal als Bild drucken', 'Print labels from the results portal as image', 'Imprimer les étiquettes du portail de résultats en image', 'Stampa le etichette del portale referti come immagine'),
+    ('Aus = mitgeschickte ZPL direkt (schärfer, schneller). Ein = Bild umwandeln, falls die ZPL anders aussieht als die Vorschau', 'Off = print the supplied ZPL directly (sharper, faster). On = convert the image, if the ZPL looks different from the preview', 'Désactivé = imprimer directement le ZPL fourni (plus net, plus rapide). Activé = convertir l’image si le ZPL diffère de l’aperçu', 'Disattivato = stampa direttamente lo ZPL inviato (più nitido, più veloce). Attivato = converti l’immagine se lo ZPL appare diverso dall’anteprima'),
 ]
 
 LANGS = ("en", "fr", "it")

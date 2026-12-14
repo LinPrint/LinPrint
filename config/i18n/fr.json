@@ -1266,6 +1266,8 @@
   "Zur Übersicht": "Vers l’aperçu",
   "leer = Support-E-Mail aus „Betreut von“": "vide = e-mail du support de « Suivi par »",
   "Arbeitsplatz/PC": "poste/PC",
-  "Arbeitsplätze/PCs": "postes/PC"
+  "Arbeitsplätze/PCs": "postes/PC",
+  "Etiketten vom Befundportal als Bild drucken": "Imprimer les étiquettes du portail de résultats en image",
+  "Aus = mitgeschickte ZPL direkt (schärfer, schneller). Ein = Bild umwandeln, falls die ZPL anders aussieht als die Vorschau": "Désactivé = imprimer directement le ZPL fourni (plus net, plus rapide). Activé = convertir l’image si le ZPL diffère de l’aperçu"
  }
 }
