@@ -1485,6 +1485,16 @@ class V205Tests(Base):
         with self.assertRaises(ValueError):
             lp.portal_documents(self.cfg, {"function": "print", "documents": []})
 
+    def test_getprinters_objects_for_portal(self):
+        self.add("ZD411", 19388); self.cfg.set("printers", "label", "ZD411"); self.cfg.save()
+        h = type("H", (), {"cfg": self.cfg, "client_ip": "10.0.0.5"})()
+        d = lp.ApiHandler.printers_payload(h) if hasattr(lp, "ApiHandler") else None
+        if d is None:
+            self.skipTest("Handler-Klasse anders benannt")
+        self.assertEqual(d["printers"][0]["name"], "ZD411")                 # Portal liest printers[].name
+        self.assertEqual(d["default"]["sticker"], "ZD411")
+        self.assertEqual(d["printerNames"], ["ZD411"])
+
     def test_portal_post_root_routed(self):
         src = open(lp.SCRIPT_PATH, encoding="utf-8").read()
         self.assertIn('if lp == "/" and "json" in self.headers.get("Content-Type", "").lower():', src)

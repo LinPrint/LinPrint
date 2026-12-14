@@ -6,6 +6,7 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 ## Befundportal
 - **Neues Auftragsformat:** LinPrint nimmt jetzt auch Aufträge an, die das Befundportal als JSON direkt an die Grundadresse schickt (`POST /` mit `documents`). Ohne Druckername druckt LinPrint auf den Etikettendrucker des Arbeitsplatzes bzw. den Standard-Etikettendrucker. Die Anzahl Kopien wird übernommen.
 - Schickt das Portal fertiges ZPL mit, wird es direkt gedruckt (schärfer, schneller). Neuer Schalter unter Funktionen → Drucken: **„Etiketten vom Befundportal als Bild drucken“**, falls die ZPL anders aussieht als die Vorschau. Shell: `sudo linprint config set printers.portal_image true`.
+- **Druckerliste für das Portal:** `getPrinters` liefert die Drucker jetzt als Liste mit Namen (`printers[].name`) und den Standard-Etikettendrucker (`default.sticker`). Im Portal steht dadurch der richtige Drucker statt „undefined“. Die reinen Namen stehen weiter unter `printerNames`.
 - Der Auftragsname des Portals (enthält oft Patientendaten) wird weder gespeichert noch protokolliert.
 
 ## Navigation

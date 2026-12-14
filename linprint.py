@@ -6121,7 +6121,12 @@ class ApiHandler(BaseHandler):
         st = match_station(self.cfg, self.client_ip)  # Standarddrucker dieses Arbeitsplatzes
         if st:
             doc, lab = st.get("document") or doc, st.get("label") or lab
-        return {"printers": [p["name"] for p in printers], "printerDetails": printers,
+        # 2.0.5: „printers“ als Objekte mit name (so liest es das Befundportal: printers[].name, default.sticker);
+        # die reinen Namen stehen weiter in „printerNames“
+        objs = [{"name": p["name"], "uid": p["name"], "type": "label" if p.get("type") != "system" else "document",
+                 "model": p.get("model", ""), "status": p.get("status", ""), "isDefault": p["name"] in (lab, doc)} for p in printers]
+        return {"printers": objs, "printerNames": [p["name"] for p in printers], "printerDetails": printers,
+                "default": {"sticker": lab, "label": lab, "document": doc},
                 "defaultPrinters": {"document": doc, "label": lab}, "document": doc, "label": lab,
                 "systemDefault": cups_default()}
 
