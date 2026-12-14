@@ -7583,6 +7583,8 @@ section.card .hint+.btns,section.card .hint+table,section.card .hint+.tw,section
 /* Punkt 43: Menü links – flache Liste, Suche oben, Version und Einklappen unten */
 #side .srch{display:flex;align-items:center;gap:9px;width:100%;margin:0 0 10px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:none;color:var(--mute);font:inherit;font-size:14px;cursor:pointer;text-align:left}
 #side .srch:hover{border-color:var(--acc);color:var(--ink)}#side .srch .ic{width:17px;height:17px;flex:none}
+#pal .pesc{flex:none;min-height:0;height:32px;padding:0 14px;border-radius:8px;font:600 13.5px ui-monospace,monospace;color:var(--mute);background:var(--soft);border:1px solid var(--line)}
+#pal .pesc:hover{color:var(--acc);border-color:var(--acc)}
 #side .srch kbd,#pal kbd{margin-left:auto;font:11px ui-monospace,monospace;opacity:.75;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
 #side .sep{height:1px;background:var(--line);margin:8px 8px;flex:none}
 #side a[data-g]{color:var(--ink);text-decoration:none}#side a[data-g]:hover{background:var(--soft)}
@@ -9000,7 +9002,7 @@ function palItems(){const R=[],seen=new Set(),add=(t,sub,ico,go,kw)=>{t=String(t
 let PAL={sel:0,list:[],all:[]};
 function palOpen(){if(!S||document.body.classList.contains("simple"))return;if(typeof closeMenus==="function")closeMenus();let d=$("pal");
  if(!d){d=document.createElement("dialog");d.id="pal";d.setAttribute("aria-label",T("Suchen"));
-  d.innerHTML=`<div class="pi">${ic("search")}<input id="pal-q" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${esc(T("Menü, Einstellungen, Drucker, PCs, Befehle …"))}" aria-label="${esc(T("Suchen"))}"><kbd>Esc</kbd></div><div id="pal-l" role="listbox"></div><div class="pf">↑↓ ${esc(T("auswählen"))} · Enter ${esc(T("öffnen"))} · Esc ${esc(T("schliessen"))}</div>`;
+  d.innerHTML=`<div class="pi">${ic("search")}<input id="pal-q" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${esc(T("Menü, Einstellungen, Drucker, PCs, Befehle …"))}" aria-label="${esc(T("Suchen"))}"><button type="button" class="pesc" onclick="$('pal').close()" title="${esc(T("Schliessen"))} (Esc)">Esc</button></div><div id="pal-l" role="listbox"></div><div class="pf">↑↓ ${esc(T("auswählen"))} · Enter ${esc(T("öffnen"))} · Esc ${esc(T("schliessen"))}</div>`;
   document.body.appendChild(d);const q=$("pal-q");q.oninput=()=>{PAL.sel=0;palRender()};
   q.onkeydown=e=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();PAL.sel=Math.max(0,Math.min(PAL.list.length-1,PAL.sel+(e.key==="ArrowDown"?1:-1)));palRender(true)}
    else if(e.key==="Enter"){e.preventDefault();palGo(PAL.sel)}};
