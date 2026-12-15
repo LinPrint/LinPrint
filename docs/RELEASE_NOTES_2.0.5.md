@@ -63,6 +63,48 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 - Vorher wird automatisch eine Sicherung angelegt. Bestätigen mit dem Wort „reset“. Danach startet LinPrint neu.
 - Shell: `sudo linprint reset --config` (fragt jeden Teil einzeln) oder z. B. `sudo linprint reset --config --printers --settings`, `--all`.
 
+## Übersicht (erweiterte Ansicht)
+- **Vier Karten** unter den Druckern: Gerät, Netzwerk, Aktivität, Praxis – mit „Mehr …“ und Kopierknöpfen für IP, MAC und Ports.
+- **Erreichbarkeit – letzte 24 Stunden:** Drucker und Netz (Gateway) als Streifen (grün/gelb/rot) und Drucke pro Stunde. Nutzt die ohnehin laufende Druckerprüfung, keine zusätzliche Last.
+
+## Etikettengrösse (Portal ↔ Drucker)
+- LinPrint vergleicht das Format der Vorlage (z. B. 57 × 32 mm, Rand 2/3 mm) mit dem Etikett im Drucker. Passt es nicht, wird die Vorlage **mittig gesetzt und bei Bedarf verkleinert**; Barcode-Striche werden auf ganze Druckpunkte gerundet und bleiben lesbar. Auch eine ZPL für eine andere Auflösung (203/300 dpi) wird erkannt.
+- Pro Drucker unter **Zebra verwalten → Etikettengrösse:** Etikettenbreite, „Automatisch anpassen / Nur warnen / Aus“ und Feinabgleich ±10 mm. Hinweis in der Druckerliste, wenn das Portal falsch eingestellt ist.
+- „Etikett prüfen & drucken“ zeigt die Vorlage genau so, wie sie aufs Etikett käme (SVG/PNG; PDF geht nie an den Zebra).
+- Shell: `sudo linprint printer label NAME [--width 55] [--fit auto|warn|off] [--shift-x 0.5] [--shift-y 0]`
+
+## Portale
+- Tolerantere Annahme für weitere Portale: Liste ohne `documents`, weitere Feldnamen (content, base64, copies …), PNG, `data:`-Adressen als Text, `text/plain` und Formular. Unbekannte Felder führen nie zu einem Fehler.
+- PDF geht nie an den Zebra, sondern an den Büro-/Dokumentdrucker.
+- „Etiketten vom Portal immer als Bild drucken“ ist nur noch ein Notfall-Schalter unter Debugging → Werkzeuge.
+
+## Drucker
+- **Adresse des Druckers ändern** (vereinfachte Ansicht): eigenes Fenster, nur IP (Port unter „Mehr …“), Verbindungstest vor dem Speichern. Shell: `sudo linprint printer set-ip NAME IP`.
+- **Umbenennen** im Browser repariert (Bestätigung erschien nicht richtig).
+- Kopierknopf neben jedem Port.
+
+## Exporte (CSV für Excel)
+- „Exportieren …“ bei Statistik, Aufträgen, PCs, Druckern, Aktivitätsprotokoll, Benachrichtigungen, Update-Verlauf und Sicherheitscheck – mit Zeitraum. Nie Druckinhalte, Auftragsnamen oder Passwörter.
+- Shell: `sudo linprint export stats|jobs|pcs|printers|audit|alerts|updates|security [--from] [--to] [--file]`
+- Debugging: alles einzeln herunterladbar (Notizen, Mitschnitt, Browser-Fehler, Aktivität) oder als ZIP, auf Wunsch anonymisiert. Shell: `sudo linprint debugging download [--anon]`.
+
+## Debugging
+- **Mitschnitt** neu gestaltet (auch unter „Dienst“): Status, 15/60 Min. starten, Beenden, Herunterladen, Liste der letzten Aufrufe.
+- Entwickler-Adresse direkt im Fenster „Debugging-Modus einschalten“ und unter Werkzeuge eintragbar; gesperrte Felder zeigen den Grund. Shell: `sudo linprint debugging dev ADRESSE`.
+- Behoben: `linprint debugging …` rief den falschen Befehl auf.
+
+## CUPS und Updates
+- Fehlende Helfer (nach einem Update über die Weboberfläche) trägt jeder `sudo linprint …`-Befehl still nach; sonst `sudo linprint repair`. Statt der roten Meldung ein Fenster mit dem Befehl zum Kopieren.
+- **Fortschritt im eigenen Fenster** (Update, CUPS installieren/deinstallieren) – schliessbar, läuft weiter, oben eine Pille zum Wiederöffnen.
+
+## Oberfläche
+- Konto-Menü auf dem Handy (Sprache, Darstellung) wieder bedienbar.
+- Reiter: richtige Markierung; in der vereinfachten Ansicht keine Reiter mehr.
+- Desktop-Ansicht auf dem Handy: lange Befehle und Fingerabdrücke brechen um, die Seite verschiebt sich nicht mehr.
+- ⋯-Knopf auf gleicher Höhe wie „Kalibrieren“, „Vorabversion“-Pille zentriert.
+- Grüne Bestätigung mit Inhalt bei jeder Änderung (z. B. „Umbenannt: ZD411 → Empfang ZD411“).
+- „Das ist neu“ nach dem Update zeigt die Neuerungen von 2.0.5.
+
 ## Installation
 - **Frage bei jeder Neuinstallation** (Shell):
   1. Weboberfläche mit Statusseite (Standard)

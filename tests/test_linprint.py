@@ -1497,7 +1497,7 @@ class V205Tests(Base):
 
     def test_portal_post_root_routed(self):
         src = open(lp.SCRIPT_PATH, encoding="utf-8").read()
-        self.assertIn('if lp == "/" and "json" in self.headers.get("Content-Type", "").lower():', src)
+        self.assertIn('if lp in ("/", "/documents", "/printdocuments") and "multipart" not in', src)
 
     def test_nav_2_0_5(self):
         ui = lp.WEB_UI
@@ -1509,3 +1509,86 @@ class V205Tests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PORTAL_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="223px" height="132px"><rect width="100%" height="100%" fill="white"/>'
+              '<g transform="rotate(0) translate(8 11)"><svg width="174px" height="16px" x="4px" y="0px"><text x="0" y="13" font-size="15px">XXXX</text></svg>'
+              '<svg width="208px" height="38px" x="0px" y="30px"><svg width="149px" height="38px" x="0px" y="0px" viewBox="0 0 149 38"><g style="fill:#000;">'
+              + "".join(f'<rect x="{x}" y="0" width="{w}" height="38"/>' for x, w in
+                        [(0, 1.5), (3, 1.5), (6, 1.5), (9, 4.5), (18, 1.5), (24, 1.5), (27, 4.5), (33, 4.5), (39, 1.5), (42, 4.5), (51, 1.5), (57, 1.5)])
+              + '</g></svg></svg></g></svg>').encode()
+
+
+class V205bTests(Base):
+    """2.0.5, Punkte 22–44."""
+
+    def test_svg_label_info_and_mismatch(self):
+        i = lp.svg_label_info(PORTAL_SVG)
+        self.assertEqual((i["w"], i["h"], i["ox"], i["oy"], i["module"]), (223.0, 132.0, 8.0, 11.0, 1.5))
+        p = {"name": "T", "dpi": 203, "label_w_mm": "55"}
+        lp._LABEL_GEOM["T"] = (9e18, {"width": 448, "length": 248})
+        chk = lp.label_fit_check(p, i)
+        self.assertTrue(chk["mismatch"])
+        self.assertEqual((chk["portal"], chk["rand"], chk["label"]), ("57 × 32 mm", "2/3 mm", "55 × 31 mm"))
+        lp._LABEL_GEOM["T"] = (9e18, {"width": 456, "length": 256})
+        self.assertFalse(lp.label_fit_check({"name": "T", "dpi": 203}, i)["mismatch"])
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert fehlt")
+    def test_fit_keeps_barcode_modules_whole(self):
+        import re as _re
+        lp._LABEL_GEOM["T"] = (9e18, {"width": 440, "length": 248})
+        z = lp.svg_fit_zpl({"name": "T", "dpi": 203}, PORTAL_SVG)
+        m = _re.search(rb"\^GFA,(\d+),\d+,(\d+),([0-9A-F]+)", z)
+        bpr, bits = int(m.group(2)), bytes.fromhex(m.group(3).decode())
+        widths = None
+        for y in range(int(m.group(1)) // bpr):
+            runs = [len(r) for r in _re.findall("1+", "".join(f"{b:08b}" for b in bits[y * bpr:(y + 1) * bpr]))]
+            if len(runs) >= 10:
+                widths = set(runs)
+                break
+        self.assertEqual(widths, {3, 9})   # 1,5 px → 3 Punkte, 4,5 px → 9 Punkte, gleichmässig
+
+    def test_zpl_shift(self):
+        p = {"dpi": 203, "shift_x_mm": "1", "shift_y_mm": "0"}
+        self.assertIn(b"^LH8,0", lp.zpl_shift(b"^XA^FO1,1^FDx^FS^XZ", p))
+        self.assertIn(b"^LH18,5", lp.zpl_shift(b"^XA^LH10,5^XZ", p))
+
+    def test_portal_tolerant(self):
+        d = lp.portal_normalize({"content": "data:image/svg+xml;utf8,%3Csvg%2F%3E", "copies": 2, "kind": "label"})
+        self.assertEqual((d["nbCopies"], d["type"]), (2, "label"))
+        self.assertEqual(lp.decode_value(d["data"]), b"<svg/>")
+        d = lp.portal_normalize({"data": "^XA^FDx^FS^XZ"})
+        self.assertTrue(d["zpl"].startswith("^XA"))
+        self.assertEqual(lp.detect_kind(b"\x89PNG\r\n\x1a\n"), "png")
+
+    def test_exports(self):
+        lp.STATS.add("Labor", 3)
+        name, text = lp.export_csv(self.cfg, "stats")
+        self.assertTrue(text.startswith("﻿Datum;Drucker;"))
+        self.assertIn(";Labor;Etiketten;3;1", text)
+        for w in lp.EXPORTS:
+            self.assertTrue(lp.export_csv(self.cfg, w)[0].endswith(".csv"))
+        with self.assertRaises(lp.PrintError):
+            lp.export_csv(self.cfg, "stats", "gestern")
+
+    def test_debugging_cli_dispatch_and_repair(self):
+        src = open(lp.__file__, encoding="utf-8").read()
+        self.assertIn('"debugging": lambda: cmd_debugging(cfg, args)', src)
+        self.assertEqual(src.count("def cmd_debug(cfg, args):"), 1)
+        self.assertIn("sudo linprint repair", src)
+
+    def test_set_printer_label_and_address(self):
+        self.cfg.save_manual_printers([{"name": "Z", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "zpl", "dpi": 203}])
+        r = lp.set_printer_label(self.cfg, "Z", "55", "warn", "0.7", "-1")
+        self.assertEqual(r, {"label_w_mm": "55", "label_fit": "warn", "shift_x_mm": "0.5", "shift_y_mm": "-1"})
+        with self.assertRaises(lp.PrintError):
+            lp.set_printer_label(self.cfg, "Z", "500")
+        with self.assertRaises(lp.PrintError):   # niemand antwortet → nicht speichern
+            lp.set_printer_address(self.cfg, "Z", "127.0.0.1", "1")
+        self.assertEqual(self.cfg.manual_printers()[0]["port"], "1")
+
+    def test_ui_points(self):
+        ui = lp.WEB_UI
+        for s in ("function helperErr", "function progDlg", "function ovInfo", "function expDlg", "function labHTML",
+                  "function capList", "Prüfen & Speichern", "body.sheet header:has(details[open])", 'cfAsk("Drucker umbenennen"'):
+            self.assertIn(s, ui)

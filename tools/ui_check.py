@@ -30,6 +30,12 @@ JS_TRUNC = r"""() => [...document.querySelectorAll('button, a.btn, summary')].fi
 }).map(b => b.innerText.trim().replace(/\s+/g, ' ').slice(0, 60))"""
 JS_LAYOUT = r"""() => { const out = [], vis = e => { const r = e.getBoundingClientRect(); return r.width && r.height && getComputedStyle(e).visibility !== 'hidden' };
   if (document.documentElement.scrollWidth > innerWidth + 1) out.push('Seite breiter als Fenster: ' + (document.documentElement.scrollWidth - innerWidth) + ' px');
+  for (const c of [...document.querySelectorAll('main section.card')].filter(vis)) { const cr = c.getBoundingClientRect();
+    for (const e of c.querySelectorAll('code,span,a,button,input,select,p,td,div')) { if (!vis(e)) continue; const r = e.getBoundingClientRect();
+      let sc = e.parentElement, scroll = false; while (sc && sc !== c) { const o = getComputedStyle(sc).overflowX; if (o === 'auto' || o === 'scroll' || o === 'hidden') { scroll = true; break } sc = sc.parentElement }
+      if (!scroll && (r.right > cr.right + 2 || r.left < cr.left - 2)) { out.push('Abgeschnitten in ' + c.id + ': ' + e.tagName.toLowerCase() + ' „' + (e.innerText || '').trim().slice(0, 30) + '“'); break } } }
+  for (const b of [...document.querySelectorAll('main button[disabled],main input[disabled]')].filter(vis)) {
+    const box = b.closest('label,.fx,div'); if (!b.title && !(box && /keine|fehlt|nur|zuerst|erst/i.test(box.innerText || ''))) out.push('Gesperrt ohne Grund: ' + (b.id || b.innerText || '').slice(0, 30)) }
   const blocks = [...document.querySelectorAll('main h2,main h3,main h4,main label,main input,main select,main textarea,main p,main .alert')].filter(vis);
   for (const b of [...document.querySelectorAll('main button')].filter(vis)) { const r = b.getBoundingClientRect();
     for (const e of blocks) { if (e.contains(b) || b.contains(e)) continue; const q = e.getBoundingClientRect();
