@@ -1399,8 +1399,9 @@ class V204Tests(Base):
         lp.save_praxis(self.cfg, {"external_it": "Muster Informatik AG, 044 123 45 67"})
         self.assertEqual(lp.load_praxis(self.cfg)["external_it"], "Muster Informatik AG, 044 123 45 67")
 
-    def test_no_support_bar_on_status_and_login(self):
-        self.assertNotIn("{{support}}", lp.STATUS_HTML); self.assertNotIn("{{support}}", lp.LOGIN_HTML)
+    def test_no_support_bar_on_login(self):
+        # 2.0.7 (Punkt 56): „Betreut von“ steht wieder auf der Statusseite, nicht auf der Anmeldeseite
+        self.assertIn("{{support}}", lp.STATUS_HTML); self.assertNotIn("{{support}}", lp.LOGIN_HTML)
 
     def test_cups_off_clears_document_default(self):
         self.cfg.set("cups", "enabled", "true"); self.cfg.set("printers", "document", "HP_Buero")
@@ -1501,7 +1502,7 @@ class V205Tests(Base):
 
     def test_nav_2_0_5(self):
         ui = lp.WEB_UI
-        for k in ('"Diagnose & Logs"', "function palOpen", "function mbarInit", "function navRail", 'id="b-about"', "NAV_SEP=[3,5,8,13,18]", "function sendDlg", "function debugOnDlg", "function renamePrinter",
+        for k in ('"Diagnose & Logs"', "function palOpen", "function mbarInit", "function navRail", 'id="b-about"', "NAV_SEP=[3,5,8,12,17]", "function sendDlg", "function debugOnDlg", "function renamePrinter",
                   "body.rail.pages main{margin-left:88px!important}", "env(safe-area-inset-bottom)"):
             self.assertIn(k, ui)
         self.assertNotIn('"info-card","Info","info"', ui)                    # Info nicht mehr im Menü links
@@ -1631,4 +1632,91 @@ class V206Tests(Base):
         ui = lp.WEB_UI
         for s in ('id="mail-card"', 'id="sup-card"', 'id="spv-card"', "function mailState", "function conFit", "let CAPF", "function tkTest"):
             self.assertIn(s, ui)
-        self.assertEqual(lp.VERSION, "2.0.6")
+        self.assertTrue(lp.VERSION >= "2.0.6")
+
+
+class V207Tests(Base):
+    def test_version(self):
+        self.assertEqual(lp.VERSION, "2.0.7")
+
+    def test_document_printer_never_zebra(self):   # Punkt 71
+        self.cfg.save_manual_printers([{"name": "ZD411", "conn": "network", "ip": "10.0.0.5", "port": "9100", "language": "zpl", "dpi": 203}])
+        with self.assertRaises(lp.PrintError):
+            lp.check_document_printer(self.cfg, "ZD411")
+        lp.check_document_printer(self.cfg, "")
+        lp.check_document_printer(self.cfg, "HP_Buero")
+        self.cfg.set("printers", "document", "ZD411")
+        self.assertEqual(lp.fix_document_printer(self.cfg), "ZD411")
+        self.assertEqual(self.cfg.get("printers", "document"), "")
+
+    def test_notice_window(self):   # Punkt 75
+        self.assertEqual(lp.notice_time_norm("2026-12-16T8:05"), "2026-12-16 08:05")
+        self.assertEqual(lp.notice_time_norm("2026-12-16"), "2026-12-16")
+        for bad in ("16.12.2026", "2026-12-16 25:00", "2026-13-01"):
+            with self.assertRaises(ValueError):
+                lp.notice_time_norm(bad)
+        lp.save_status_cfg(self.cfg, {"notice_text": "Wartung", "notice_enabled": True,
+                                      "notice_from": "2026-12-16 08:00", "notice_until": "2026-12-16"})
+        dt = lambda s: lp.datetime.datetime.fromisoformat(s)
+        self.assertEqual(lp.notice_phase(self.cfg, dt("2026-12-16T07:59")), "planned")
+        self.assertEqual(lp.notice_phase(self.cfg, dt("2026-12-16T12:00")), "active")
+        self.assertEqual(lp.notice_phase(self.cfg, dt("2026-12-16T23:59")), "active")
+        self.assertEqual(lp.notice_phase(self.cfg, dt("2026-12-17T00:00:30")), "expired")
+        with self.assertRaises(ValueError):
+            lp.save_status_cfg(self.cfg, {"notice_from": "2026-12-17 10:00", "notice_until": "2026-12-17 09:00"})
+
+    def test_praxis_split(self):   # Punkt 78
+        self.assertEqual(lp.doctor_split("Dr. med. Hans Muster"), ("Dr. med.", "Hans", "Muster"))
+        self.assertEqual(lp.doctor_split("Prof. Dr. med. Anna Maria Beispiel"), ("Prof. Dr. med.", "Anna Maria", "Beispiel"))
+        self.assertEqual(lp.doctor_split("Muster"), ("", "", "Muster"))
+        self.assertEqual(lp.address_split("Seestrasse 12, 8000 Zürich"), ("Seestrasse 12", "8000", "Zürich"))
+        self.assertEqual(lp.address_split("Seestrasse 12\nCH-8001 Zürich"), ("Seestrasse 12", "8001", "Zürich"))
+        os.makedirs(self.cfg.config_dir, exist_ok=True)
+        with open(lp.praxis_path(self.cfg), "w", encoding="utf-8") as f:   # Format vor 2.0.7
+            json.dump({"address": "Seestrasse 12, 8000 Zürich", "doctors": [{"name": "Dr. med. Hans Muster", "gln": "7601000000000"}]}, f)
+        d = lp.load_praxis(self.cfg)
+        self.assertEqual((d["street"], d["zip"], d["city"]), ("Seestrasse 12", "8000", "Zürich"))
+        self.assertEqual(d["doctors"][0]["first_name"], "Hans")
+        with self.assertRaises(ValueError):
+            lp.save_praxis(self.cfg, {"doctors": [{"name": "X", "gln": "4000000000000"}]})
+        with self.assertRaises(ValueError):
+            lp.save_praxis(self.cfg, {"zip": "80"})
+        d = lp.save_praxis(self.cfg, {"zip": "8001", "doctors": [{"title": "Dr. med.", "first_name": "Eva", "name": "Test"}]})
+        self.assertEqual(lp.doctor_display(d["doctors"][0]), "Dr. med. Eva Test")
+
+    def test_maintenance_schedule(self):   # Punkt 79
+        self.assertEqual(lp.maint_cfg(self.cfg)["mode"], "off")
+        self.assertIsNone(lp.maint_next(self.cfg))
+        self.cfg.set("maintenance", "mode", "reboot")
+        n = lp.maint_next(self.cfg, lp.datetime.datetime(2026, 12, 15, 21, 0))   # Dienstag
+        self.assertEqual(n, lp.datetime.datetime(2026, 12, 20, 2, 0))   # Sonntag 02:00
+        with self.assertRaises(ValueError):
+            lp.maint_set(self.cfg, {"time": "25:00"})
+        self.cfg.set("maintenance", "interval", "monthly"); self.cfg.set("maintenance", "monthday", "1")
+        self.assertEqual(lp.maint_next(self.cfg, lp.datetime.datetime(2026, 12, 15, 21, 0)), lp.datetime.datetime(2027, 1, 1, 2, 0))
+        self.assertIn("LINPRINT-MAINT-OK", lp.maint_script_text())
+        self.assertIn("%i", lp.maint_unit_text(self.cfg))
+        self.assertIn("linprint-maintenance@security.service", lp.cups_polkit_text())
+        self.assertIn(lp.os_info()["family"], ("debian", "other"))
+
+    def test_feature_regroup(self):   # Punkt 55
+        g = {k: grp for k, _, _, grp, _, _, _ in lp.FEATURES}
+        self.assertEqual(g["web_console"], "Sicherheit")
+        self.assertEqual(g["status_page"], "Statusseite")
+        self.assertEqual(g["status_check"], "Drucken")
+        self.assertNotIn('id="sec-check"', lp.WEB_UI)
+
+    def test_ui_207(self):
+        ui = lp.WEB_UI
+        for s in ('id="maint-card"', "function maintRun", "function dbgPageList", "function goHome", "function imgShrink",
+                  '"E-Mail & Meldungen"', "function pxCheck", "if(d.open)return"):
+            self.assertIn(s, ui)
+        self.assertNotIn('"goPrinter("+esc(J(', ui)   # Punkt 62
+        self.cfg.set("status", "notice_enabled", "false")
+        self.assertIn('target="_top"', lp.notice_html(self.cfg, edit=True))   # Punkt 58
+
+    def test_browser_log_count(self):   # Punkt 63
+        self.cfg.set("features", "debug_mode", "true"); self.cfg.set("debug", "browser_log", "true")
+        with self.assertLogs("linprint", "WARNING") as cm:
+            lp.browser_log(self.cfg, [{"kind": "Netzwerk", "msg": "Failed to fetch", "where": "/ui/api/state", "n": 6}])
+        self.assertIn("(6×)", cm.output[0])
