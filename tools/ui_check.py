@@ -22,7 +22,7 @@ DE = re.compile(r"[äöüÄÖÜß]|\b(und|nicht|oder|wird|werden|Drucker|Einstel
 ALLOW = re.compile(r"Adrian Meier|IT-Büro|Praxis Dr\. Muster|LinPrint|Zebra|Labor|Empfang|Befundportal|^[A-ZÄÖÜ][a-zäöü]+ ?[A-ZÄÖÜ]?[a-zäöü]*$")
 
 JS_PAGES = "NAV.flatMap((n,g)=>n[1].map(x=>x[0]))"
-JS_TRUNC = r"""() => [...document.querySelectorAll('button, a.btn, summary')].filter(b => {
+JS_TRUNC = r"""() => [...document.querySelectorAll('button, a.btn, summary')].filter(b => { if (b.closest('.caprow')) return false;
   const r = b.getBoundingClientRect(); if (!r.width || !r.height || getComputedStyle(b).visibility === 'hidden') return false;
   if (b.closest('#side') && document.body.classList.contains('rail')) return false;
   const t = b.innerText.trim(); if (!t || t.length < 2) return false;

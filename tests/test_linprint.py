@@ -1501,7 +1501,7 @@ class V205Tests(Base):
 
     def test_nav_2_0_5(self):
         ui = lp.WEB_UI
-        for k in ('"Diagnose & Logs"', "function palOpen", "function mbarInit", "function navRail", 'id="b-about"', "NAV_SEP=[3,5,6,10,15]", "function sendDlg", "function debugOnDlg", "function renamePrinter",
+        for k in ('"Diagnose & Logs"', "function palOpen", "function mbarInit", "function navRail", 'id="b-about"', "NAV_SEP=[3,5,8,13,18]", "function sendDlg", "function debugOnDlg", "function renamePrinter",
                   "body.rail.pages main{margin-left:88px!important}", "env(safe-area-inset-bottom)"):
             self.assertIn(k, ui)
         self.assertNotIn('"info-card","Info","info"', ui)                    # Info nicht mehr im Menü links
@@ -1610,3 +1610,25 @@ class V205cTests(Base):
         self.assertIsNone(lp.zpl_fit({"name": "Z", "dpi": 203}, self.Z)[1])
         lp._LABEL_GEOM["Z"] = (9e18, {"width": 448, "length": 200})   # zu klein → Bild nötig
         self.assertTrue(lp.zpl_fit({"name": "Z", "dpi": 203}, self.Z)[1]["toobig"])
+
+
+class V206Tests(Base):
+    def test_remote_url(self):
+        self.assertEqual(lp.remote_url_norm("get.teamviewer.com/abc"), "https://get.teamviewer.com/abc")
+        self.assertTrue(lp.remote_url_norm("anydesk:123").startswith("anydesk:"))
+        for bad in ("http://x.ch", "javascript:alert(1)", "https://a b"):
+            with self.assertRaises(ValueError):
+                lp.remote_url_norm(bad)
+
+    def test_mail_test_errors(self):
+        with self.assertRaises(lp.PrintError):
+            lp.mail_test(self.cfg, "kein-mail")
+        with self.assertRaises(lp.PrintError) as c:
+            lp.mail_test(self.cfg, "a@b.ch")
+        self.assertIn("SMTP", str(c.exception))
+
+    def test_ui_206(self):
+        ui = lp.WEB_UI
+        for s in ('id="mail-card"', 'id="sup-card"', 'id="spv-card"', "function mailState", "function conFit", "let CAPF", "function tkTest"):
+            self.assertIn(s, ui)
+        self.assertEqual(lp.VERSION, "2.0.6")
