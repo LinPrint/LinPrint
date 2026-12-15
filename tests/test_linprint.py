@@ -1592,3 +1592,21 @@ class V205bTests(Base):
         for s in ("function helperErr", "function progDlg", "function ovInfo", "function expDlg", "function labHTML",
                   "function capList", "Prüfen & Speichern", "body.sheet header:has(details[open])", 'cfAsk("Drucker umbenennen"'):
             self.assertIn(s, ui)
+
+
+class V205cTests(Base):
+    """Punkt 45: ZPL des Portals mittig aufs Etikett (ohne Bild, Barcode bleibt nativ)."""
+    Z = (b"^XA^CI28^FO24,24^ANN,28^FDx x^FS^FO24,56^ANN,21^FDxx^FS^FO24,168^ANN,21^FDxx^FS^FO24,192^ANN,21^FDxx^FS"
+         b"^FO24,216^ANN,28^FDxx^FS^FO16,88^BY3^B2N,80,N,,^FD2650271201^FS^XZ")
+
+    def test_box_and_move(self):
+        self.assertEqual(lp.zpl_content_box(self.Z), (16, 24, 244))
+        lp._LABEL_GEOM["Z"] = (9e18, {"width": 448, "length": 248})   # 56 × 31 mm
+        z, inf = lp.zpl_fit({"name": "Z", "dpi": 203}, self.Z)
+        self.assertEqual(inf["moved"], -10)
+        self.assertEqual(lp.zpl_content_box(z), (16, 14, 234))
+        self.assertIn(b"^B2N,80", z)
+        lp._LABEL_GEOM["Z"] = (9e18, {"width": 448, "length": 290})   # passt mit Rand → unverändert
+        self.assertIsNone(lp.zpl_fit({"name": "Z", "dpi": 203}, self.Z)[1])
+        lp._LABEL_GEOM["Z"] = (9e18, {"width": 448, "length": 200})   # zu klein → Bild nötig
+        self.assertTrue(lp.zpl_fit({"name": "Z", "dpi": 203}, self.Z)[1]["toobig"])

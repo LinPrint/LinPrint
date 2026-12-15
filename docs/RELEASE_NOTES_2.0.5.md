@@ -69,6 +69,7 @@ Neue Navigation, Bedienung auf dem Handy und Feinschliff aus dem Test von 2.0.4.
 
 ## Etikettengrösse (Portal ↔ Drucker)
 - LinPrint vergleicht das Format der Vorlage (z. B. 57 × 32 mm, Rand 2/3 mm) mit dem Etikett im Drucker. Passt es nicht, wird die Vorlage **mittig gesetzt und bei Bedarf verkleinert**; Barcode-Striche werden auf ganze Druckpunkte gerundet und bleiben lesbar. Auch eine ZPL für eine andere Auflösung (203/300 dpi) wird erkannt.
+- **ZPL des Portals bleibt erhalten** (gestochen scharfe Zebra-Barcodes): Steht der Inhalt über das Etikett hinaus oder liegt er deutlich aus der Mitte, werden nur die Positionen verschoben – mittig, mindestens 1 mm Abstand zum Rand. Nur wenn der Inhalt grösser ist als das Etikett oder die ZPL für eine andere Auflösung erzeugt wurde, wird das Bild verkleinert gedruckt.
 - Pro Drucker unter **Zebra verwalten → Etikettengrösse:** Etikettenbreite, „Automatisch anpassen / Nur warnen / Aus“ und Feinabgleich ±10 mm. Hinweis in der Druckerliste, wenn das Portal falsch eingestellt ist.
 - „Etikett prüfen & drucken“ zeigt die Vorlage genau so, wie sie aufs Etikett käme (SVG/PNG; PDF geht nie an den Zebra).
 - Shell: `sudo linprint printer label NAME [--width 55] [--fit auto|warn|off] [--shift-x 0.5] [--shift-y 0]`

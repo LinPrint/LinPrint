@@ -1538,6 +1538,8 @@ T = [
     ('nur gewarnt', 'warning only', 'avertissement seulement', 'solo avviso'),
     ('automatisch angepasst', 'adjusted automatically', 'ajusté automatiquement', 'adattato automaticamente'),
     ('nicht anpassbar', 'could not be adjusted', 'non ajustable', 'non adattabile'),
+    ('mittig verschoben', 'moved to the centre', 'déplacé au centre', 'spostato al centro'),
+    ('Inhalt grösser als das Etikett', 'content larger than the label', 'contenu plus grand que l’étiquette', 'contenuto più grande dell’etichetta'),
 ]
 
 LANGS = ("en", "fr", "it")

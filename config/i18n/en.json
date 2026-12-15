@@ -1375,6 +1375,8 @@
   "Noch nichts aufgezeichnet. Mitschnitt starten und im Portal drucken.": "Nothing recorded yet. Start capture and print in the portal.",
   "nur gewarnt": "warning only",
   "automatisch angepasst": "adjusted automatically",
-  "nicht anpassbar": "could not be adjusted"
+  "nicht anpassbar": "could not be adjusted",
+  "mittig verschoben": "moved to the centre",
+  "Inhalt grösser als das Etikett": "content larger than the label"
  }
 }
