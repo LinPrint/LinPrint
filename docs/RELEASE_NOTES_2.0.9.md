@@ -11,6 +11,13 @@ Vorabversion zum Testen.
 - Das **Testetikett** druckt im festgelegten Format mit Rahmen und Angabe der Grösse – zur Kontrolle.
 - Shell: `sudo linprint printer label ZD411 --fit fixed --fix 55,31,3,3` · anzeigen: `linprint printer label ZD411`
 
+## Statusseite unter einfacher Adresse – z. B. http://drucker
+- **Statusseite → Einfache Adresse:** Name im Netz (z. B. `drucker`) und Schalter „Ohne Port (Port 80)“. Danach öffnet `http://drucker` direkt die Statusseite – ohne IP, Port und Anmeldung. Auf Port 80 ist **nur** die Statusseite erreichbar.
+- LinPrint meldet den Namen selbst im Netz an (Windows-PCs finden ihn ohne Einrichtung; mit Bonjour zusätzlich `drucker.local`). In Domänen-Netzen zeigt LinPrint den nötigen DNS-Eintrag für Router/Server an.
+- Desktop-Verknüpfung „Drucker-Status“ zum Herunterladen für den Empfang.
+- Shell: `sudo linprint statuspage address drucker --port80 on` · anzeigen: `linprint statuspage`
+- **Nach dem Update einmal `sudo linprint repair`** (Berechtigung für Port 80).
+
 ## Weitere Änderungen
 - Update-Hinweis (gelber Punkt) steht wieder beim Menüpunkt **Update** – Hinweise hängen jetzt an der Seite, nicht an der Position im Menü.
 - Übersicht: Karte „Praxis“ führt zu den Praxis-Stammdaten und zeigt die Website.

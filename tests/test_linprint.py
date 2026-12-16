@@ -1560,6 +1560,17 @@ class V209Tests(unittest.TestCase):
         self.assertEqual(lp.label_unset(cfg), [])
         tmp.cleanup()
 
+    def test_easy_address_llmnr(self):
+        self.assertEqual(lp.easy_name_check(" Drucker "), "drucker")
+        with self.assertRaises(lp.PrintError):
+            lp.easy_name_check("drucker.local")
+        q = lp.struct.pack(">HHHHHH", 0x1234, 0, 1, 0, 0, 0) + b"\x07drucker\x00" + lp.struct.pack(">HH", 1, 1)
+        r = lp.llmnr_reply(q, "drucker", "192.168.1.50")
+        self.assertEqual(r[:2], b"\x12\x34")
+        self.assertTrue(r.endswith(lp.socket.inet_aton("192.168.1.50")))
+        self.assertIsNone(lp.llmnr_reply(q, "andere", "192.168.1.50"))
+        self.assertIn(b"URL=http", lp.easy_shortcut(lp.Config(tempfile.mkdtemp())))
+
     def test_nav_dot_by_card(self):
         self.assertIn('add("upd-card"', lp.WEB_UI)
         self.assertNotIn("add(10,", lp.WEB_UI)

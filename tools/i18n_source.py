@@ -1792,6 +1792,16 @@ T = [
     ('Etikettenformat festgelegt', 'Label format set', 'Format d’étiquette défini', 'Formato etichetta impostato'),
     ('Später', 'Later', 'Plus tard', 'Più tardi'),
     ('Festlegen', 'Set', 'Définir', 'Imposta'),
+    ('Erreichbar unter', 'Reachable at', 'Accessible à', 'Raggiungibile a'),
+    ('Funktioniert „http://{0}“ an einem PC nicht (z.B. in Domänen-Netzen), im Router bzw. DNS-Server der Praxis diesen Eintrag anlegen:', 'If “http://{0}” does not work on a PC (e.g. in domain networks), add this entry in the practice router or DNS server:', 'Si « http://{0} » ne fonctionne pas sur un PC (p. ex. réseau de domaine), créer cette entrée dans le routeur ou le serveur DNS du cabinet :', 'Se «http://{0}» non funziona su un PC (p. es. reti di dominio), creare questa voce nel router o nel server DNS dello studio:'),
+    ('feste IP nötig', 'static IP required', 'IP fixe requise', 'IP fisso necessario'),
+    ('Einfache Adresse', 'Simple address', 'Adresse simple', 'Indirizzo semplice'),
+    ('Für MPA und Ärzte: Statusseite unter einem kurzen Namen, z.B. http://drucker – ohne IP, Port und Anmeldung.', 'For staff and doctors: status page under a short name, e.g. http://drucker – without IP, port or login.', 'Pour les assistantes et médecins : page d’état sous un nom court, p. ex. http://drucker – sans IP, port ni connexion.', 'Per assistenti e medici: pagina di stato con un nome breve, p. es. http://drucker – senza IP, porta né accesso.'),
+    ('Name im Netz', 'Network name', 'Nom sur le réseau', 'Nome in rete'),
+    ('Ohne Port (Port 80)', 'Without port (port 80)', 'Sans port (port 80)', 'Senza porta (porta 80)'),
+    ('Verknüpfung „Drucker-Status“ herunterladen', 'Download “Printer status” shortcut', 'Télécharger le raccourci « État imprimante »', 'Scarica il collegamento «Stato stampante»'),
+    ('drucker', 'drucker', 'drucker', 'drucker'),
+    ('http://name zeigt direkt die Statusseite – sonst nichts.', 'http://name shows the status page directly – nothing else.', 'http://nom affiche directement la page d’état – rien d’autre.', 'http://nome mostra direttamente la pagina di stato – nient’altro.'),
 ]
 
 LANGS = ("en", "fr", "it")
