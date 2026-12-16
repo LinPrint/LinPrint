@@ -1512,17 +1512,22 @@ class V205Tests(Base):
 class V209Tests(unittest.TestCase):
     def test_fixed_label_format(self):
         mm = lambda v: v * 96 / 25.4
-        bars = "".join(f'<rect x="{i * 3}" y="0" width="{2 if i % 2 else 1}" height="40"/>' for i in range(30))
-        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{mm(59)}" height="{mm(35)}"><g transform="translate({mm(2)},{mm(3)})">'
-               f'<g transform="translate(5,30)">{bars}</g></g></svg>').encode()
+
+        def portal(w, h, left, top):   # Portal: Fläche + Rand, Inhalt immer gleich gross
+            bars = "".join(f'<rect x="{i * 3}" y="0" width="{2 if i % 2 else 1.5}" height="40"/>' for i in range(30))
+            return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{mm(w + left)}" height="{mm(h + top)}">'
+                    f'<g transform="translate({mm(left)},{mm(top)})"><g transform="translate(4,22)">{bars}</g></g></svg>').encode()
         self.assertEqual(lp.parse_label_fix("55, 31, 3, 3"), "55,31,3,3")
         with self.assertRaises(lp.PrintError):
             lp.parse_label_fix("5,3")
         if not lp.shutil.which("rsvg-convert"):
             self.skipTest("rsvg-convert fehlt")
-        z = lp.svg_fixed_zpl({"name": "t", "dpi": "203", "label_fit": "fixed", "fix_mm": "55,31,3,3"}, svg)
-        self.assertIn(b"^PW464^LL272", z)   # 58 × 34 mm bei 203 dpi – egal welcher Rand im Portal
-
+        p = {"name": "t", "dpi": "203", "label_fit": "fixed", "fix_mm": "55,31,3,3"}
+        a, b = lp.svg_fixed_zpl(p, portal(55, 31, 3, 3)), lp.svg_fixed_zpl(p, portal(60, 31, 6, 9))
+        self.assertIn(b"^PW464^LL272", a)   # 58 × 34 mm bei 203 dpi
+        self.assertEqual(a, b)              # falsche Portal-Einstellung → gleiches Etikett
+        for bad in ((60, 21, 6, 3), (40, 20, 0, 0), (57, 32, 2, 3)):   # auch zu kleine Fläche im Portal
+            self.assertEqual(lp.svg_fixed_zpl(p, portal(*bad)), a, bad)
 
 if __name__ == "__main__":
     unittest.main()

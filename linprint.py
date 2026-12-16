@@ -2035,8 +2035,10 @@ def parse_label_fix(s):
 
 
 def svg_fixed_zpl(p, svg, copies=1):
-    """2.0.9: Vorlage immer gleich setzen, egal was im Portal eingestellt ist: Inhalt (ohne Portal-Rand) auf
-    Breite × Höhe skalieren und mit Rand links/oben platzieren – wie das Portal mit diesen Werten. None = nicht möglich."""
+    """2.0.9: Vorlage immer gleich setzen, egal was im Portal eingestellt ist: Rand des Portals weg, Inhalt in
+    Originalgrösse (100 %) mit Rand links/oben auf Breite × Höhe – nur verkleinert, wenn der Inhalt selbst nicht
+    passt. Das Portal zeichnet Schrift und Barcode immer gleich gross; Breite/Höhe dort sind nur die Fläche.
+    None = nicht möglich."""
     fx, info = label_fix(p), svg_label_info(svg)
     if not fx or not info or not shutil.which("rsvg-convert"):
         return None
@@ -2046,28 +2048,47 @@ def svg_fixed_zpl(p, svg, copies=1):
     cw, ch = info["w"] - info["ox"], info["h"] - info["oy"]
     if cw <= 0 or ch <= 0:
         return None
-    s = min(W / cw, H / ch)
-    if info["module"]:   # ganze Punkte pro Barcode-Modul (mind. 1), Barcodes bleiben lesbar
-        k = max(1, int(info["module"] * s + 1e-6))
+    body = svg.decode("utf-8", "replace") if isinstance(svg, bytes) else svg
+    inner = re.sub(r"^\s*<\?xml[^>]*>\s*", "", body)
+    # Fläche des Portals nicht abschneiden: ist sie dort zu klein eingestellt, bleibt der Inhalt trotzdem ganz
+    inner = re.sub(r"<svg\b", '<svg overflow="visible"', re.sub(r'(<svg\b[^>]*?)\s+overflow="[^"]*"', r"\1", inner, count=1), count=1)
+
+    def render(cwd, chd, tx, ty, s):
+        doc = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{cwd}px" height="{chd}px" viewBox="0 0 {cwd} {chd}" '
+               f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/>'
+               f'<g transform="translate({tx:.3f} {ty:.3f}) scale({s:.6f})">{inner}</g></svg>')
+        with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+            src = os.path.join(tmp, "fix.svg")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(doc)
+            r = _run(["rsvg-convert", "-f", "png", "-d", "96", "-p", "96", src], timeout=60)
+            return _png_to_mono(r.stdout) if r.returncode == 0 else None
+
+    s0 = dpi / 96.0
+    first = render(round(max(W, cw * s0) * 2), round(max(H, ch * s0) * 2), -info["ox"] * s0, -info["oy"] * s0, s0)
+    if not first:
+        return None
+    bw, bh, bits = first          # tatsächlicher Inhalt (schwarze Punkte) ohne den Rand des Portals
+    bpr, ex, ey = (bw + 7) // 8, 0, 0
+    for y in range(bh):
+        row = bits[y * bpr:(y + 1) * bpr]
+        if any(row):
+            ey = y + 1
+            last = max(i for i, v in enumerate(row) if v)
+            ex = max(ex, last * 8 + 8 - (row[last] & -row[last]).bit_length() + 1)
+    ex, ey = max(ex, 1), max(ey, 1)
+    s = s0 * min(1.0, W / ex, H / ey)
+    if info["module"]:   # Barcode-Modul auf den nächsten ganzen Punkt (mind. 1) – passt es dann nicht, abrunden
+        k = max(1, round(info["module"] * s))
+        if ex * (k / info["module"]) / s0 > W + 1 or ey * (k / info["module"]) / s0 > H + 1:
+            k = max(1, int(info["module"] * s + 1e-6))
         s = k / info["module"]
     tx, ty = L0 - info["ox"] * s, T0 - info["oy"] * s
     if info["module"]:
         tx += round(info["mx"] * s + tx) - (info["mx"] * s + tx)
         ty += round(info["my"] * s + ty) - (info["my"] * s + ty)
-    cwd, chd = round(L0 + W), round(T0 + H)
-    body = svg.decode("utf-8", "replace") if isinstance(svg, bytes) else svg
-    inner = re.sub(r"^\s*<\?xml[^>]*>\s*", "", body)
-    doc = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{cwd}px" height="{chd}px" viewBox="0 0 {cwd} {chd}" '
-           f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/>'
-           f'<g transform="translate({tx:.3f} {ty:.3f}) scale({s:.6f})">{inner}</g></svg>')
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
-        src = os.path.join(tmp, "fix.svg")
-        with open(src, "w", encoding="utf-8") as fh:
-            fh.write(doc)
-        r = _run(["rsvg-convert", "-f", "png", "-d", "96", "-p", "96", src], timeout=60)
-        if r.returncode != 0:
-            return None
-        return bitmap_to_zpl(*_png_to_mono(r.stdout), copies=copies)
+    out = render(round(L0 + W), round(T0 + H), tx, ty, s)
+    return bitmap_to_zpl(*out, copies=copies) if out else None
 
 
 def zpl_content_box(zpl):
