@@ -443,7 +443,9 @@ msg_ok "Einstellungen gespeichert ${DM}(${TARGET}/linprint.ini)${CL}"
 
 msg_info "Admin-Konto wird angelegt"
 GENERATED=""
-if [[ -z "$ADMIN_PW" ]]; then ADMIN_PW=$(python3 -c 'import secrets;print(secrets.token_urlsafe(9))'); GENERATED=1; fi
+if [[ -z "$ADMIN_PW" ]]; then   # 2.0.9: gut lesbar, z. B. Xk7m-Rt4p-Hn2w-Qa9z (ohne 0/O, 1/l/I)
+  ADMIN_PW=$(python3 -c 'import secrets as s;U="ABCDEFGHJKLMNPQRSTUVWXYZ";L="abcdefghijkmnpqrstuvwxyz";D="23456789";print("-".join(s.choice(U)+s.choice(L)+s.choice(D)+s.choice(L) for _ in range(4)))'); GENERATED=1
+fi
 printf '%s\n' "$ADMIN_PW" | lp passwd --user "$ADMIN_USER" --password-stdin >>"$LOG" 2>&1
 msg_ok "Admin-Konto ${BL}${ADMIN_USER}${CL} angelegt"
 
@@ -528,9 +530,28 @@ elif [[ $WEB == status ]]; then
 else
   show "Weboberfläche" "aus (Headless) – einschalten: sudo linprint web on"
 fi
-show "Benutzer" "$ADMIN_USER"
-[[ -n "$GENERATED" ]] && show "Passwort" "$ADMIN_PW" && echo "   ${DM}(bitte notieren – ändern mit: sudo linprint passwd)${CL}"
 show "Druck-API für das Befundportal" "http://${IP:-<IP>}:${API_HTTP}/"
+# 2.0.9: Erstanmeldung im Rahmen (Breite passt sich an)
+BOX=()
+if [[ $WEB == ja ]]; then
+  BOX+=("Weboberfläche:")
+  command -v avahi-daemon >/dev/null 2>&1 && BOX+=("  ${PROTO}://${HOST}.local:${PORT}")
+  BOX+=("  ${PROTO}://${IP:-<IP>}:${PORT}" "")
+fi
+BOX+=("Benutzer:  $ADMIN_USER")
+[[ -n "$GENERATED" ]] && BOX+=("Passwort:  $ADMIN_PW") || BOX+=("Passwort:  (bei der Installation selbst gewählt)")
+ulen(){ python3 -c 'import sys;print(len(sys.argv[1]))' "$1"; }   # Zeichen, nicht Bytes (ä, ü …)
+BW=60; for l in "${BOX[@]}"; do n=$(ulen "$l"); (( n + 2 > BW )) && BW=$(( n + 2 )); done
+HR=$(printf '─%.0s' $(seq 1 "$BW"))
+echo; echo "  ┌${HR}┐"
+for l in "${BOX[@]}"; do printf '  │ %s%*s│\n' "$l" $(( BW - 1 - $(ulen "$l") )) ""; done
+echo "  └${HR}┘"; echo
+if [[ -n "$GENERATED" ]]; then
+  ZF=/root/linprint-zugang.txt
+  ( umask 077; printf 'LinPrint – Erstanmeldung (%s)\n\n%s\n\nNach dem Ändern des Passworts löschen: sudo rm %s\n' "$(date '+%d.%m.%Y %H:%M')" "$(printf '%s\n' "${BOX[@]}")" "$ZF" >"$ZF" ) 2>/dev/null \
+    && echo "  ${DM}Zugangsdaten gespeichert in ${ZF} (nur root)${CL}"
+fi
+echo "  ${DM}Passwort ändern:  Weboberfläche → Konto  oder  sudo linprint passwd ${ADMIN_USER}${CL}"
 echo
 echo "  ${DM}Status: linprint status · Hilfe: linprint --help · Diagnose: linprint doctor${CL}"
 echo "  ${DM}Protokoll der Installation: ${LOG}${CL}"

@@ -1529,6 +1529,19 @@ class V209Tests(unittest.TestCase):
         for bad in ((60, 21, 6, 3), (40, 20, 0, 0), (57, 32, 2, 3)):   # auch zu kleine Fläche im Portal
             self.assertEqual(lp.svg_fixed_zpl(p, portal(*bad)), a, bad)
 
+    def test_praxis_website(self):
+        tmp = tempfile.TemporaryDirectory()
+        cfg = lp.Config(tmp.name)
+        self.assertEqual(lp.save_praxis(cfg, {"website": "praxis.ch"})["website"], "https://praxis.ch")
+        with self.assertRaises(ValueError):
+            lp.save_praxis(cfg, {"website": "kein web"})
+        tmp.cleanup()
+
+    def test_nav_dot_by_card(self):
+        self.assertIn('add("upd-card"', lp.WEB_UI)
+        self.assertNotIn("add(10,", lp.WEB_UI)
+
+
 if __name__ == "__main__":
     unittest.main()
 

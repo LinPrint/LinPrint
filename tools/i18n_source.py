@@ -1786,6 +1786,7 @@ T = [
     ('Rand links (mm)', 'Left margin (mm)', 'Marge gauche (mm)', 'Margine sinistro (mm)'),
     ('Rand oben (mm)', 'Top margin (mm)', 'Marge haut (mm)', 'Margine superiore (mm)'),
     ('Festes Format (B,H,links,oben)', 'Fixed format (W,H,left,top)', 'Format fixe (L,H,gauche,haut)', 'Formato fisso (L,A,sinistra,alto)'),
+    ('Website', 'Website', 'Site web', 'Sito web'),
 ]
 
 LANGS = ("en", "fr", "it")
