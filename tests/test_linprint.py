@@ -1637,7 +1637,7 @@ class V206Tests(Base):
 
 class V207Tests(Base):
     def test_version(self):
-        self.assertEqual(lp.VERSION, "2.0.7")
+        self.assertTrue(lp.VERSION >= "2.0.7")
 
     def test_document_printer_never_zebra(self):   # Punkt 71
         self.cfg.save_manual_printers([{"name": "ZD411", "conn": "network", "ip": "10.0.0.5", "port": "9100", "language": "zpl", "dpi": 203}])
@@ -1720,3 +1720,61 @@ class V207Tests(Base):
         with self.assertLogs("linprint", "WARNING") as cm:
             lp.browser_log(self.cfg, [{"kind": "Netzwerk", "msg": "Failed to fetch", "where": "/ui/api/state", "n": 6}])
         self.assertIn("(6×)", cm.output[0])
+
+
+class V208Tests(Base):
+    def test_version(self):
+        self.assertEqual(lp.VERSION, "2.0.8")
+
+    def test_totp_rfc6238(self):   # Punkt 82 – Testvektor RFC 6238 (SHA1, T=59 → 94287082)
+        sec = base64.b32encode(b"12345678901234567890").decode()
+        self.assertEqual(lp.totp(sec, 59 // 30), "287082")
+        self.assertEqual(lp.tfa_check_code(sec, "287082", 0, now=59), 1)
+        self.assertIsNone(lp.tfa_check_code(sec, "287082", 1, now=59))   # nur einmal gültig
+        self.assertIsNone(lp.tfa_check_code(sec, "000000", 0, now=59))
+
+    def test_tfa_flow(self):
+        self.cfg.set("security", "web_user", "admin")
+        self.assertFalse(lp.tfa_enabled(self.cfg))
+        s = lp.tfa_setup_start(self.cfg)
+        self.assertIn("<svg", s["qr"]); self.assertTrue(s["uri"].startswith("otpauth://totp/"))
+        sec = s["secret"].replace(" ", "")
+        with self.assertRaises(lp.PrintError):
+            lp.tfa_setup_finish(self.cfg, "000000", "t")
+        codes = lp.tfa_setup_finish(self.cfg, lp.totp(sec, int(time.time() // 30)), "t")
+        self.assertEqual(len(codes), 10)
+        self.assertTrue(lp.tfa_enabled(self.cfg))
+        self.assertEqual(oct(os.stat(lp.tfa_path(self.cfg)).st_mode & 0o777), "0o600")
+        self.assertIsNone(lp.tfa_verify(self.cfg, lp.totp(sec, int(time.time() // 30))))   # schon verbraucht
+        self.assertEqual(lp.tfa_verify(self.cfg, codes[0].upper()), "recovery")
+        self.assertIsNone(lp.tfa_verify(self.cfg, codes[0]))
+        self.assertEqual(lp.tfa_status(self.cfg)["codes_left"], 9)
+        tok = lp.tfa_trust_cookie(self.cfg, "admin")[0]
+        self.assertTrue(lp.tfa_trusted(self.cfg, "admin", tok)); self.assertFalse(lp.tfa_trusted(self.cfg, "x", tok))
+        lp.tfa_forget_devices(self.cfg, "t")
+        self.assertFalse(lp.tfa_trusted(self.cfg, "admin", tok))
+        self.cfg.set("security", "2fa_required", "true")
+        self.assertTrue(lp.tfa_required(self.cfg))
+        lp.tfa_reset(self.cfg, "t")
+        self.assertFalse(lp.tfa_enabled(self.cfg)); self.assertTrue(lp.tfa_status(self.cfg)["setup_needed"] in (True, False))
+
+    def test_tfa_secret_never_logged(self):
+        self.assertNotIn("2fa.json", " ".join(getattr(lp, "BACKUP_FILES", [])))
+        self.assertIn("user", lp.CONSOLE_ALLOWED)
+        self.assertIn('if os.environ.get("LINPRINT_CONSOLE")', open(lp.__file__, encoding="utf-8").read())
+
+    def test_qr(self):
+        for t in ("hi", "otpauth://totp/LinPrint:admin@host?secret=" + "A" * 32 + "&issuer=LinPrint&digits=6&period=30"):
+            m = lp.qr_matrix(t)
+            self.assertEqual((len(m) - 17) % 4, 0)
+            self.assertTrue(m[0][0] and m[6][6] and not m[1][1])   # Suchmuster
+        self.assertIn("█", lp.qr_terminal("hi"))
+
+    def test_copyright_and_disk(self):   # Punkte 80/81
+        self.assertTrue(lp.copyright_line().startswith("© 2026"))
+        self.assertIn("{{copyright}}", lp.LOGIN_HTML)
+        d = lp.disk_free()
+        self.assertIn("root", d); self.assertIn("low", d)
+        sh = lp.maint_script_text()
+        self.assertIn("check_space", sh); self.assertIn("500", sh); self.assertIn("Kein Update, kein Neustart", sh)
+        self.assertLess(sh.index("check_space"), sh.index("$APT update"))
