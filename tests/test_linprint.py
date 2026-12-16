@@ -1508,6 +1508,22 @@ class V205Tests(Base):
         self.assertNotIn('"info-card","Info","info"', ui)                    # Info nicht mehr im Menü links
 
 
+
+class V209Tests(unittest.TestCase):
+    def test_fixed_label_format(self):
+        mm = lambda v: v * 96 / 25.4
+        bars = "".join(f'<rect x="{i * 3}" y="0" width="{2 if i % 2 else 1}" height="40"/>' for i in range(30))
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{mm(59)}" height="{mm(35)}"><g transform="translate({mm(2)},{mm(3)})">'
+               f'<g transform="translate(5,30)">{bars}</g></g></svg>').encode()
+        self.assertEqual(lp.parse_label_fix("55, 31, 3, 3"), "55,31,3,3")
+        with self.assertRaises(lp.PrintError):
+            lp.parse_label_fix("5,3")
+        if not lp.shutil.which("rsvg-convert"):
+            self.skipTest("rsvg-convert fehlt")
+        z = lp.svg_fixed_zpl({"name": "t", "dpi": "203", "label_fit": "fixed", "fix_mm": "55,31,3,3"}, svg)
+        self.assertIn(b"^PW464^LL272", z)   # 58 × 34 mm bei 203 dpi – egal welcher Rand im Portal
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -1581,7 +1597,7 @@ class V205bTests(Base):
     def test_set_printer_label_and_address(self):
         self.cfg.save_manual_printers([{"name": "Z", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "zpl", "dpi": 203}])
         r = lp.set_printer_label(self.cfg, "Z", "55", "warn", "0.7", "-1")
-        self.assertEqual(r, {"label_w_mm": "55", "label_fit": "warn", "shift_x_mm": "0.5", "shift_y_mm": "-1"})
+        self.assertEqual(r, {"label_w_mm": "55", "label_fit": "warn", "shift_x_mm": "0.5", "shift_y_mm": "-1", "fix_mm": ""})
         with self.assertRaises(lp.PrintError):
             lp.set_printer_label(self.cfg, "Z", "500")
         with self.assertRaises(lp.PrintError):   # niemand antwortet → nicht speichern
@@ -1724,7 +1740,7 @@ class V207Tests(Base):
 
 class V208Tests(Base):
     def test_version(self):
-        self.assertEqual(lp.VERSION, "2.0.8")
+        self.assertGreaterEqual(tuple(map(int, lp.VERSION.split("."))), (2, 0, 8))
 
     def test_totp_rfc6238(self):   # Punkt 82 – Testvektor RFC 6238 (SHA1, T=59 → 94287082)
         sec = base64.b32encode(b"12345678901234567890").decode()

@@ -1777,6 +1777,15 @@ T = [
     ('Zwei-Faktor-Anmeldung ist Pflicht – bitte zuerst einrichten', 'Two-factor sign-in is required – please set it up first', 'La connexion à deux facteurs est obligatoire – veuillez d’abord la configurer', 'L’accesso a due fattori è obbligatorio – configurarlo prima'),
     ('Code falsch – Uhrzeit von Handy und Gerät prüfen und den aktuellen Code eingeben', 'Wrong code – check the time on phone and device and enter the current code', 'Code erroné – vérifier l’heure du téléphone et de l’appareil et saisir le code actuel', 'Codice errato – controllare l’ora di telefono e dispositivo e inserire il codice attuale'),
     ('Einrichtung abgelaufen – bitte neu beginnen', 'Setup expired – please start again', 'Configuration expirée – veuillez recommencer', 'Configurazione scaduta – ricominciare'),
+    # ---- 2.0.9 ----
+    ('Jeder Auftrag wird so gesetzt – egal, was im Portal eingestellt ist. Werte wie im Portal unter „Etiketten Voreinstellungen“.', 'Every job is laid out like this – regardless of the portal settings. Values as in the portal under “Label presets”.', 'Chaque tâche est mise en page ainsi – quels que soient les réglages du portail. Valeurs comme dans le portail sous « Préréglages d’étiquettes ».', 'Ogni lavoro viene impaginato così – indipendentemente dalle impostazioni del portale. Valori come nel portale in «Preimpostazioni etichette».'),
+    ('Standard aus. Es werden nur Zähler und Zustände gemeldet – nie Druckinhalte.', 'Off by default. Only counters and states are reported – never print contents.', 'Désactivé par défaut. Seuls des compteurs et des états sont transmis – jamais de contenus d’impression.', 'Disattivato di default. Vengono trasmessi solo contatori e stati – mai contenuti di stampa.'),
+    ('Festes Format (empfohlen)', 'Fixed format (recommended)', 'Format fixe (recommandé)', 'Formato fisso (consigliato)'),
+    ('Breite (mm)', 'Width (mm)', 'Largeur (mm)', 'Larghezza (mm)'),
+    ('Höhe (mm)', 'Height (mm)', 'Hauteur (mm)', 'Altezza (mm)'),
+    ('Rand links (mm)', 'Left margin (mm)', 'Marge gauche (mm)', 'Margine sinistro (mm)'),
+    ('Rand oben (mm)', 'Top margin (mm)', 'Marge haut (mm)', 'Margine superiore (mm)'),
+    ('Festes Format (B,H,links,oben)', 'Fixed format (W,H,left,top)', 'Format fixe (L,H,gauche,haut)', 'Formato fisso (L,A,sinistra,alto)'),
 ]
 
 LANGS = ("en", "fr", "it")
