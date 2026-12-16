@@ -149,6 +149,10 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.8.m
 
 <img src="docs/img/208-shell.jpg" alt="LinPrint in der Shell" width="820">
 
+**Konsole in der Weboberfläche**
+
+<img src="docs/img/208-konsole.jpg" alt="LinPrint-Konsole in der Weboberfläche" width="820">
+
 **Frühere Versionen:** [Release-Notizen](docs/) · [alle Releases](https://github.com/LinPrint/LinPrint/releases)
 
 ## Was ist LinPrint?
