@@ -62,9 +62,9 @@ die Adresse der Weboberfläche und das Admin-Passwort.
 **Als Debian-Paket** (ab 2.0, z.B. für NinjaOne – ohne Fragen, Zugangsdaten in `/root/linprint-zugang.txt`):
 
 ```bash
-wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.4_all.deb
-sudo apt install -y ./linprint_2.0.4_all.deb
-# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.4_all.deb
+wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.8_all.deb
+sudo apt install -y ./linprint_2.0.8_all.deb
+# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.8_all.deb
 ```
 
 **Ohne git** (ZIP von GitHub):
@@ -94,7 +94,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 ## Inhalt
 
 - [Auf einen Blick](#auf-einen-blick)
-- [Neu in 2.0.8 (Test)](#neu-in-208-test)
+- [Neu in 2.0.8](#neu-in-208)
 - [Neu in 2.0.4](#neu-in-204)
 - [Neu in 2.0.3](#neu-in-203)
 - [Neu in 2.0.2](#neu-in-202)
@@ -121,7 +121,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ---
 
-## Neu in 2.0.8 (Test)
+## Neu in 2.0.8
 
 Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.8.md).
 
@@ -997,7 +997,7 @@ In der Shell fragt `update`/`downgrade`/`rollback` mit [j/N] nach; für RMM-Skri
 **Update mit dem Debian-Paket** (z.B. als NinjaOne-Skript):
 
 ```bash
-sudo apt install -y ./linprint_2.0.4_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
+sudo apt install -y ./linprint_2.0.8_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
 sudo linprint update --yes                      # oder direkt von GitHub (nimmt das .deb, falls installiert als Paket)
 ```
 
@@ -1043,7 +1043,7 @@ Alle Befehle laufen ohne Rückfragen und ohne Terminal; der Exit-Code zeigt Erfo
 
 | Aufgabe | Skript (als root) |
 |---|---|
-| Installieren | `apt-get install -y ./linprint_2.0.4_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
+| Installieren | `apt-get install -y ./linprint_2.0.8_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
 | Update | `linprint update --yes` oder `apt-get install -y ./linprint_X.Y.Z_all.deb` |
 | Bestimmte Version | `linprint update --version 2.0.0 --yes` |
 | Zustand für RMM (ab 2.0.2) | `linprint rmm status` → `OK/WARN/CRIT – Text`, Exit **0/1/2** |

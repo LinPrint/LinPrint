@@ -1,6 +1,9 @@
-# LinPrint 2.0.8 – Linux (Test)
+# LinPrint 2.0.8 – Linux
 
-Testversion mit den Punkten 53–82 aus dem Praxistest von 2.0.6 (enthält alles aus 2.0.7): Zwei-Faktor-Anmeldung, Wartung mit Systemupdate und Neustart, Hinweis mit Zeitraum, Drucker mit Problem klar rot, aufgeräumte Handy-Ansichten und mehrere Fehlerbehebungen.
+Version mit den Punkten 53–85 aus dem Praxistest von 2.0.6 (enthält alles aus 2.0.7): Zwei-Faktor-Anmeldung, Wartung mit Systemupdate und Neustart, Hinweis mit Zeitraum, Drucker mit Problem klar rot, aufgeräumte Handy-Ansichten und mehrere Fehlerbehebungen.
+
+## Wichtig: Raspberry Pi OS / Debian 12 „Bookworm“
+- **Behoben:** LinPrint startete mit Python 3.9–3.11 nicht (Syntaxfehler in der Shell-Statusanzeige, seit 2.0.3). Läuft jetzt wieder auf Bookworm (Python 3.11) und neuer.
 
 ## Zwei-Faktor-Anmeldung (2FA)
 - **Einrichten:** Konto-Menü → *Zwei-Faktor-Anmeldung* → QR-Code mit der Authenticator-App scannen (Microsoft/Google Authenticator, Bitwarden …) → Code bestätigen → 10 **Notfallcodes** (Kopieren, Herunterladen, Drucken; jeder gilt einmal).

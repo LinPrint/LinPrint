@@ -12657,7 +12657,8 @@ def status_lines(cfg, summary):
             for kind, lab in (("raw", "Etikett"), ("system", "Büro (CUPS)")):
                 grp = [p for p in ps if (p.get("type") == "system") == (kind == "system")]
                 for i, p in enumerate(grp[:8]):
-                    L.append(f"    {color('2', f'{lab if i == 0 else "":<13}')} → {p['name'][:30]:<{w}}  {_stc(p)}")
+                    tag = format(lab if i == 0 else "", "<13")
+                    L.append(f"    {color('2', tag)} → {p['name'][:30]:<{w}}  {_stc(p)}")
                 if len(grp) > 8:
                     L.append(color("2", f"                    … und {len(grp) - 8} weitere (linprint printers)"))
         q = summary.get("queue", 0)
