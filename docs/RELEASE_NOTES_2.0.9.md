@@ -23,6 +23,7 @@ Vorabversion zum Testen.
 - Übersicht: Karte „Praxis“ führt zu den Praxis-Stammdaten und zeigt die Website.
 - Web-Konsole: bei 2FA stehen Passwort und Code gleich nebeneinander.
 - Praxis: neues Feld **Website** (`praxis.ch` wird zu `https://praxis.ch`) · Shell: `sudo linprint praxis set --website praxis.ch`
+- Neuinstallation: am Ende die Frage „LinPrint-Konsole jetzt öffnen?“ (Enter = direkt in der Konsole, `exit` = zurück); Adressen und Druck-API nur noch einmal im Rahmen.
 - Neuinstallation: Zugangsdaten im Rahmen, gut lesbares Passwort (z. B. `Xk7m-Rt4p-Hn2w-Qa9z`), gespeichert in `/root/linprint-zugang.txt` (nur root). Passwort wie gewohnt ändern: Weboberfläche → Konto oder `sudo linprint passwd admin` (löscht die Datei).
 - Überwachung (RMM): Schalter (NinjaOne, Action1, Checkmk, Uptime Kuma), Status und Felder stehen in einer Karte.
 - Standarddrucker: beide Auswahlfelder gleich breit, „Speichern“ auf gleicher Höhe, Hinweis darunter.

@@ -16128,14 +16128,14 @@ def _pkg_write_access(cfg, user, pw):
     port = cfg.get("network", "web_port_https" if https else "web_port_http")
     proto = "https" if https else "http"
     box = access_box(["Weboberfläche:", f"  {proto}://{socket.gethostname()}.local:{port}", f"  {proto}://{ip}:{port}", "",
+                      "Druck-API für das Befundportal:", f"  http://{ip}:{cfg.get('network', 'api_port_http')}/", "",
                       f"Benutzer:  {user}", f"Passwort:  {pw}"])
     text = f"LinPrint {VERSION} ist installiert.\n\n{box}\n"
     saved = False
     try:
         fd = os.open(ACCESS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
-            f.write(text + f"\nDruck-API: http://{ip}:{cfg.get('network', 'api_port_http')}/\n"
-                    f"Nach dem Ändern des Passworts wird diese Datei gelöscht (sudo linprint passwd).\n")
+            f.write(text + f"\nNach dem Ändern des Passworts wird diese Datei gelöscht (sudo linprint passwd).\n")
         saved = True
     except OSError:
         pass

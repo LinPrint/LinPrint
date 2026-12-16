@@ -521,23 +521,18 @@ echo
 printf '  %b━━━%b━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%b\n' "$OR" $'\e[38;5;240m' "$CL"
 echo "  ${GN}✓ LinPrint wurde erfolgreich installiert!${CL}"
 echo
-if [[ $WEB == ja ]]; then
-  if command -v avahi-daemon >/dev/null 2>&1; then show "Weboberfläche" "${PROTO}://${HOST}.local:${PORT}"; show "" "${PROTO}://${IP:-<IP>}:${PORT}"
-  else show "Weboberfläche" "${PROTO}://${IP:-<IP>}:${PORT}"; fi
-elif [[ $WEB == status ]]; then
-  show "Statusseite" "${PROTO}://${IP:-<IP>}:${PORT}/status"
-  show "" "Weboberfläche einschalten: sudo linprint web on"
-else
-  show "Weboberfläche" "aus (Headless) – einschalten: sudo linprint web on"
-fi
-show "Druck-API für das Befundportal" "http://${IP:-<IP>}:${API_HTTP}/"
 # 2.0.9: Erstanmeldung im Rahmen (Breite passt sich an)
 BOX=()
 if [[ $WEB == ja ]]; then
   BOX+=("Weboberfläche:")
   command -v avahi-daemon >/dev/null 2>&1 && BOX+=("  ${PROTO}://${HOST}.local:${PORT}")
   BOX+=("  ${PROTO}://${IP:-<IP>}:${PORT}" "")
+elif [[ $WEB == status ]]; then
+  BOX+=("Statusseite:" "  ${PROTO}://${IP:-<IP>}:${PORT}/status" "  (Weboberfläche einschalten: sudo linprint web on)" "")
+else
+  BOX+=("Weboberfläche: aus (Headless) – einschalten: sudo linprint web on" "")
 fi
+BOX+=("Druck-API für das Befundportal:" "  http://${IP:-<IP>}:${API_HTTP}/" "")
 BOX+=("Benutzer:  $ADMIN_USER")
 [[ -n "$GENERATED" ]] && BOX+=("Passwort:  $ADMIN_PW") || BOX+=("Passwort:  (bei der Installation selbst gewählt)")
 ulen(){ python3 -c 'import sys;print(len(sys.argv[1]))' "$1"; }   # Zeichen, nicht Bytes (ä, ü …)
@@ -557,3 +552,11 @@ echo "  ${DM}Status: linprint status · Hilfe: linprint --help · Diagnose: linp
 echo "  ${DM}Protokoll der Installation: ${LOG}${CL}"
 printf '  %b━━━%b━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%b\n' "$OR" $'\e[38;5;240m' "$CL"
 echo
+# 2.0.9 (Punkt 108): direkt in die LinPrint-Konsole – nur mit Bildschirm-Sitzung (nicht bei RMM/Skripten)
+if [[ -t 0 && -t 1 ]] && command -v linprint >/dev/null 2>&1; then
+  read -rp "  LinPrint-Konsole jetzt öffnen? (J/n) " _open || _open=n
+  if [[ ! "$_open" =~ ^[nN] ]]; then
+    echo "  ${DM}(zurück zur Shell mit: exit)${CL}"; echo
+    exec linprint
+  fi
+fi
