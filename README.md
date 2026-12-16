@@ -7,15 +7,41 @@
 |____|_|_||_|_| |_| |_|_||_\__|
 ```
 
-**Druckdienst für Zebra-Etikettendrucker – gebaut für den 24/7-Betrieb auf dem Raspberry Pi**
+**Der Druckdienst für Zebra-Etikettendrucker in der Arztpraxis – auf dem Raspberry Pi, 24/7, ohne Cloud**
 
-Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HTTPS-API · Weboberfläche
+Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HTTPS-API · Weboberfläche · Shell · 4 Sprachen
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.2.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.2.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.2.pdf)** · Release-Notizen [2.0.3](docs/RELEASE_NOTES_2.0.3.md) · [2.0.2](docs/RELEASE_NOTES_2.0.2.md)
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.2.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.2.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.2.pdf)** · Release-Notizen **[2.0.8](docs/RELEASE_NOTES_2.0.8.md)** · [2.0.3](docs/RELEASE_NOTES_2.0.3.md) · [2.0.2](docs/RELEASE_NOTES_2.0.2.md)
+
+<img src="docs/img/207-uebersicht.jpg" alt="LinPrint Weboberfläche – Übersicht" width="820">
 
 </div>
+
+---
+
+## Auf einen Blick
+
+Die Praxissoftware oder das Befundportal schickt Etiketten und Dokumente per HTTPS an LinPrint. LinPrint druckt sie auf dem richtigen Zebra – im Netzwerk oder per USB, PDF/SVG automatisch in ZPL umgewandelt. Ein Raspberry Pi, ein Programm, keine Cloud.
+
+| | |
+|---|---|
+| 🖨️ **Drucken** | HTTPS-API für PDF, SVG und ZPL · Drucker pro Arbeitsplatz · Warteschlange bei Ausfällen · Statusprüfung vor jedem Druck · Erneut drucken · Vorschau |
+| 🦓 **Drucker** | Suche im Netz und per USB · Live-Status (Papier, Deckel, Pause) · Kalibrieren, Dichte, Geschwindigkeit · Drucker mit Problem rot markiert · CUPS für Bürodrucker |
+| 🔐 **Sicherheit** | Login mit **Zwei-Faktor-Anmeldung (2FA)** · HTTPS · IP-Freigabe für die Druck-API · Abmeldung bei Inaktivität · Audit-Log |
+| 🛠️ **Wartung** | Systemupdate und Neustart nach Plan (z. B. So 02:00) · nie während gedruckt wird · Speicherplatz-Check · Update von LinPrint per Knopfdruck · Sicherung für Hardwaretausch |
+| 🚦 **Statusseite** | Ohne Login für Empfang oder Tablet · Hinweis mit Zeitraum von–bis · „Betreut von“ mit Fernwartung |
+| 🔔 **Überwachung** | E-Mail und Webhook (Teams, Slack, ntfy) · `/health` für Checkmk, Uptime Kuma, RMM · `linprint doctor` |
+| 🏥 **Praxis** | Stammdaten mit Ärzten, GLN/ZSR-Prüfung und Logo · einfache Ansicht für das Praxisteam, erweiterte für die IT |
+| 💻 **Shell** | Alles auch per `linprint …` – inkl. 2FA mit QR-Code im Terminal und Support-Konsole |
+
+**Datenschutz-Grundsätze**
+
+- Keine Daten verlassen das Gerät, ohne dass es eingeschaltet wurde – keine Cloud, kein Tracking.
+- Keine Patientendaten oder Druckinhalte in Logs, Tickets oder Diagnosen; Inhalte nur kurz im Arbeitsspeicher.
+- 2FA-Geheimnisse und Passwörter nie in Logs, Sicherungen oder Tickets.
+- Ein Python-Programm, nur Standardbibliothek, läuft als unprivilegierter Benutzer.
 
 ---
 
@@ -67,6 +93,8 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ## Inhalt
 
+- [Auf einen Blick](#auf-einen-blick)
+- [Neu in 2.0.8 (Test)](#neu-in-208-test)
 - [Neu in 2.0.4](#neu-in-204)
 - [Neu in 2.0.3](#neu-in-203)
 - [Neu in 2.0.2](#neu-in-202)
@@ -115,6 +143,10 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.8.m
 | ![Wartung](docs/img/207-wartung.jpg) | ![Praxis](docs/img/207-praxis.jpg) |
 | **Debugging-Notizen** | **Statusseite (Handy)** |
 | ![Notizen](docs/img/207-notizen.jpg) | <img src="docs/img/207-statusseite.jpg" alt="Statusseite auf dem Handy" width="300"> |
+| **Druckaufträge** | **Benachrichtigungen** |
+| ![Druckaufträge](docs/img/207-auftraege.jpg) | ![Benachrichtigungen](docs/img/207-meldungen.jpg) |
+| **Arbeitsplätze** | **Übersicht (Handy)** |
+| ![Arbeitsplätze](docs/img/207-arbeitsplaetze.jpg) | <img src="docs/img/207-mobile.jpg" alt="Übersicht auf dem Handy" width="300"> |
 
 ## Neu in 2.0.4
 
@@ -1130,7 +1162,7 @@ Systemdateien: `/etc/systemd/system/linprint.service`, `/usr/bin/linprint` (Pake
 
 **LinPrint** wurde entwickelt von **Adrian Meier**.
 
-© 2026 Adrian Meier · Alle Rechte vorbehalten. Eine eigene Lizenz (Quellcode einsehbar, kommerzielle Nutzung nur mit Erlaubnis) folgt nach 2.0.2.
+© 2026 Adrian Meier · Alle Rechte vorbehalten. Quellcode einsehbar; kommerzielle Nutzung nur mit Erlaubnis.
 
 LinPrint ist ein unabhängiges Projekt und steht in keiner Verbindung zu Zebra Technologies,
 Anbietern von Befundportalen oder Herstellern von Praxissoftware. Zebra, ZPL, Link-OS und die Modellbezeichnungen
