@@ -1637,7 +1637,7 @@ class V206Tests(Base):
 
 class V207Tests(Base):
     def test_version(self):
-        self.assertEqual(lp.VERSION, "2.0.7")
+        self.assertTrue(lp.VERSION >= "2.0.7")
 
     def test_document_printer_never_zebra(self):   # Punkt 71
         self.cfg.save_manual_printers([{"name": "ZD411", "conn": "network", "ip": "10.0.0.5", "port": "9100", "language": "zpl", "dpi": 203}])
@@ -1724,7 +1724,7 @@ class V207Tests(Base):
 
 class V208Tests(Base):
     def test_version(self):
-        self.assertTrue(lp.VERSION >= "2.0.7")
+        self.assertEqual(lp.VERSION, "2.0.8")
 
     def test_totp_rfc6238(self):   # Punkt 82 – Testvektor RFC 6238 (SHA1, T=59 → 94287082)
         sec = base64.b32encode(b"12345678901234567890").decode()

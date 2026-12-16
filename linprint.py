@@ -64,7 +64,7 @@ from email.policy import HTTP as HTTP_POLICY
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "2.0.7"
+VERSION = "2.0.8"
 APP = "linprint"
 NAME = "LinPrint"
 AUTHOR = "Adrian Meier"
@@ -11372,10 +11372,12 @@ setInterval(()=>{if(document.hidden)return;/* 2.0.7: im Hintergrund nicht abfrag
 
 # Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
 WHATS_NEW = {
-    "2.0.7": [
+    "2.0.8": [
         "Zwei-Faktor-Anmeldung (2FA) für das Admin-Konto: Code aus der Authenticator-App, Notfallcodes, „Diesem Gerät vertrauen“, auf Wunsch Pflicht – auch für die Web-Konsole und in der Shell",
         "Wartung: vor dem Systemupdate wird der Speicherplatz geprüft – bei zu wenig Platz wird aufgeräumt oder gar nicht aktualisiert",
         "© Adrian Meier unten im Menü, auf der Anmelde- und der Statusseite",
+    ],
+    "2.0.7": [
         "Wartung: Systemupdate (nur Sicherheitsupdates oder alle) und Neustart nach Plan, z.B. Sonntag 02:00 – nie während gedruckt wird, vorher Sicherung · „Jetzt durchführen“",
         "Statusseite: Hinweis mit Zeitraum von–bis (Datum und Uhrzeit) · „Betreut von“ mit Fernwartungs-Knopf · Handy-Ansicht aufgeräumt",
         "Drucker mit Problem überall rot, passende Aktion zuerst · Dokumentdrucker (PDF) kann kein Etikettendrucker mehr sein",

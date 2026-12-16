@@ -93,9 +93,9 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ---
 
-## Neu in 2.0.7 (Test)
+## Neu in 2.0.8 (Test)
 
-Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.7.md).
+Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.8.md).
 
 - **Zwei-Faktor-Anmeldung (2FA)** für das Admin-Konto: Authenticator-App, Notfallcodes, „Diesem Gerät vertrauen“, auf Wunsch Pflicht – auch für die Web-Konsole und in der Shell (`linprint user 2fa …`, QR-Code im Terminal)
 - **Wartung:** Systemupdate und Neustart nach Plan (z. B. Sonntag 02:00), nie während gedruckt wird, mit Sicherung und Speicherplatz-Check (`linprint maintenance …`)
@@ -104,7 +104,7 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.7.m
 - **Praxis:** Strasse/PLZ/Ort und Titel/Vorname/Name getrennt, Prüfung von GLN und ZSR · Logo-Upload mit Vorschau
 - **Aufgeräumt:** Funktionen und Sicherheit neu sortiert, „E-Mail & Meldungen“, Notizen, PCs und Bestätigungen auf dem Handy
 
-### Screenshots 2.0.7
+### Screenshots 2.0.8
 
 | Übersicht | Drucker mit Problem |
 |---|---|
