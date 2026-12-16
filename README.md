@@ -93,6 +93,29 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ---
 
+## Neu in 2.0.7 (Test)
+
+Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.7.md).
+
+- **Zwei-Faktor-Anmeldung (2FA)** für das Admin-Konto: Authenticator-App, Notfallcodes, „Diesem Gerät vertrauen“, auf Wunsch Pflicht – auch für die Web-Konsole und in der Shell (`linprint user 2fa …`, QR-Code im Terminal)
+- **Wartung:** Systemupdate und Neustart nach Plan (z. B. Sonntag 02:00), nie während gedruckt wird, mit Sicherung und Speicherplatz-Check (`linprint maintenance …`)
+- **Statusseite:** Hinweis mit Zeitraum von–bis, „Betreut von“ mit Fernwartung, Handy-Ansicht aufgeräumt
+- **Drucker mit Problem** überall rot · Dokumentdrucker (PDF) nie ein Etikettendrucker · CUPS deinstallieren repariert
+- **Praxis:** Strasse/PLZ/Ort und Titel/Vorname/Name getrennt, Prüfung von GLN und ZSR · Logo-Upload mit Vorschau
+- **Aufgeräumt:** Funktionen und Sicherheit neu sortiert, „E-Mail & Meldungen“, Notizen, PCs und Bestätigungen auf dem Handy
+
+### Screenshots 2.0.7
+
+| Übersicht | Drucker mit Problem |
+|---|---|
+| ![Übersicht](docs/img/207-uebersicht.jpg) | ![Drucker mit Problem](docs/img/207-drucker.jpg) |
+| **Zwei-Faktor-Anmeldung einrichten** | **Sicherheit mit 2FA** |
+| ![2FA einrichten](docs/img/207-2fa.jpg) | ![Sicherheit](docs/img/207-sicherheit.jpg) |
+| **Wartung: Update & Neustart** | **Praxis** |
+| ![Wartung](docs/img/207-wartung.jpg) | ![Praxis](docs/img/207-praxis.jpg) |
+| **Debugging-Notizen** | **Statusseite (Handy)** |
+| ![Notizen](docs/img/207-notizen.jpg) | <img src="docs/img/207-statusseite.jpg" alt="Statusseite auf dem Handy" width="300"> |
+
 ## Neu in 2.0.4
 
 Fehlerbehebungen und Feinschliff aus dem Test von 2.0.3 – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.4.md).
