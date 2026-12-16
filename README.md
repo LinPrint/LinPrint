@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.2.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.2.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.2.pdf)** · Release-Notizen **[2.0.8](docs/RELEASE_NOTES_2.0.8.md)** · [2.0.3](docs/RELEASE_NOTES_2.0.3.md) · [2.0.2](docs/RELEASE_NOTES_2.0.2.md)
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.2.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.2.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.2.pdf)** · **[Release-Notizen 2.0.8](docs/RELEASE_NOTES_2.0.8.md)**
 
 <img src="docs/img/207-uebersicht.jpg" alt="LinPrint Weboberfläche – Übersicht" width="820">
 
@@ -86,18 +86,13 @@ cd ~/LinPrint && git pull && sudo bash update.sh
 **Danach:** `linprint` öffnet die Konsole (Status, Systemübersicht, Befehle; `exit` beendet),
 die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
-> Ist das Repository **privat**, vorher auf dem Pi anmelden: `sudo apt install -y gh && gh auth login`
-> (GitHub.com → HTTPS → Login with a web browser). Updates per Knopfdruck funktionieren nur bei einem öffentlichen Repository.
-
 ---
 
-## Inhalt
+<details>
+<summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
 - [Neu in 2.0.8](#neu-in-208)
-- [Neu in 2.0.4](#neu-in-204)
-- [Neu in 2.0.3](#neu-in-203)
-- [Neu in 2.0.2](#neu-in-202)
 - [Was ist LinPrint?](#was-ist-linprint)
 - [Funktionen](#funktionen)
 - [Unterstützte Drucker](#unterstützte-drucker)
@@ -118,6 +113,8 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 - [Fehlerbehebung](#fehlerbehebung)
 - [Projektaufbau](#projektaufbau)
 - [Credits & Lizenz](#credits--lizenz)
+
+</details>
 
 ---
 
@@ -148,56 +145,7 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.8.m
 | **Arbeitsplätze** | **Übersicht (Handy)** |
 | ![Arbeitsplätze](docs/img/207-arbeitsplaetze.jpg) | <img src="docs/img/207-mobile.jpg" alt="Übersicht auf dem Handy" width="300"> |
 
-## Neu in 2.0.4
-
-Fehlerbehebungen und Feinschliff aus dem Test von 2.0.3 – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.4.md).
-
-- **Menü links mit Punkten:** rot mit Zahl = Störung, gelb = etwas zu tun · Klick springt direkt zum gestörten Drucker
-- **Glocke:** „Infos löschen“, Störungen bleiben bis behoben · **Autostart-Warnung** mit Befehl
-- **Vereinfachte Ansicht:** Vorschub und Konfigurationsetikett im ⋯-Menü, Entfernen nur noch in der erweiterten Ansicht · **Testetikett** passt sich der Etikettengrösse an
-- **Konsole:** kurzer Start, scrollt mit, Sperre nach 5 falschen Passwörtern · **Debugging-Notizen:** einklappbar, grosses Bearbeitungsfenster, „Alle löschen“
-- **Support:** Info → „Betreut von“ (Ihr IT-Büro), externer IT-Dienstleister unter Praxis (`linprint praxis set extern …`), Statusseite ohne Support-Balken
-- **Texte geräteunabhängig** (Pi bzw. VM/Server), Zebra-Statusprüfung bei Neuinstallation aus, CUPS im WebUI nur deaktivieren (`linprint cups off --purge` deinstalliert)
-
-## Neu in 2.0.3
-
-Feinschliff und Fehlerbehebungen – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.3.md).
-
-- **Navigation** mit sechs Bereichen und Symbolen, ohne Scrollbalken · **Übersicht** mit Kachel pro Drucker (IP, Statistik, Link zur Druckeroberfläche – https/Port wird erkannt, von Hand: `sudo linprint printer-web NAME URL`)
-- **Web-Konsole** freischwebend, als Tab oder angedockt (`linprint config set general.console_mode …`), Gross-/Kleinschreibung egal, Einstellungen ohne `sudo`
-- **Sicherheit + Check**, **Zertifikate + Verteilen** (neu auch macOS/Linux, PEM `.crt`), **Logs + Systemlog** jeweils auf einer Seite
-- **Diagnose exportieren** (`linprint doctor --export DATEI`), **Anmeldungen im Log**, **Debugging-Modus** mit Notizen (`linprint notes`), **Ports** im WebUI
-- **Behoben:** Seite sprang nach oben, Info auf dem Handy, PCs nach Testdruck, Etiketten/Seiten-Zählung
-- **Überwachung (RMM) standardmässig aus** – auch nach dem Update
-
-### Screenshots 2.0.3
-
-| Übersicht | Etikettendrucker |
-|---|---|
-| ![Übersicht mit Druckerkacheln](docs/img/203-uebersicht.jpg) | ![Etikettendrucker mit Link zur Druckeroberfläche](docs/img/203-etikettendrucker.jpg) |
-| **Sicherheit** (Check und Einstellungen) | **Logs** (Aktivität und Systemlog) |
-| ![Sicherheit](docs/img/203-sicherheit.jpg) | ![Logs](docs/img/203-logs.jpg) |
-| **Web-Konsole** (freischwebend) | **Debugging-Notizen** |
-| ![Web-Konsole](docs/img/203-konsole.jpg) | ![Debugging-Modus](docs/img/203-debugging.jpg) |
-
-## Neu in 2.0.2
-
-Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.2.md) und im [Handbuch für IT-Dienstleister](docs/LinPrint_Handbuch_IT_2.0.2.pdf).
-
-| | |
-|---|---|
-| 🧭 **Bedienung** | Navigation links (ein Klick = eine Seite), Glocke mit Meldungen, Statusseite als Startseite, „Vereinfacht \| Erweitert“, Grau-Modus, Info-Seite, Web-Konsole „>_“ |
-| ✅ **Bestätigen** | Jede Änderung in der Weboberfläche mit Bestätigungsfenster „bisher → neu“; riskante Aktionen rot, Neustart nur mit Eintippen von `restart` |
-| 🎚️ **Funktionen** | Alle Schalter an einem Ort – auch per Shell: `linprint feature NAME on\|off` |
-| 🛟 **Update-Sicherheit** | Sicherung vor jedem Update (die letzten 3), Selbsttest und automatisches Zurückrollen, Verlauf „von → nach“, Kanal stabil/test |
-| 🔐 **Zertifikat** | Eigene Zertifizierungsstelle, die nur für dieses Gerät gilt – einmal verteilen (`/zertifikat`, RMM, GPO), Erneuerung automatisch |
-| 🛡️ **Sicherheit** | Gehärteter Modus, Sicherheitscheck, Uhrzeit-Prüfung, Browser-Prüfung „Lokaler Netzwerkzugriff“ |
-| 🏢 **Büro-Drucker** | CUPS per Schalter, aus dem Browser installierbar; HP/Brother werden erkannt (`linprint add-cups IP`); Etiketten und Seiten getrennt gezählt |
-| 🖥️ **PCs** | Erkennung über MAC/Rechnername/URL-ID – der Arbeitsplatz folgt dem PC auch bei neuer IP (`linprint pc`) |
-| 📈 **Überwachung** | NinjaOne, Action1, Checkmk, Uptime Kuma (je ein Schalter), `linprint rmm status`, `/api/v1/…` |
-| 🎫 **Support-Ticket** | Per E-Mail aus dem Adminbereich, vorausgefüllt mit den Praxis-Stammdaten (`linprint ticket`) |
-| 🍓 **Pi-Image** | Pi 4 und Pi 5, Ordner `linprint-firstboot/`, IP per `linprint-netz.txt` auf der SD-Karte mit Rückkehr nach 2 Minuten |
-| 🔁 **Neustart** | LinPrint oder das Gerät neu starten – Weboberfläche, `linprint restart`, `linprint reboot` |
+**Frühere Versionen:** [Release-Notizen](docs/) · [alle Releases](https://github.com/LinPrint/LinPrint/releases)
 
 ## Was ist LinPrint?
 
