@@ -6,7 +6,8 @@ Vorabversion zum Testen.
 - Neu pro Zebra-Drucker: **Drucker → Verwalten → Etikettengrösse → „Festes Format (empfohlen)“** mit Breite, Höhe, Rand links und Rand oben in mm – dieselben Werte wie im Portal unter „Etiketten Voreinstellungen“ (z. B. **55 / 31 / 3 / 3**).
 - Jeder SVG-Auftrag wird danach genau so gedruckt – auch wenn im Portal Breite, Höhe oder Versatz verstellt wurden (z. B. 60/21/6/3). Der Rand des Portals wird entfernt, Schrift und Barcode bleiben in Originalgrösse (100 %) und werden nur verkleinert, wenn der Inhalt selbst nicht aufs Etikett passt. Barcodes bleiben scharf.
 - Die Vorschau unter „Aufträge“ zeigt das angepasste Etikett.
-- Solange bei einem Zebra kein festes Format gesetzt ist: Fenster **„Etikettenformat festlegen“** (vorausgefüllt 55 / 31 / 3 / 3, „Später“ möglich), Erinnerung in der Glocke und Warnung in `linprint status` / `linprint doctor`.
+- **Neu hinzugefügte Zebra-Drucker haben das feste Format sofort** (Standard 55 / 31 / 3 / 3, änderbar mit `sudo linprint config set label.default_fix 55,31,3,3`) – es ist ab dem ersten Auftrag führend.
+- Solange das Format nicht bestätigt bzw. bei bestehenden Druckern nicht gesetzt ist: Fenster **„Etikettenformat festlegen“** (vorausgefüllt 55 / 31 / 3 / 3, „Später“ möglich), Erinnerung in der Glocke und Warnung in `linprint status` / `linprint doctor`.
 - Das **Testetikett** druckt im festgelegten Format mit Rahmen und Angabe der Grösse – zur Kontrolle.
 - Shell: `sudo linprint printer label ZD411 --fit fixed --fix 55,31,3,3` · anzeigen: `linprint printer label ZD411`
 

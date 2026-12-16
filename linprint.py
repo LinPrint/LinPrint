@@ -247,6 +247,7 @@ DEFAULTS = {
     "queue": {"enabled": "false", "max_age_minutes": "5", "retry_seconds": "10", "hold_on_problem": "false"},
     # 2.0.7: Wartungsfenster – Systemupdate und Neustart (standardmässig aus)
     "maintenance": {"mode": "off", "updates": "security", "interval": "weekly", "weekday": "sun", "monthday": "1", "time": "02:00"},
+    "label": {"default_fix": "55,31,3,3"},   # 2.0.9 (Punkt 103): festes Format für neu hinzugefügte Zebra
     "update": {"repo": "LinPrint/LinPrint", "check": "true", "channel": "stable"},
     "stats": {"head_warn_km": "0"},
     "diagnose": {"targets": ""},
@@ -2014,7 +2015,8 @@ def svg_fit_zpl(p, svg, copies=1):
 def label_unset(cfg):
     """2.0.9 (Punkt 102): Zebra-Drucker ohne festes Etikettenformat – Erinnerung in Glocke, Menü und Shell."""
     return [p["name"] for p in cfg.manual_printers()
-            if (p.get("language") or "zpl") == "zpl" and not (p.get("label_fit") == "fixed" and label_fix(p))]
+            if (p.get("language") or "zpl") == "zpl"
+            and not (p.get("label_fit") == "fixed" and label_fix(p) and p.get("fix_confirm") != "0")]
 
 
 def label_fix(p):
@@ -2200,6 +2202,7 @@ def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=Non
         p["label_fit"] = fit
     if fix is not None:
         p["fix_mm"] = parse_label_fix(fix)
+        p.pop("fix_confirm", None)   # Werte bestätigt → Erinnerung weg
     if p.get("label_fit") == "fixed" and not label_fix(p):
         raise PrintError("Festes Format: Breite, Höhe und Rand eintragen – z. B. 55,31,3,3")
     for key, v in (("shift_x_mm", shift_x), ("shift_y_mm", shift_y)):
@@ -6359,6 +6362,16 @@ def add_raw_printer(cfg, name, conn="network", ip="", port="9100", device="", la
     entry["dpi"] = dpi
     if model:
         entry["model"] = model
+    old = next((p for p in cfg.manual_printers() if p["name"] == name), None)
+    keep = ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm", "fix_confirm")
+    if old and any(old.get(k) for k in keep):   # gleicher Drucker neu eingerichtet: Etiketteneinstellungen behalten
+        entry.update({k: old[k] for k in keep if old.get(k)})
+    elif language == "zpl":   # 2.0.9 (Punkt 103): festes Format von Anfang an führend, bis zur Bestätigung erinnern
+        try:
+            entry["fix_mm"] = parse_label_fix(cfg.get("label", "default_fix", "55,31,3,3") or "55,31,3,3")
+        except PrintError:
+            entry["fix_mm"] = "55,31,3,3"
+        entry["label_fit"], entry["fix_confirm"] = "fixed", "0"
     printers = [p for p in cfg.manual_printers() if p["name"] != name]
     printers.append(entry)
     cfg.save_manual_printers(printers)
@@ -11126,7 +11139,7 @@ async function ntClearInfos(n){if(!await cfAsk("Infos löschen",T("{0} Infos wer
 function ntToggle(o){const e=$("nt");e.classList.toggle("open",o===undefined?!e.classList.contains("open"):o);ntRender()}
 function ntGo(id,printer){ntToggle(false);if(String(id).startsWith("labfmt:"))return lbfDlg(id.slice(7));if(printer)return goPrinter(printer);pgShow(id,true)}
 /* 2.0.9 (Punkt 102): Etikettenformat festlegen – Fenster nach dem Hinzufügen eines Zebra bzw. bei der ersten Anmeldung */
-function lbfDlg(name){const v=["55","31","3","3"];
+function lbfDlg(name){const v=(((S.label_cfg||{})[name]||{}).fix_mm||"55,31,3,3").split(",");
  const d=cfOpen(`<h3>${esc(T("Etikettenformat festlegen"))}: ${esc(name)}</h3><div class="bd">
   <p class="small">${esc(T("Jeder Auftrag wird so gesetzt – egal, was im Portal eingestellt ist. Werte wie im Portal unter „Etiketten Voreinstellungen“."))}</p>
   <div class="four">${["Breite (mm)","Höhe (mm)","Rand links (mm)","Rand oben (mm)"].map((l,i)=>`<label class="fl" style="display:flex;flex-direction:column;gap:6px">${esc(T(l))}<input class="${i?"":"focus"}" type="number" min="0" max="300" step="0.5" value="${v[i]}"></label>`).join("")}</div></div>

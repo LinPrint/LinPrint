@@ -1547,6 +1547,19 @@ class V209Tests(unittest.TestCase):
         self.assertIn("^PW464^LL272^LH24,24", z)
         self.assertIn("55 × 31 mm, Rand 3/3", z)
 
+    def test_new_zebra_fixed_by_default(self):
+        tmp = tempfile.TemporaryDirectory()
+        cfg = lp.Config(tmp.name)
+        lp.add_raw_printer(cfg, "ZD411", ip="127.0.0.1", dpi=203)
+        p = lp.get_raw(cfg, "ZD411")
+        self.assertEqual((p["label_fit"], p["fix_mm"]), ("fixed", "55,31,3,3"))
+        self.assertEqual(lp.label_unset(cfg), ["ZD411"])          # führend, aber noch zu bestätigen
+        lp.set_printer_label(cfg, "ZD411", fit="fixed", fix="55,31,3,3")
+        self.assertEqual(lp.label_unset(cfg), [])
+        lp.add_raw_printer(cfg, "ZD411", ip="127.0.0.1", dpi=203)   # neu eingerichtet: Einstellungen bleiben
+        self.assertEqual(lp.label_unset(cfg), [])
+        tmp.cleanup()
+
     def test_nav_dot_by_card(self):
         self.assertIn('add("upd-card"', lp.WEB_UI)
         self.assertNotIn("add(10,", lp.WEB_UI)
