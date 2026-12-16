@@ -1537,6 +1537,16 @@ class V209Tests(unittest.TestCase):
             lp.save_praxis(cfg, {"website": "kein web"})
         tmp.cleanup()
 
+    def test_label_unset_and_test_label(self):
+        class C:
+            def __init__(s, ps): s.ps = ps
+            def manual_printers(s): return s.ps
+        fixed = {"name": "A", "language": "zpl", "dpi": "203", "label_fit": "fixed", "fix_mm": "55,31,3,3"}
+        self.assertEqual(lp.label_unset(C([fixed, {"name": "B", "language": "zpl"}, {"name": "C", "language": "raw"}])), ["B"])
+        z = lp.make_test_zpl("A", C([fixed])).decode()
+        self.assertIn("^PW464^LL272^LH24,24", z)
+        self.assertIn("55 × 31 mm, Rand 3/3", z)
+
     def test_nav_dot_by_card(self):
         self.assertIn('add("upd-card"', lp.WEB_UI)
         self.assertNotIn("add(10,", lp.WEB_UI)

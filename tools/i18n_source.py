@@ -1787,6 +1787,11 @@ T = [
     ('Rand oben (mm)', 'Top margin (mm)', 'Marge haut (mm)', 'Margine superiore (mm)'),
     ('Festes Format (B,H,links,oben)', 'Fixed format (W,H,left,top)', 'Format fixe (L,H,gauche,haut)', 'Formato fisso (L,A,sinistra,alto)'),
     ('Website', 'Website', 'Site web', 'Sito web'),
+    ('Etikettenformat festlegen', 'Set label format', 'Définir le format d’étiquette', 'Impostare il formato etichetta'),
+    ('Etikettenformat für {0} festlegen', 'Set label format for {0}', 'Définir le format d’étiquette pour {0}', 'Impostare il formato etichetta per {0}'),
+    ('Etikettenformat festgelegt', 'Label format set', 'Format d’étiquette défini', 'Formato etichetta impostato'),
+    ('Später', 'Later', 'Plus tard', 'Più tardi'),
+    ('Festlegen', 'Set', 'Définir', 'Imposta'),
 ]
 
 LANGS = ("en", "fr", "it")
