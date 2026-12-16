@@ -145,6 +145,10 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.8.m
 | **Arbeitsplätze** | **Übersicht (Handy)** |
 | ![Arbeitsplätze](docs/img/207-arbeitsplaetze.jpg) | <img src="docs/img/207-mobile.jpg" alt="Übersicht auf dem Handy" width="300"> |
 
+**Shell: `linprint status`**
+
+<img src="docs/img/208-shell.jpg" alt="LinPrint in der Shell" width="820">
+
 **Frühere Versionen:** [Release-Notizen](docs/) · [alle Releases](https://github.com/LinPrint/LinPrint/releases)
 
 ## Was ist LinPrint?
