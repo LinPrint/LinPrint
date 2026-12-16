@@ -1,0 +1,45 @@
+LinPrint – Lizenz / License
+Copyright (c) 2026 Adrian Meier. Alle Rechte vorbehalten. All rights reserved.
+
+DEUTSCH
+
+1. Einsehen erlaubt
+   Der Quellcode von LinPrint ist öffentlich einsehbar. Sie dürfen ihn lesen,
+   prüfen und für die eigene, nicht-kommerzielle Nutzung (z. B. Test, Lernen,
+   private Installation) herunterladen und ausführen.
+
+2. Kommerzielle Nutzung nur mit Erlaubnis
+   Jede kommerzielle Nutzung ist ohne vorherige schriftliche Erlaubnis des
+   Urhebers nicht gestattet. Dazu gehört insbesondere:
+   - der Einsatz in Arztpraxen, Firmen oder anderen Organisationen,
+   - die Installation, Wartung oder Betreuung für Kunden (z. B. durch IT-Dienstleister),
+   - der Verkauf, die Vermietung oder das Anbieten als Dienstleistung.
+
+3. Keine Weitergabe veränderter Fassungen
+   Veränderte oder unveränderte Kopien dürfen ohne schriftliche Erlaubnis nicht
+   weitergegeben oder veröffentlicht werden. Hinweise auf den Urheber dürfen
+   nicht entfernt werden.
+
+4. Keine Gewährleistung
+   LinPrint wird ohne jede Gewährleistung bereitgestellt ("wie besehen"). Der
+   Urheber haftet nicht für Schäden aus der Nutzung, soweit gesetzlich zulässig.
+
+5. Erlaubnis anfragen
+   Für eine kommerzielle Lizenz wenden Sie sich an den Urheber über GitHub:
+   https://github.com/LinPrint/LinPrint
+
+ENGLISH (for convenience – the German text prevails)
+
+1. Viewing allowed: the source code is publicly visible. You may read, review,
+   download and run it for your own non-commercial use (e.g. testing, learning,
+   private installation).
+2. Commercial use only with permission: any commercial use – in particular use
+   in medical practices, companies or other organisations, installation or
+   support for customers, selling, renting or offering it as a service –
+   requires prior written permission from the author.
+3. No redistribution: copies, modified or not, may not be distributed or
+   published without written permission. Author notices must not be removed.
+4. No warranty: LinPrint is provided "as is", without warranty of any kind. The
+   author is not liable for damages arising from its use, to the extent
+   permitted by law.
+5. Request permission via https://github.com/LinPrint/LinPrint

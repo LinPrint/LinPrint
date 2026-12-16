@@ -281,7 +281,8 @@ DEFAULTS = {
         "dhcp_ack": "false",
     },
     "features": {"discovery_background": "true", "pc_capture": "true", "debug_mode": "false"},
-    "debug": {"report_email": "", "dev_email": "", "send_dev": "false", "browser_log": "false"},
+    "debug": {"report_email": "", "dev_email": "", "send_dev": "false", "browser_log": "false",
+              "relay_url": "", "relay_token": ""},   # 2.0.9 (Punkt 111): Empfangsdienst statt SMTP
     "cups": {"enabled": "false"},
     "ticket": {"email": ""},
     "rmm": {"ninjaone": "false", "action1": "false", "checkmk": "false", "kuma": "false", "kuma_push_url": "",
@@ -351,6 +352,8 @@ CONFIG_DOCS = {
     "debug.dev_email": ("Debugging: Adresse des Entwicklers (erscheint unter „Über LinPrint“ und als Option beim Einschalten)", "str", False),
     "debug.send_dev": ("Debugging: Senden an den Entwickler erlauben (true/false, aus beim Beenden des Debugging-Modus)", "bool", False),
     "debug.browser_log": ("Debugging: Browser-Fehler der Weboberfläche mitschreiben (true/false)", "bool", False),
+    "debug.relay_url": ("Debugging: Empfangsdienst-URL (https://…, z.B. Google Apps Script) – Senden ohne SMTP", "str", False),
+    "debug.relay_token": ("Debugging: geheimer Token für den Empfangsdienst", "str", False),
     "printers.portal_image": ("Etiketten vom Befundportal als Bild drucken statt der mitgeschickten ZPL (true/false)", "bool", False),
     "printers.status_check": ("Zebra-Status vor jedem Druck prüfen und im Auftrag vermerken (Papier leer, Deckel offen …)", "bool", False),
     "queue.hold_on_problem": ("Bei Papier leer/Deckel offen/Pause den Auftrag in LinPrint zurückhalten statt an den Drucker senden", "bool", False),
@@ -11875,9 +11878,33 @@ def debug_zip(cfg, anon=False):
     return f"linprint-debugging-{datetime.date.today().isoformat()}.zip", buf.getvalue()
 
 
+def relay_send(cfg, subject, body):
+    """2.0.9 (Punkt 111): Debug-Infos per HTTPS an den Empfangsdienst (z. B. Google Apps Script) – ohne SMTP."""
+    url, tok = cfg.get("debug", "relay_url", ""), cfg.get("debug", "relay_token", "")
+    if not url.startswith("https://") or not tok:
+        raise PrintError("Empfangsdienst nicht eingerichtet (debug.relay_url / debug.relay_token)")
+    data = json.dumps({"token": tok, "subject": subject, "body": body}).encode()
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context()) as r:
+            res = r.read(2000).decode("utf-8", "replace")
+    except Exception as e:
+        raise PrintError(f"Empfangsdienst nicht erreichbar: {e}")
+    if '"ok":true' not in res.replace(" ", ""):
+        raise PrintError("Empfangsdienst hat abgelehnt (Token?)")
+
+
 def debug_send(cfg, parts, anon=False, user="-"):
     if not cfg.getbool("features", "debug_mode"):
         raise PrintError("Senden ist nur im Debugging-Modus möglich")
+    if cfg.get("debug", "relay_url", "") and cfg.get("debug", "relay_token", ""):   # 2.0.9: ohne SMTP
+        parts = [p for p in parts if p in ("diag", "log", "notes")] or ["diag", "log", "notes"]
+        body = debug_report(cfg, parts, anon)
+        relay_send(cfg, f"LinPrint {VERSION} – Debugging-Infos von {'Rechner' if anon else socket.gethostname()}",
+                   "Gesendet aus dem Debugging-Bereich von LinPrint (ohne Druckinhalte und Passwörter).\n\n" + body)
+        log.info("Debugging-Infos an den Empfangsdienst gesendet (%s)", ", ".join(parts))
+        log_audit(cfg, user, "ADMIN", "LOGS_EXPORTED", {"what": "debug-relay", "parts": parts, "anon": bool(anon)})
+        return {"to": "Empfangsdienst", "bytes": len(body)}
     to = debug_recipient(cfg)
     if not to:
         raise PrintError("Kein Empfänger: unter Debugging → Senden eine Adresse eintragen oder unter Praxis → Statusseite die Support-E-Mail")
