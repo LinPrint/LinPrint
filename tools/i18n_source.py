@@ -1832,6 +1832,22 @@ T = [
     ('Neustart (Dienst/Gerät)', 'Restart (service/device)', 'Redémarrage (service/appareil)', 'Riavvio (servizio/dispositivo)'),
     ('nach Fehler oder Stromausfall (ohne geordnetes Beenden)', 'after an error or power loss (no clean shutdown)', 'après une erreur ou coupure de courant (arrêt non propre)', 'dopo un errore o interruzione di corrente (arresto non regolare)'),
     ('Start', 'Start', 'Démarrage', 'Avvio'),
+    ('Adresse (https://…)', 'Address (https://…)', 'Adresse (https://…)', 'Indirizzo (https://…)'),
+    ('Ausschalten …', 'Turn off …', 'Désactiver …', 'Disattiva …'),
+    ('Debugging „Senden …“', 'Debugging “Send …”', 'Débogage « Envoyer … »', 'Debug «Invia …»'),
+    ('Empfangsdienst', 'Relay service', 'Service relais', 'Servizio relay'),
+    ('Empfangsdienst (ohne SMTP)', 'Relay service (without SMTP)', 'Service relais (sans SMTP)', 'Servizio relay (senza SMTP)'),
+    ('Empfangsdienst ausgeschaltet', 'Relay service turned off', 'Service relais désactivé', 'Servizio relay disattivato'),
+    ('Etikett zu breit für den Drucker', 'Label too wide for the printer', 'Étiquette trop large pour l’imprimante', 'Etichetta troppo larga per la stampante'),
+    ('Format anpassen …', 'Adjust format …', 'Ajuster le format …', 'Modifica formato …'),
+    ('Format und Rand links ergeben {0} mm, der Drucker druckt aber höchstens {1} mm breit. Rechts wird deshalb abgeschnitten.', 'Format and left margin add up to {0} mm, but the printer prints at most {1} mm wide. The right edge is therefore cut off.', 'Le format et la marge gauche font {0} mm, mais l’imprimante imprime au maximum {1} mm de large. Le bord droit est donc coupé.', 'Formato e margine sinistro danno {0} mm, ma la stampante stampa al massimo {1} mm di larghezza. Il bordo destro viene quindi tagliato.'),
+    ('Lösung: Rand links verkleinern (z.B. auf 1 mm) oder die Breite des Formats anpassen.', 'Solution: reduce the left margin (e.g. to 1 mm) or adjust the format width.', 'Solution : réduire la marge gauche (p. ex. à 1 mm) ou ajuster la largeur du format.', 'Soluzione: ridurre il margine sinistro (ad es. a 1 mm) o adattare la larghezza del formato.'),
+    ('Nur für Debugging-Infos: LinPrint schickt sie per HTTPS an einen eigenen Empfangsdienst (z.B. Google Apps Script), der sie als E-Mail weiterleitet. Anleitung: docs/relay-google-apps-script.md', 'Only for debugging info: LinPrint sends it via HTTPS to your own relay service (e.g. Google Apps Script), which forwards it as e-mail. Guide: docs/relay-google-apps-script.md', 'Uniquement pour les infos de débogage : LinPrint les envoie par HTTPS à votre propre service relais (p. ex. Google Apps Script), qui les transmet par e-mail. Guide : docs/relay-google-apps-script.md', 'Solo per le info di debug: LinPrint le invia via HTTPS a un proprio servizio relay (ad es. Google Apps Script), che le inoltra per e-mail. Guida: docs/relay-google-apps-script.md'),
+    ('Testnachricht an den Empfangsdienst gesendet', 'Test message sent to the relay service', 'Message de test envoyé au service relais', 'Messaggio di prova inviato al servizio relay'),
+    ('Token', 'Token', 'Jeton', 'Token'),
+    ('eingerichtet', 'set up', 'configuré', 'configurato'),
+    ('geht an den Empfangsdienst', 'goes to the relay service', 'va au service relais', 'va al servizio relay'),
+    ('im Befundportal immer mit https:// eintragen – http wird von https-Portalen blockiert', 'always enter with https:// in the portal – http is blocked by https portals', 'toujours saisir avec https:// dans le portail – http est bloqué par les portails https', 'inserire sempre con https:// nel portale – http viene bloccato dai portali https'),
 ]
 
 LANGS = ("en", "fr", "it")

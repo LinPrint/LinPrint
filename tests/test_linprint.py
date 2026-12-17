@@ -1529,6 +1529,39 @@ class V209Tests(unittest.TestCase):
         for bad in ((60, 21, 6, 3), (40, 20, 0, 0), (57, 32, 2, 3)):   # auch zu kleine Fläche im Portal
             self.assertEqual(lp.svg_fixed_zpl(p, portal(*bad)), a, bad)
 
+    def test_port80_relay_testwidth(self):
+        import errno as en
+        self.assertIn("sudo linprint repair", lp.port80_error(OSError(en.EACCES, "Permission denied")))
+        orig80, lp.port80_user = lp.port80_user, (lambda: "nginx")
+        try:
+            self.assertIn("nginx", lp.port80_error(OSError(en.EADDRINUSE, "Address in use")))
+        finally:
+            lp.port80_user = orig80
+        tmp = tempfile.TemporaryDirectory()
+        cfg = lp.Config(tmp.name)
+        with self.assertRaises(ValueError):
+            lp.relay_save(cfg, "http://x.example/a", "t")
+        with self.assertRaises(ValueError):
+            lp.relay_save(cfg, "https://x.example/a", "")
+        lp.relay_save(cfg, "https://x.example/a", "geheim")
+        lp.relay_save(cfg, "https://x.example/b", "")          # Token bleibt
+        self.assertEqual(cfg.get("debug", "relay_token"), "geheim")
+        lp.relay_save(cfg, "", "")
+        self.assertEqual(cfg.get("debug", "relay_url"), "")
+        tmp.cleanup()
+
+        class C:
+            def manual_printers(s):
+                return [{"name": "z", "language": "zpl", "dpi": "203", "label_fit": "fixed", "fix_mm": "55,31,3,3"}]
+        orig = lp.label_geometry
+        lp.label_geometry = lambda p, max_age=600: {"width": 448, "length": 248}
+        try:
+            z = lp.make_test_zpl("z", C()).decode()
+        finally:
+            lp.label_geometry = orig
+        self.assertIn("^GB424,", z)                           # Rahmen endet an der Druckbreite (448 - 24)
+        self.assertIn("z", lp.TEST_WIDTH_WARN)
+
     def test_praxis_website(self):
         tmp = tempfile.TemporaryDirectory()
         cfg = lp.Config(tmp.name)

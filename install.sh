@@ -532,7 +532,11 @@ elif [[ $WEB == status ]]; then
 else
   BOX+=("Weboberfläche: aus (Headless) – einschalten: sudo linprint web on" "")
 fi
-BOX+=("Druck-API für das Befundportal:" "  http://${IP:-<IP>}:${API_HTTP}/" "")
+if [[ $TLS_AUTO == ja && $HTTPS == ja ]]; then   # 2.0.9 (Punkt 116): https-Portale blockieren http
+  BOX+=("Druck-API für das Befundportal (mit https://):" "  https://${IP:-<IP>}:${API_HTTP}/" "")
+else
+  BOX+=("Druck-API für das Befundportal:" "  http://${IP:-<IP>}:${API_HTTP}/" "")
+fi
 BOX+=("Benutzer:  $ADMIN_USER")
 [[ -n "$GENERATED" ]] && BOX+=("Passwort:  $ADMIN_PW") || BOX+=("Passwort:  (bei der Installation selbst gewählt)")
 ulen(){ python3 -c 'import sys;print(len(sys.argv[1]))' "$1"; }   # Zeichen, nicht Bytes (ä, ü …)
