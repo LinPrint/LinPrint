@@ -33,7 +33,13 @@ Vorabversion zum Testen.
 - Praxis: neues Feld **Website** (`praxis.ch` wird zu `https://praxis.ch`) · Shell: `sudo linprint praxis set --website praxis.ch`
 - Neuinstallation: am Ende die Frage „LinPrint-Konsole jetzt öffnen?“ (Enter = direkt in der Konsole, `exit` = zurück); Adressen und Druck-API nur noch einmal im Rahmen.
 - Neuinstallation: Zugangsdaten im Rahmen, gut lesbares Passwort (z. B. `Xk7m-Rt4p-Hn2w-Qa9z`), gespeichert in `/root/linprint-zugang.txt` (nur root). Passwort wie gewohnt ändern: Weboberfläche → Konto oder `sudo linprint passwd admin` (löscht die Datei).
-- Debugging „Senden“ ohne SMTP: optionaler Empfangsdienst (z. B. Google Apps Script) über `debug.relay_url` und `debug.relay_token` – Anleitung in `docs/relay-google-apps-script.md`.
+- Debugging „Senden“ ohne SMTP: optionaler Empfangsdienst (z. B. Google Apps Script), einstellbar unter **E-Mail → Empfangsdienst** mit „Test senden“ · Shell: `sudo linprint mail relay https://…`, `linprint mail relay-test` – Anleitung in `docs/relay-google-apps-script.md`.
+- **Befundportal: Druck-API immer mit `https://` eintragen** (z. B. `https://192.168.1.20:33598/`) – Browser blockieren `http://` auf https-Portalen. Weboberfläche, `linprint status` und Installation zeigen jetzt die https-Adresse.
+- Testetikett: Rahmen endet an der Druckbreite des Zebra; ist Format + Rand links breiter als der Drucker, erscheint ein Hinweis mit „Format anpassen …“.
+- Port 80: verständliche Meldung – fehlende Berechtigung (`sudo linprint repair`) oder belegt durch ein anderes Programm (z. B. nginx, mit Weiterleitungs-Hinweis).
+- `/health` wird bei ausgeschaltetem Uptime Kuma nicht mehr als „Unbekannter Aufruf“ geloggt.
+- Debugging-Seiten erscheinen bei ausgeschaltetem Debugging-Modus nicht mehr in der Suche.
+- Tooltip „Über LinPrint“ zeigt den richtigen Hilfetext.
 - Überwachung (RMM): Schalter (NinjaOne, Action1, Checkmk, Uptime Kuma), Status und Felder stehen in einer Karte.
 - Standarddrucker: beide Auswahlfelder gleich breit, „Speichern“ auf gleicher Höhe, Hinweis darunter.
 
