@@ -18,7 +18,15 @@ Vorabversion zum Testen.
 - Shell: `sudo linprint statuspage address drucker --port80 on` · anzeigen: `linprint statuspage`
 - **Nach dem Update einmal `sudo linprint repair`** (Berechtigung für Port 80).
 
+## Firefox an den Arbeitsplätzen
+- Neuere Firefox-Versionen blockieren standardmässig den Zugriff des Befundportals auf Geräte im lokalen Netz; unter Linux vertraut Firefox zudem dem LinPrint-Zertifikat nicht („URL ungültig“). Folge: es kommt nichts an, auch der Mitschnitt bleibt leer.
+- **Zertifikate → „Firefox an den Arbeitsplätzen“:** Adressen des Befundportals eintragen → fertige Befehle für **Linux, Windows und macOS** mit „Kopieren“-Knopf (Zertifikat + Firefox-Richtlinie in einem Schritt), dazu `policies.json` und `linprint.crt` zum Herunterladen. Kontrolle in Firefox unter `about:policies`.
+- Shell: `sudo linprint firefox --domains www.portal.example.ch,portal.example.ch`
+
 ## Weitere Änderungen
+- Einfache Adresse: Namensanmeldung per LLMNR nur noch mit eigenem Schalter (Standard aus) – Sicherheitssoftware wie SentinelOne kann LLMNR-Antworten als Angriff melden. Empfohlen ist ein DNS-Eintrag.
+- Übersicht → Aktivität: Grund des letzten Dienststarts (Update, Neustart, nach Fehler/Stromausfall); auch in `linprint status`.
+- Mitschnitt: Hinweis, wenn nichts ankommt (meist Browser-Sperre).
 - Update-Hinweis (gelber Punkt) steht wieder beim Menüpunkt **Update** – Hinweise hängen jetzt an der Seite, nicht an der Position im Menü.
 - Übersicht: Karte „Praxis“ führt zu den Praxis-Stammdaten und zeigt die Website.
 - Web-Konsole: bei 2FA stehen Passwort und Code gleich nebeneinander.

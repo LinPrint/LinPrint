@@ -1571,6 +1571,13 @@ class V209Tests(unittest.TestCase):
         self.assertIsNone(lp.llmnr_reply(q, "andere", "192.168.1.50"))
         self.assertIn(b"URL=http", lp.easy_shortcut(lp.Config(tempfile.mkdtemp())))
 
+    def test_firefox_policy_and_llmnr_opt_in(self):
+        cfg = lp.Config(tempfile.mkdtemp())
+        pol = json.loads(lp.firefox_policies(cfg, "www.portal.example.ch, portal.example.ch"))["policies"]
+        self.assertEqual(pol["Preferences"]["network.lna.skip-domains"]["Value"], "www.portal.example.ch,portal.example.ch")
+        self.assertTrue(pol["Certificates"]["ImportEnterpriseRoots"])
+        self.assertFalse(cfg.getbool("status", "easy_llmnr"))   # LLMNR nur mit eigenem Schalter
+
     def test_nav_dot_by_card(self):
         self.assertIn('add("upd-card"', lp.WEB_UI)
         self.assertNotIn("add(10,", lp.WEB_UI)
