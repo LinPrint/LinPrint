@@ -10647,7 +10647,7 @@ function navTip(t){let b=$("nav-tip");if(!t){if(b)b.hidden=true;return}
   const help=T(NAV_HELP[g]||"").split(" · ").filter(x=>!(navOff("sys-card")&&/CUPS/.test(x))).join(" · ");
   html=`<b>${esc(T(NAV[g][0]))}</b>${nb&&nb.title?`<span class="r ${nb.classList.contains("bad")?"bad":"warn"}">● ${esc(nb.title)}</span>`:""}<span>${esc(help)}</span>${k>=0?`<span class="k">Alt+${k+1}</span>`:""}`}
  else if(t.id==="nav-srch")html=`<b>${esc(T("Suchen"))}</b><span>${esc(T("Menü, Einstellungen, Drucker, PCs und Befehle"))}</span><span class="k">Strg+K · /</span>`;
- else if(t.id==="nav-ver")html=`<b>${esc(T("Über LinPrint"))}</b><span>${esc(T(NAV_HELP[14]))}</span>`;
+ else if(t.id==="nav-ver")html=`<b>${esc(T("Über LinPrint"))}</b><span>${esc(T(NAV_HELP[navIdx("info-card")]||""))}</span>`;
  else html=`<b>${esc(T(document.body.classList.contains("rail")?"Menü ausklappen":"Menü einklappen"))}</b><span class="k">[</span>`;
  b.innerHTML=html;b.hidden=false;const r=t.getBoundingClientRect();b.style.left=(r.right+10)+"px";b.style.top=Math.max(8,Math.min(r.top-4,innerHeight-b.offsetHeight-8))+"px"}
 function navRail(on,quiet){navTip();NAV_TIP.el=null;document.body.classList.toggle("rail",!!on);if(!quiet)try{localStorage.setItem("lp-rail",on?"1":"0")}catch(e){}
