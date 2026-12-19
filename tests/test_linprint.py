@@ -1684,6 +1684,53 @@ class V209StableTests(unittest.TestCase):
             a.close(); b.close()
 
 
+class V2011MediaTests(unittest.TestCase):
+    """2.0.11: neue Rolle erkennen, Vorschlag, PDF an kleinere Rolle anpassen."""
+
+    def setUp(self):
+        lp.MEDIA_SUGGEST.clear()
+
+    def test_suggestion_for_smaller_roll_and_cleared_when_fitting(self):
+        p = {"name": "Z", "language": "zpl", "dpi": 203, "label_fit": "fixed", "fix_mm": "55,31,3,3"}
+        m = lp.media_check(p, {"width": 400, "length": 200})          # 50 × 25 mm
+        self.assertTrue(m and m["smaller"])
+        self.assertEqual(m["fix"], "47,22,3,3")                       # Breite auf Druckbreite begrenzt
+        self.assertIn("Z", lp.MEDIA_SUGGEST)
+        self.assertIsNone(lp.media_check(p, {"width": 400, "length": 266}))   # ZD410 wie bei Adrian: 50 × 33 mm → kein Vorschlag
+        self.assertNotIn("Z", lp.MEDIA_SUGGEST)
+
+    def test_longer_roll_also_suggested(self):
+        p = {"name": "L", "language": "zpl", "dpi": 203, "label_fit": "fixed", "fix_mm": "55,31,3,3"}
+        m = lp.media_check(p, {"width": 448, "length": 400})          # 56 × 50 mm
+        self.assertTrue(m and not m["smaller"])
+        self.assertEqual(m["fix"], "53,47,3,3")
+
+    def test_suggestion_keeps_min_area(self):
+        self.assertEqual(lp.media_suggestion((55, 31, 3, 3), 12, 11), (12.0, 11.0, 0.0, 0.0))
+
+    def test_no_suggestion_without_fixed_format(self):
+        p = {"name": "Y", "language": "zpl", "dpi": 203, "label_fit": "auto"}
+        self.assertIsNone(lp.media_check(p, {"width": 400, "length": 200}))
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "pdftoppm fehlt")
+    def test_pdf_shrinks_to_measured_label(self):
+        pdf = lp.make_test_pdf(["Test"], size=(283, 170))      # ca. 100 × 60 mm
+        p = {"name": "P", "language": "zpl", "dpi": 203, "ip": "127.0.0.1", "port": "1"}
+        orig = lp.printer_label_dots
+        lp.printer_label_dots = lambda x: (400, 200, 203)
+        try:
+            z = lp.pdf_fit_zpl(p, pdf)
+        finally:
+            lp.printer_label_dots = orig
+        self.assertIsNotNone(z)
+        self.assertIn(b"^PW400^LL200", z)
+        lp.printer_label_dots = lambda x: (2000, 2000, 203)
+        try:
+            self.assertIsNone(lp.pdf_fit_zpl(p, pdf))          # passt → nie vergrössern
+        finally:
+            lp.printer_label_dots = orig
+
+
 if __name__ == "__main__":
     unittest.main()
 

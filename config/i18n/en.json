@@ -1711,6 +1711,15 @@
   "Rollenwechsel ohne Eingriff": "Roll change without intervention",
   "Nach dem Schliessen der Klappe automatisch weiterdrucken – kein „Fortsetzen“ nötig": "Continue printing automatically after closing the cover – no “Resume” needed",
   "Kleinere Etiketten automatisch anpassen": "Adjust smaller labels automatically",
-  "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen": "If the inserted roll is smaller than the fixed format: shrink and center"
+  "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen": "If the inserted roll is smaller than the fixed format: shrink and center",
+  "Etikettenlänge nach dem Rollenwechsel messen": "Measure label length after a roll change",
+  "Misst der Zebra beim Schliessen der Klappe nicht selbst, kalibriert LinPrint einmal (1–3 Etiketten Vorschub)": "If the Zebra does not measure by itself when the cover is closed, LinPrint calibrates once (1–3 labels fed)",
+  "Anpassen …": "Adjust …",
+  "Neue Rolle bei {0}": "New roll on {0}",
+  "ca. {0} mm": "approx. {0} mm",
+  "Eingestellt: {0} mm. LinPrint passt die Etiketten bis dahin selbst an.": "Set: {0} mm. Until then LinPrint adjusts the labels by itself.",
+  "Gemessen: ca. {0} mm. Die Länge misst der Drucker selbst, die Breite kennt er nur aus seiner Einstellung – bitte Rollenbreite prüfen.": "Measured: approx. {0} mm. The printer measures the length itself, it only knows the width from its settings – please check the roll width.",
+  "Rollenbreite": "Roll width",
+  "LinPrint passt die Etiketten bis dahin selbst an. Format übernehmen?": "Until then LinPrint adjusts the labels by itself. Apply format?"
  }
 }

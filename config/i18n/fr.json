@@ -1711,6 +1711,15 @@
   "Rollenwechsel ohne Eingriff": "Changement de rouleau sans intervention",
   "Nach dem Schliessen der Klappe automatisch weiterdrucken – kein „Fortsetzen“ nötig": "Reprendre automatiquement l’impression après fermeture du capot – pas besoin de « Reprendre »",
   "Kleinere Etiketten automatisch anpassen": "Adapter automatiquement les petites étiquettes",
-  "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen": "Si le rouleau inséré est plus petit que le format fixe : réduire et centrer"
+  "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen": "Si le rouleau inséré est plus petit que le format fixe : réduire et centrer",
+  "Etikettenlänge nach dem Rollenwechsel messen": "Mesurer la longueur d’étiquette après un changement de rouleau",
+  "Misst der Zebra beim Schliessen der Klappe nicht selbst, kalibriert LinPrint einmal (1–3 Etiketten Vorschub)": "Si la Zebra ne mesure pas elle-même à la fermeture du capot, LinPrint calibre une fois (1–3 étiquettes avancées)",
+  "Anpassen …": "Ajuster …",
+  "Neue Rolle bei {0}": "Nouveau rouleau sur {0}",
+  "ca. {0} mm": "env. {0} mm",
+  "Eingestellt: {0} mm. LinPrint passt die Etiketten bis dahin selbst an.": "Réglé : {0} mm. D’ici là, LinPrint adapte les étiquettes lui-même.",
+  "Gemessen: ca. {0} mm. Die Länge misst der Drucker selbst, die Breite kennt er nur aus seiner Einstellung – bitte Rollenbreite prüfen.": "Mesuré : env. {0} mm. L’imprimante mesure la longueur elle-même, la largeur ne lui est connue que par son réglage – veuillez vérifier la largeur du rouleau.",
+  "Rollenbreite": "Largeur du rouleau",
+  "LinPrint passt die Etiketten bis dahin selbst an. Format übernehmen?": "D’ici là, LinPrint adapte les étiquettes lui-même. Appliquer le format ?"
  }
 }

@@ -1711,6 +1711,15 @@
   "Rollenwechsel ohne Eingriff": "Cambio rotolo senza intervento",
   "Nach dem Schliessen der Klappe automatisch weiterdrucken – kein „Fortsetzen“ nötig": "Riprendere automaticamente la stampa dopo la chiusura del coperchio – nessun «Riprendi» necessario",
   "Kleinere Etiketten automatisch anpassen": "Adattare automaticamente le etichette più piccole",
-  "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen": "Se il rotolo inserito è più piccolo del formato fisso: ridurre e centrare"
+  "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen": "Se il rotolo inserito è più piccolo del formato fisso: ridurre e centrare",
+  "Etikettenlänge nach dem Rollenwechsel messen": "Misurare la lunghezza dell’etichetta dopo il cambio rotolo",
+  "Misst der Zebra beim Schliessen der Klappe nicht selbst, kalibriert LinPrint einmal (1–3 Etiketten Vorschub)": "Se la Zebra non misura da sola alla chiusura del coperchio, LinPrint calibra una volta (avanzano 1–3 etichette)",
+  "Anpassen …": "Adatta …",
+  "Neue Rolle bei {0}": "Nuovo rotolo su {0}",
+  "ca. {0} mm": "ca. {0} mm",
+  "Eingestellt: {0} mm. LinPrint passt die Etiketten bis dahin selbst an.": "Impostato: {0} mm. Fino ad allora LinPrint adatta le etichette da solo.",
+  "Gemessen: ca. {0} mm. Die Länge misst der Drucker selbst, die Breite kennt er nur aus seiner Einstellung – bitte Rollenbreite prüfen.": "Misurato: ca. {0} mm. La stampante misura la lunghezza da sola, la larghezza la conosce solo dalle impostazioni – verificare la larghezza del rotolo.",
+  "Rollenbreite": "Larghezza del rotolo",
+  "LinPrint passt die Etiketten bis dahin selbst an. Format übernehmen?": "Fino ad allora LinPrint adatta le etichette da solo. Applicare il formato?"
  }
 }

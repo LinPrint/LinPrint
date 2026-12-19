@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.10.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.10.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.10.pdf)** · **[Release-Notizen 2.0.10](docs/RELEASE_NOTES_2.0.10.md)**
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.11.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.11.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.11.pdf)** · **[Release-Notizen 2.0.11](docs/RELEASE_NOTES_2.0.11.md)**
 
 🔒 [Datenschutz](docs/DATENSCHUTZ.md) · ⚖️ [Rechtliche Hinweise](docs/RECHTLICHES.md)
 
@@ -34,7 +34,7 @@ Die Praxissoftware oder das Befundportal schickt Etiketten und Dokumente per HTT
 | 🔐 **Sicherheit** | Login mit **Zwei-Faktor-Anmeldung (2FA)** · HTTPS · IP-Freigabe für die Druck-API · Abmeldung bei Inaktivität · Audit-Log |
 | 🛠️ **Wartung** | Systemupdate und Neustart nach Plan (z. B. So 02:00) · nie während gedruckt wird · Speicherplatz-Check · Update von LinPrint per Knopfdruck · Sicherung für Hardwaretausch |
 | 🚦 **Statusseite** | Ohne Login für Empfang oder Tablet · Hinweis mit Zeitraum von–bis · „Betreut von“ mit Fernwartung · Total gedruckt |
-| 🔄 **Plug & Play** | Rollenwechsel ohne „Fortsetzen“ · kleinere Etiketten automatisch angepasst |
+| 🔄 **Plug & Play** | Rollenwechsel ohne „Fortsetzen“ · neue Rolle wird erkannt, Format mit einem Klick übernehmen · Etiketten passen sich selbst an |
 | 🔔 **Überwachung** | E-Mail und Webhook (Teams, Slack, ntfy) · `/health` für Checkmk, Uptime Kuma, RMM · `linprint doctor` |
 | 🏥 **Praxis** | Stammdaten mit Ärzten, GLN/ZSR-Prüfung und Logo · einfache Ansicht für das Praxisteam, erweiterte für die IT |
 | 💻 **Shell** | Alles auch per `linprint …` – inkl. 2FA mit QR-Code im Terminal und Support-Konsole |
@@ -65,9 +65,9 @@ die Adresse der Weboberfläche und das Admin-Passwort.
 **Als Debian-Paket** (ab 2.0, z.B. für NinjaOne – ohne Fragen, Zugangsdaten in `/root/linprint-zugang.txt`):
 
 ```bash
-wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.10_all.deb
-sudo apt install -y ./linprint_2.0.10_all.deb
-# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.10_all.deb
+wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.11_all.deb
+sudo apt install -y ./linprint_2.0.11_all.deb
+# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.11_all.deb
 ```
 
 **Ohne git** (ZIP von GitHub):
@@ -95,6 +95,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 <summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
+- [Neu in 2.0.11](#neu-in-2011)
 - [Neu in 2.0.10 – erste stabile Version](#neu-in-2010--erste-stabile-version)
 - [Vorschau: LinPrint für Windows](#vorschau-linprint-für-windows)
 - [Neu in 2.0.8](#neu-in-208)
@@ -124,6 +125,14 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ---
 
+## Neu in 2.0.11
+
+Kurzfassung – Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.11.md).
+
+- **Neue Rolle erkannt:** nach dem Rollenwechsel misst LinPrint die Etikettenlänge und schlägt das passende Format vor – **„Übernehmen“ mit einem Klick** (Glocke, Drucker, vereinfachte Ansicht)
+- **Bis dahin passt LinPrint jeden Auftrag selbst an** die eingelegte Rolle an – verkleinert und mittig, nie vergrössert, neu auch für PDF
+- Misst der Zebra beim Schliessen der Klappe nicht selbst, kalibriert LinPrint einmal
+
 ## Neu in 2.0.10 – erste stabile Version
 
 Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.10.md).
@@ -135,7 +144,7 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.10.
 - **Arbeitsplätze per PC-Liste** – die Zuordnung folgt dem PC auch bei DHCP (MAC/Rechnername)
 - **Sicherheit:** Schalter direkt im Sicherheitscheck · **Letzte Drucke:** Vorschau, Erneut drucken, Anderer Drucker
 - **Ersteinrichtung:** Druck-API-Adresse zum Kopieren in der Glocke · **ZPL-Konsole** mit Befehlshilfe
-- **Dokumente:** Handbücher 2.0.10, [Datenschutz](docs/DATENSCHUTZ.md) und [Rechtliche Hinweise](docs/RECHTLICHES.md)
+- **Dokumente:** Handbücher 2.0.11, [Datenschutz](docs/DATENSCHUTZ.md) und [Rechtliche Hinweise](docs/RECHTLICHES.md)
 
 ### Screenshots 2.0.10 – Grau-Modus (Standard)
 
@@ -1018,7 +1027,7 @@ In der Shell fragt `update`/`downgrade`/`rollback` mit [j/N] nach; für RMM-Skri
 **Update mit dem Debian-Paket** (z.B. als NinjaOne-Skript):
 
 ```bash
-sudo apt install -y ./linprint_2.0.10_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
+sudo apt install -y ./linprint_2.0.11_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
 sudo linprint update --yes                      # oder direkt von GitHub (nimmt das .deb, falls installiert als Paket)
 ```
 
@@ -1064,7 +1073,7 @@ Alle Befehle laufen ohne Rückfragen und ohne Terminal; der Exit-Code zeigt Erfo
 
 | Aufgabe | Skript (als root) |
 |---|---|
-| Installieren | `apt-get install -y ./linprint_2.0.10_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
+| Installieren | `apt-get install -y ./linprint_2.0.11_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
 | Update | `linprint update --yes` oder `apt-get install -y ./linprint_X.Y.Z_all.deb` |
 | Bestimmte Version | `linprint update --version 2.0.0 --yes` |
 | Zustand für RMM (ab 2.0.2) | `linprint rmm status` → `OK/WARN/CRIT – Text`, Exit **0/1/2** |

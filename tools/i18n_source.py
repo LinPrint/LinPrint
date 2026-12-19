@@ -1899,6 +1899,15 @@ T = [
     ('Nach dem Schliessen der Klappe automatisch weiterdrucken – kein „Fortsetzen“ nötig', 'Continue printing automatically after closing the cover – no “Resume” needed', 'Reprendre automatiquement l’impression après fermeture du capot – pas besoin de « Reprendre »', 'Riprendere automaticamente la stampa dopo la chiusura del coperchio – nessun «Riprendi» necessario'),
     ('Kleinere Etiketten automatisch anpassen', 'Adjust smaller labels automatically', 'Adapter automatiquement les petites étiquettes', 'Adattare automaticamente le etichette più piccole'),
     ('Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen', 'If the inserted roll is smaller than the fixed format: shrink and center', 'Si le rouleau inséré est plus petit que le format fixe : réduire et centrer', 'Se il rotolo inserito è più piccolo del formato fisso: ridurre e centrare'),
+    ('Etikettenlänge nach dem Rollenwechsel messen', 'Measure label length after a roll change', 'Mesurer la longueur d’étiquette après un changement de rouleau', 'Misurare la lunghezza dell’etichetta dopo il cambio rotolo'),
+    ('Misst der Zebra beim Schliessen der Klappe nicht selbst, kalibriert LinPrint einmal (1–3 Etiketten Vorschub)', 'If the Zebra does not measure by itself when the cover is closed, LinPrint calibrates once (1–3 labels fed)', 'Si la Zebra ne mesure pas elle-même à la fermeture du capot, LinPrint calibre une fois (1–3 étiquettes avancées)', 'Se la Zebra non misura da sola alla chiusura del coperchio, LinPrint calibra una volta (avanzano 1–3 etichette)'),
+    ('Anpassen …', 'Adjust …', 'Ajuster …', 'Adatta …'),
+    ('Neue Rolle bei {0}', 'New roll on {0}', 'Nouveau rouleau sur {0}', 'Nuovo rotolo su {0}'),
+    ('ca. {0} mm', 'approx. {0} mm', 'env. {0} mm', 'ca. {0} mm'),
+    ('Eingestellt: {0} mm. LinPrint passt die Etiketten bis dahin selbst an.', 'Set: {0} mm. Until then LinPrint adjusts the labels by itself.', 'Réglé : {0} mm. D’ici là, LinPrint adapte les étiquettes lui-même.', 'Impostato: {0} mm. Fino ad allora LinPrint adatta le etichette da solo.'),
+    ('Gemessen: ca. {0} mm. Die Länge misst der Drucker selbst, die Breite kennt er nur aus seiner Einstellung – bitte Rollenbreite prüfen.', 'Measured: approx. {0} mm. The printer measures the length itself, it only knows the width from its settings – please check the roll width.', 'Mesuré : env. {0} mm. L’imprimante mesure la longueur elle-même, la largeur ne lui est connue que par son réglage – veuillez vérifier la largeur du rouleau.', 'Misurato: ca. {0} mm. La stampante misura la lunghezza da sola, la larghezza la conosce solo dalle impostazioni – verificare la larghezza del rotolo.'),
+    ('Rollenbreite', 'Roll width', 'Largeur du rouleau', 'Larghezza del rotolo'),
+    ('LinPrint passt die Etiketten bis dahin selbst an. Format übernehmen?', 'Until then LinPrint adjusts the labels by itself. Apply format?', 'D’ici là, LinPrint adapte les étiquettes lui-même. Appliquer le format ?', 'Fino ad allora LinPrint adatta le etichette da solo. Applicare il formato?'),
 ]
 
 LANGS = ("en", "fr", "it")

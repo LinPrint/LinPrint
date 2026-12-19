@@ -120,7 +120,8 @@ def praxis():
     h.append('<h2>4. Wenn ein Drucker nicht druckt</h2>'
              + table(["LinPrint zeigt", "Lösung"], [
                  ["Papier/Etiketten leer", "Klappe öffnen, neue Etikettenrolle einlegen (Etiketten zeigen nach oben, unter den Führungen durch), Klappe fest schliessen. "
-                  "LinPrint druckt danach von selbst weiter – kein „Fortsetzen“ nötig. Ist die neue Rolle kleiner, passt LinPrint die Etiketten automatisch an. "
+                  "LinPrint druckt danach von selbst weiter – kein „Fortsetzen“ nötig. Ist die neue Rolle kleiner oder grösser, passt LinPrint die Etiketten automatisch an "
+                  "und zeigt oben den Vorschlag „Übernehmen“ – ein Klick, fertig. "
                   "Sind die Etiketten trotzdem versetzt: „Kalibrieren“."],
                  ["Klappe offen", "Klappe des Druckers fest schliessen, bis sie einrastet."],
                  ["Farbband leer", "Neues Farbband einlegen (nur bei Druckern mit Farbband)."],
@@ -300,10 +301,13 @@ def it():
              'Diagnose-Export, Tickets und „Infos kopieren“ enthalten nie Druckinhalte. Greift der IT-Dienstleister per Fernwartung oder RMM '
              'auf das Gerät zu, ist er Auftragsbearbeiter der Praxis (Vertrag zur Auftragsbearbeitung, Berufsgeheimnis Art. 321 StGB). '
              'Details: <code>docs/DATENSCHUTZ.md</code>.</p>')
-    h.append('<h2 class="pb">14. Neu in 2.0.10 (stabile Fassung von 2.0.9)</h2>' + table(["Thema", "Was LinPrint macht"], [
+    h.append('<h2 class="pb">14. Neu in 2.0.10 und 2.0.11</h2>' + table(["Thema", "Was LinPrint macht"], [
         ["Rollenwechsel (Plug &amp; Play)", "Klappe auf → neue Rolle → Klappe zu: LinPrint erkennt das, setzt einen dadurch pausierten Zebra selbst fort und liest das Etikettenformat neu. "
          "Ein von Hand pausierter Drucker bleibt pausiert. Schalter: " + c("printers.auto_resume")],
         ["Kleinere Etiketten", "Ist die eingelegte Rolle kleiner als das feste Format, wird der Inhalt verkleinert und mittig gesetzt; Hinweis im Log. Schalter: " + c("printers.auto_media")],
+        ["Neue Rolle (2.0.11)", "Nach dem Rollenwechsel misst LinPrint die Etikettenlänge (kalibriert bei Bedarf einmal, " + c("printers.calibrate_on_roll") + ") und schlägt das passende "
+         "Format vor: „Übernehmen“ mit einem Klick in Glocke, Drucker und vereinfachter Ansicht. Bis dahin werden SVG- und PDF-Aufträge selbst angepasst. "
+         "Auslöser ist nur die Länge – die Breite kennt der Zebra nur aus seiner Einstellung."],
         ["Weboberfläche schneller", "Druckerstatus wird im Hintergrund abgefragt – die Weboberfläche wartet nicht mehr auf den Zebra."],
         ["Zebra-Werte", "Werte werden einzeln gelesen (keine verrutschten Zeilen bei älterer Firmware), neu „Gedruckte Etiketten (Drucker)“."],
         ["Statistik", "Heute im Vergleich zu gestern zur gleichen Uhrzeit, Gesamt mit LinPrint, Zurücksetzen, Export mit Zebra-Metern; Total auf der Statusseite."],
