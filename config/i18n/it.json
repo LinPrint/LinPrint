@@ -687,7 +687,7 @@
   "Entwickelt von": "Sviluppato da",
   "Zertifikat gültig bis": "Certificato valido fino al",
   "Sicherheit": "Sicurezza",
-  "LinPrint ist ein Open-Source-Projekt von Adrian Meier und wurde entwickelt für Arztpraxen: Etiketten und Dokumente aus Praxissoftware, Labor und Befundportal kommen zuverlässig auf Zebra- und Bürodruckern an – schlank auf einem Raspberry Pi, ohne Windows-Druckserver.": "LinPrint è un progetto open source di Adrian Meier, sviluppato per gli studi medici: etichette e documenti dal software dello studio, dal laboratorio e dal portale dei referti arrivano in modo affidabile alle stampanti Zebra e da ufficio – leggero su un Raspberry Pi, senza server di stampa Windows.",
+  "LinPrint ist ein eigenständiger Druckdienst für Arztpraxen von Adrian Meier. Er bringt Etiketten und Dokumente aus Praxissoftware, Labor und Befundportal zuverlässig auf Zebra- und Bürodrucker – schlank auf einem Raspberry Pi, ohne Windows-Druckserver.": "LinPrint è un servizio di stampa indipendente per studi medici di Adrian Meier. Porta in modo affidabile etichette e documenti dal software dello studio, dal laboratorio e dal portale dei referti alle stampanti Zebra e da ufficio – leggero su un Raspberry Pi, senza server di stampa Windows.",
   "© 2026 Adrian Meier · Alle Rechte vorbehalten": "© 2026 Adrian Meier · Tutti i diritti riservati",
   "Update-Kanal": "Canale di aggiornamento",
   "Stabil": "Stabile",
