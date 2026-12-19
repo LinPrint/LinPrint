@@ -57,8 +57,17 @@ LOGO = """<svg width="70" height="70" viewBox="0 0 64 64"><rect width="64" heigh
 <path d="M40 24v16M44 24v16" stroke="#ff8c42" stroke-width="2.5"/></svg>"""
 
 
+# 2.0.9: neue Bildschirmfotos (Grau-Modus, Beispieldaten) haben Vorrang vor den älteren
+NEW = {"status": "209-statusseite", "bell": "209-meldungen", "pcs": "209-pcs", "features": "209-funktionen",
+       "seccheck": "209-sicherheit", "login": "209-login", "stats": "209-statistik", "jobs": "209-auftraege",
+       "overview": "209-uebersicht", "console": "209-konsole", "info": "209-info", "doctor": "209-diagnose",
+       "stations": "209-arbeitsplaetze", "printers": "209-drucker"}
+
+
 def shot(name, cap=""):
-    p = os.path.join(IMG, name + ".jpg")
+    p = os.path.join(IMG, NEW.get(name, name) + ".jpg")
+    if not os.path.exists(p):
+        p = os.path.join(IMG, name + ".jpg")
     if not os.path.exists(p):
         return ""
     return f'<img class="shot" src="file://{p}"><p class="cap">{E(cap)}</p>'
@@ -110,7 +119,9 @@ def praxis():
                '<li><b>Letzte Drucke</b> – wann, an welchem Arbeitsplatz, auf welchem Drucker; bei Fehlern steht der Grund in einfachen Worten.</li></ul>')
     h.append('<h2>4. Wenn ein Drucker nicht druckt</h2>'
              + table(["LinPrint zeigt", "Lösung"], [
-                 ["Papier/Etiketten leer", "Klappe öffnen, neue Etikettenrolle einlegen (Etiketten zeigen nach oben, unter den Führungen durch), Klappe fest schliessen. Sind die Etiketten danach versetzt: „Kalibrieren“."],
+                 ["Papier/Etiketten leer", "Klappe öffnen, neue Etikettenrolle einlegen (Etiketten zeigen nach oben, unter den Führungen durch), Klappe fest schliessen. "
+                  "LinPrint druckt danach von selbst weiter – kein „Fortsetzen“ nötig. Ist die neue Rolle kleiner, passt LinPrint die Etiketten automatisch an. "
+                  "Sind die Etiketten trotzdem versetzt: „Kalibrieren“."],
                  ["Klappe offen", "Klappe des Druckers fest schliessen, bis sie einrastet."],
                  ["Farbband leer", "Neues Farbband einlegen (nur bei Druckern mit Farbband)."],
                  ["Pausiert", "„Fortsetzen“ drücken – oder die Taste am Drucker einmal drücken."],
@@ -286,7 +297,33 @@ def it():
         ["Uhrzeit falsch", c("timedatectl") + ", " + c("sudo timedatectl set-ntp true")]]))
     h.append('<h2>13. Datenschutz</h2><p>Druckinhalte werden nie gespeichert; Metadaten (Zeit, Drucker, PC) im Audit-Log 365 Tage. '
              'Nach aussen nur Update-Prüfung bei GitHub und – wenn eingerichtet – E-Mail/Webhook, Tickets und RMM-Meldungen ohne Inhalte. '
+             'Diagnose-Export, Tickets und „Infos kopieren“ enthalten nie Druckinhalte. Greift der IT-Dienstleister per Fernwartung oder RMM '
+             'auf das Gerät zu, ist er Auftragsbearbeiter der Praxis (Vertrag zur Auftragsbearbeitung, Berufsgeheimnis Art. 321 StGB). '
              'Details: <code>docs/DATENSCHUTZ.md</code>.</p>')
+    h.append('<h2 class="pb">14. Neu in 2.0.9</h2>' + table(["Thema", "Was LinPrint macht"], [
+        ["Rollenwechsel (Plug &amp; Play)", "Klappe auf → neue Rolle → Klappe zu: LinPrint erkennt das, setzt einen dadurch pausierten Zebra selbst fort und liest das Etikettenformat neu. "
+         "Ein von Hand pausierter Drucker bleibt pausiert. Schalter: " + c("printers.auto_resume")],
+        ["Kleinere Etiketten", "Ist die eingelegte Rolle kleiner als das feste Format, wird der Inhalt verkleinert und mittig gesetzt; Hinweis im Log. Schalter: " + c("printers.auto_media")],
+        ["Weboberfläche schneller", "Druckerstatus wird im Hintergrund abgefragt – die Weboberfläche wartet nicht mehr auf den Zebra."],
+        ["Zebra-Werte", "Werte werden einzeln gelesen (keine verrutschten Zeilen bei älterer Firmware), neu „Gedruckte Etiketten (Drucker)“."],
+        ["Statistik", "Heute im Vergleich zu gestern zur gleichen Uhrzeit, Gesamt mit LinPrint, Zurücksetzen, Export mit Zebra-Metern; Total auf der Statusseite."],
+        ["Arbeitsplätze", "PC aus der Liste wählen – die Zuordnung folgt dem PC über MAC/Rechnername, auch bei DHCP."],
+        ["Sicherheit", "Schalter direkt im Sicherheitscheck (Web-Konsole, Aktionen auf der Statusseite, Update-Prüfung)."],
+        ["Ersteinrichtung", "Gelbe Meldung in der Glocke mit der Druck-API-Adresse zum Kopieren, bis der erste Auftrag ankommt."],
+        ["Drucker suchen", "Etikettendrucker, Büro-Drucker und andere Geräte getrennt; Zebras werden auch ohne SNMP erkannt."]])
+             + shot("209-zpl-befehle", "ZPL-/SGD-Konsole: nützliche Befehle zum Übernehmen und Kopieren."))
+    h.append('<h2>15. Eigenständigkeit, Urheberrecht, Lizenz</h2>'
+             '<p>LinPrint ist ein eigenständiges Produkt von Adrian Meier. Es enthält keinen Code, keine Dateien und keine Dokumentation '
+             'anderer Druckdienste oder Befundportale und ist kein Modul eines Befundportals. Die Kompatibilität beruht auf der Beobachtung '
+             'der Anfragen, die ein Browser an einen lokalen Druckdienst schickt. Anbieter von Befundportalen leisten für LinPrint keinen Support – '
+             'der Support läuft über den IT-Dienstleister der Praxis.</p>'
+             '<p>© 2026 Adrian Meier · Alle Rechte vorbehalten. Quellcode einsehbar; kommerzielle Nutzung (z. B. im Rahmen eines Service-Vertrags) '
+             'nur mit schriftlicher Erlaubnis. Zebra, ZPL und Link-OS sind Marken der Zebra Technologies Corp.; Raspberry Pi ist eine Marke der '
+             'Raspberry Pi Ltd. Details: <code>docs/RECHTLICHES.md</code>.</p>')
+    h.append('<h2 class="pb">16. Vorschau: LinPrint für Windows</h2>'
+             '<p>Geplant ab Version 2.1.1 für Windows 10 und 11 (x64): Installation per .msi (einfach oder erweitert), LinPrint als Windows-Dienst, '
+             'Tray-Symbol mit Schnelloptionen (Status, Statusseite, Weboberfläche, Testdruck, Fernwartung, Infos kopieren, Dienst neu starten). '
+             'Danach als winget-Paket <code>LinPrint.LinPrint</code>.</p>' + shot("209-windows-vorschau", "Entwurf des Windows-Installers – kann sich noch ändern."))
     return "".join(h)
 
 

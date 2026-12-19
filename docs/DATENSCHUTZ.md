@@ -1,6 +1,6 @@
 # LinPrint – Datenschutz (Schweiz DSG / EU DSGVO)
 
-Stand: LinPrint 2.0.2. Dieses Dokument beschreibt, welche Daten LinPrint verarbeitet, wo sie liegen,
+Stand: LinPrint 2.0.9. Dieses Dokument beschreibt, welche Daten LinPrint verarbeitet, wo sie liegen,
 wie lange sie bleiben und was das Gerät verlässt. Es ersetzt keine rechtliche Beurteilung; es ist die
 technische Grundlage für das Verzeichnis der Bearbeitungstätigkeiten der Praxis bzw. des IT-Dienstleisters.
 
@@ -31,11 +31,13 @@ technische Grundlage für das Verzeichnis der Bearbeitungstätigkeiten der Praxi
 | Druckaufträge (Inhalt) | PDF/SVG/ZPL, kann Patientendaten enthalten | nur Arbeitsspeicher; beim Umwandeln ein privater, sofort gelöschter Temp-Ordner | Warteschlange max. `queue.max_age_minutes` (5 Min., standardmässig ausgeschaltet), „Erneut drucken“ max. `jobs.reprint_minutes` (10 Min., 0 = aus), Neustart löscht alles |
 | Auftragsliste | Zeit, Format, Seiten/Kopien, Drucker, IP und Name des PCs, Ergebnis – **kein Inhalt** | Arbeitsspeicher (letzte 200) und Audit-Log | siehe Audit-Log |
 | Audit-Log | Druckaufträge (Metadaten wie oben) und Admin-Änderungen (wer, was, wann) – keine Passwörter, keine Inhalte | `/opt/linprint/audit.db` | 365 Tage |
-| Statistik | Anzahl Etiketten pro Tag, Drucker und PC (IP, Name, Browser-Typ) | `/opt/linprint/stats.json` | Tage 800, pro PC 400 Tage, Stunden 90 Tage |
+| Statistik | Anzahl Etiketten pro Tag, Drucker und PC (IP, Name, Browser-Typ) | `/opt/linprint/stats.json` | Tage 800, pro PC 400 Tage, Stunden 90 Tage; ab 2.0.9 jederzeit zurücksetzbar (Statistik → Zurücksetzen) und als CSV exportierbar |
 | Programm-Log | Start/Stopp, Fehler, Logins (Benutzer, IP), Metadaten der Aufträge – keine Inhalte | `/opt/linprint/logs/` bzw. bei „SD-Karte schonen“ nur im Arbeitsspeicher | `logging.retention_days` (7 Tage) |
 | Mitschnitt-Modus | Aufbau der Anfragen der Praxissoftware; Druckdaten nur als Grösse/Typ, ZPL-Text maskiert | Programm-Log | nur wenn eingeschaltet, endet automatisch (Standard 60 Min.) |
 | Arbeitsplätze | Name, IP/Netz/Hostname, zugeordneter Drucker | `config/stations.json` | bis gelöscht |
 | PC-Liste (ab 2.0.2) | pro druckendem PC: vergebener Name, Rechnername, IP (und vorherige), MAC-Adresse, Browser-Typ, Anzahl Drucke, Zertifikat-Vertrauen, zuletzt gesehen – **keine Inhalte, keine Benutzer** | `config/pcs.json` | bis gelöscht (max. 500 Einträge); abschaltbar: `features.pc_capture` |
+| Debugging-Notizen (nur im Debugging-Modus) | was beim Testen auffällt, mit Zeit und Benutzer – Eingabefeld weist darauf hin, **keine Patientendaten** zu notieren | `config/debug-notes.json` | bis gelöscht |
+| Zebra-Zähler (ab 2.0.9 auch im Statistik-Export) | gedruckte Länge, Etiketten und Druckkopf-Laufleistung **laut Drucker** – keine Inhalte | Arbeitsspeicher, Export auf Wunsch | bis zum Neustart |
 | Update-Verlauf, Sicherungen vor Updates | Versionen „von → nach“, Zeit, Benutzer; Sicherung = Einstellungen + Programm (ohne Druckinhalte) | `update-history.json`, `backups/` | 30 Einträge bzw. die letzten 3 Sicherungen |
 | Zertifizierungsstelle (ab 2.0.2, optional) | privater Schlüssel der eigenen CA, gilt nur für die Adressen des Geräts (Name Constraints) | `config/https/ca.key` | bis zurückgestellt |
 | Praxis-Stammdaten | Praxisname, Adresse, Telefon, E-Mail, Ansprechperson, Kunden-/Vertragsnummer, GLPI-Entität/Standort; Ärztinnen/Ärzte mit Fachrichtung, ZSR, GLN, Einsender-Nummer | `config/praxis.json`, Name in `linprint.ini` | bis gelöscht; nur der Name erscheint auf der Statusseite |
@@ -60,6 +62,19 @@ oder Einstellungen. Sie lässt sich abschalten (`general.status_page = false`).
 LinPrint sendet nichts an den Hersteller und enthält keinen Überwachungs-Agenten. Die PC-Erkennung (MAC, Rechnername) findet nur im Praxisnetz statt. Eine Überwachung
 durch den IT-Dienstleister (z.B. NinjaOne) ist ein eigenes Programm mit eigener Datenschutzbeurteilung;
 LinPrint stellt dafür nur lokale Befehle bereit (`linprint status --check`, `--json`).
+
+## Verhältnis zu Befundportalen und Praxissoftware
+
+LinPrint ist ein eigenständiges Programm im Praxisnetz und **kein Teil** eines Befundportals oder einer Praxissoftware.
+Die Druckdaten gehen direkt vom Browser des Arbeitsplatzes an LinPrint und von dort an den Drucker – ohne Umweg über
+Dritte. LinPrint fällt deshalb nicht unter die Auftragsbearbeitung eines Portal-Anbieters.
+
+Greift ein **IT-Dienstleister** per Fernwartung oder RMM (z. B. NinjaOne) auf das Gerät zu, ist er Auftragsbearbeiter der
+Praxis. Dafür braucht es einen Vertrag zur Auftragsbearbeitung zwischen Praxis und IT-Dienstleister. Mitarbeitende des
+IT-Dienstleisters sind als Hilfspersonen an das Berufsgeheimnis gebunden (Art. 321 StGB).
+
+Diagnose-Export, Support-Tickets, „Infos kopieren“, Überwachung (RMM) und Debugging-Berichte enthalten **nie Druckinhalte**,
+sondern nur Zustände, Zähler und Metadaten.
 
 ## Schutzmassnahmen
 

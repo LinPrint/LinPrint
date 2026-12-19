@@ -1,6 +1,24 @@
-# LinPrint 2.0.9 – Linux (Test)
+# LinPrint 2.0.9 – Linux (stabil)
 
-Vorabversion zum Testen.
+Erste stabile Version von LinPrint. Enthält alle Neuerungen der Vorabversionen 2.0.2 bis 2.0.9 und die Korrekturen aus den Tests.
+
+## Neu bis zur stabilen Version
+- **Rollenwechsel ohne Eingriff (Plug & Play):** Klappe auf, neue Rolle, Klappe zu – LinPrint erkennt das, setzt einen dadurch pausierten Zebra selbst fort und liest das Etikettenformat neu. Kein „Fortsetzen“ mehr nötig. Ein von Hand pausierter Drucker bleibt pausiert. Schalter unter **Funktionen** · Shell: `sudo linprint config set printers.auto_resume true|false`
+- **Kleinere Etiketten automatisch anpassen:** Ist die eingelegte Rolle kleiner als das feste Format, wird der Inhalt verkleinert und mittig gesetzt (Hinweis im Log). Schalter unter **Funktionen** · Shell: `printers.auto_media`
+- **Weboberfläche schneller:** Der Druckerstatus wird im Hintergrund abgefragt – vorher wartete jede Seite bis zu 3 Sekunden auf den Zebra. Bei einer Störung fragt LinPrint alle 5 Sekunden nach, damit ein Rollenwechsel sofort erkannt wird.
+- **Zebra-Werte zuverlässig:** Werte werden einzeln gelesen – bei älterer Firmware (z. B. ZD410) verrutschten fehlende Antworten in die falsche Zeile (Meter, Etiketten). Neu: „Gedruckte Etiketten (Drucker)“.
+- **Statistik:** Kacheln „Heute“ (mit % zu gestern **zur gleichen Uhrzeit**), „Gesamt mit LinPrint“, „Gedruckt laut Zebra“ und Arbeitsplätze/PCs · **Zurücksetzen …** · Export mit Zebra-Metern · Tabelle übersichtlicher (Tausendertrennzeichen, rechtsbündig).
+- **Übersicht:** „vs. gestern“ vergleicht jetzt mit gestern bis zur gleichen Uhrzeit (vorher morgens immer stark im Minus).
+- **Statusseite:** „Total gedruckt“ · folgt ohne Login immer der eingestellten Darstellung (Grau, Dunkel, Hell, Automatisch) · Handy ohne Reload-Knopf (aktualisiert sich selbst) · Vorschau in der Weboberfläche blinkt nicht mehr alle 10 Sekunden.
+- **Arbeitsplätze:** PC aus der Liste wählen – die Zuordnung folgt dem PC über MAC-Adresse bzw. Rechnername, auch wenn er per DHCP eine neue IP bekommt.
+- **Sicherheit:** Schalter direkt im Sicherheitscheck (Web-Konsole, Aktionen auf der Statusseite, Update-Prüfung) statt „Ändern“.
+- **Letzte Drucke:** Knöpfe neu – „Vorschau“, „Erneut drucken“ (mit Rückfrage) und „Anderer Drucker …“.
+- **ZPL-/SGD-Konsole:** „ⓘ Befehle“ – nützliche Befehle zum Übernehmen oder Kopieren.
+- **Ersteinrichtung:** gelbe Meldung in der Glocke mit der Druck-API-Adresse zum Kopieren, bis der erste Auftrag ankommt.
+- **Drucker suchen:** Etikettendrucker, Büro-Drucker und andere Geräte getrennt; Zebras werden auch ohne SNMP/Bonjour erkannt (vorher teils in der CUPS-Liste).
+- **Testetikett** etwas kleiner, Rahmen 1,5 mm vom Rand.
+- **Korrekturen:** Mitschnitt beendete sich bei Doppelklick sofort wieder · Dateirechte der CUPS-Logs (`linprint doctor` meldete Fehler) · Druckdichte ohne falsche Bereichsangabe · Knopf „Aktualisieren“ bei PCs zu tief · Debugging-Notizen: Eingabefeld wurde bei vielen Notizen winzig · Menü-Hovertexte ergänzt · Info-Text überarbeitet.
+- **Dokumente:** Datenschutz, neue [Rechtliche Hinweise](RECHTLICHES.md) (Eigenständigkeit, Urheberrecht, Lizenz), Handbücher 2.0.9 mit neuen Bildschirmfotos und Vorschau auf die Windows-Version.
 
 ## Festes Etikettenformat
 - Neu pro Zebra-Drucker: **Drucker → Verwalten → Etikettengrösse → „Festes Format (empfohlen)“** mit Breite, Höhe, Rand links und Rand oben in mm – dieselben Werte wie im Portal unter „Etiketten Voreinstellungen“ (z. B. **55 / 31 / 3 / 3**).
@@ -43,15 +61,14 @@ Vorabversion zum Testen.
 - Überwachung (RMM): Schalter (NinjaOne, Action1, Checkmk, Uptime Kuma), Status und Felder stehen in einer Karte.
 - Standarddrucker: beide Auswahlfelder gleich breit, „Speichern“ auf gleicher Höhe, Hinweis darunter.
 
-## Installation dieser Vorabversion
+## Installation
 
-**Bestehende Installation** (Kanal „Test“):
+**Bestehende Installation:**
 ```bash
-sudo linprint update --channel test
 sudo linprint update
 sudo linprint repair
 ```
-oder in der Weboberfläche: **Update → Kanal „Test“ → Jetzt aktualisieren**.
+oder in der Weboberfläche: **Update → Jetzt aktualisieren**.
 
 **Neuinstallation (Debian-Paket):**
 ```bash
@@ -62,6 +79,6 @@ sudo apt install -y ./linprint_2.0.9_all.deb
 **Neuinstallation (Installer mit Fragen):**
 ```bash
 sudo apt update && sudo apt install -y git
-git clone -b release/2.0.9 https://github.com/LinPrint/LinPrint.git
+git clone https://github.com/LinPrint/LinPrint.git
 cd LinPrint && sudo bash install.sh
 ```

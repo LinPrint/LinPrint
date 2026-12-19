@@ -13,9 +13,11 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.2.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.2.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.2.pdf)** · **[Release-Notizen 2.0.8](docs/RELEASE_NOTES_2.0.8.md)**
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.9.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.9.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.9.pdf)** · **[Release-Notizen 2.0.9](docs/RELEASE_NOTES_2.0.9.md)**
 
-<img src="docs/img/207-uebersicht.jpg" alt="LinPrint Weboberfläche – Übersicht" width="820">
+🔒 [Datenschutz](docs/DATENSCHUTZ.md) · ⚖️ [Rechtliche Hinweise](docs/RECHTLICHES.md)
+
+<img src="docs/img/209-uebersicht.jpg" alt="LinPrint Weboberfläche – Übersicht" width="820">
 
 </div>
 
@@ -31,7 +33,8 @@ Die Praxissoftware oder das Befundportal schickt Etiketten und Dokumente per HTT
 | 🦓 **Drucker** | Suche im Netz und per USB · Live-Status (Papier, Deckel, Pause) · Kalibrieren, Dichte, Geschwindigkeit · Drucker mit Problem rot markiert · CUPS für Bürodrucker |
 | 🔐 **Sicherheit** | Login mit **Zwei-Faktor-Anmeldung (2FA)** · HTTPS · IP-Freigabe für die Druck-API · Abmeldung bei Inaktivität · Audit-Log |
 | 🛠️ **Wartung** | Systemupdate und Neustart nach Plan (z. B. So 02:00) · nie während gedruckt wird · Speicherplatz-Check · Update von LinPrint per Knopfdruck · Sicherung für Hardwaretausch |
-| 🚦 **Statusseite** | Ohne Login für Empfang oder Tablet · Hinweis mit Zeitraum von–bis · „Betreut von“ mit Fernwartung |
+| 🚦 **Statusseite** | Ohne Login für Empfang oder Tablet · Hinweis mit Zeitraum von–bis · „Betreut von“ mit Fernwartung · Total gedruckt |
+| 🔄 **Plug & Play** | Rollenwechsel ohne „Fortsetzen“ · kleinere Etiketten automatisch angepasst |
 | 🔔 **Überwachung** | E-Mail und Webhook (Teams, Slack, ntfy) · `/health` für Checkmk, Uptime Kuma, RMM · `linprint doctor` |
 | 🏥 **Praxis** | Stammdaten mit Ärzten, GLN/ZSR-Prüfung und Logo · einfache Ansicht für das Praxisteam, erweiterte für die IT |
 | 💻 **Shell** | Alles auch per `linprint …` – inkl. 2FA mit QR-Code im Terminal und Support-Konsole |
@@ -62,9 +65,9 @@ die Adresse der Weboberfläche und das Admin-Passwort.
 **Als Debian-Paket** (ab 2.0, z.B. für NinjaOne – ohne Fragen, Zugangsdaten in `/root/linprint-zugang.txt`):
 
 ```bash
-wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.8_all.deb
-sudo apt install -y ./linprint_2.0.8_all.deb
-# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.8_all.deb
+wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.9_all.deb
+sudo apt install -y ./linprint_2.0.9_all.deb
+# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.9_all.deb
 ```
 
 **Ohne git** (ZIP von GitHub):
@@ -92,6 +95,8 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 <summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
+- [Neu in 2.0.9 – erste stabile Version](#neu-in-209--erste-stabile-version)
+- [Vorschau: LinPrint für Windows](#vorschau-linprint-für-windows)
 - [Neu in 2.0.8](#neu-in-208)
 - [Was ist LinPrint?](#was-ist-linprint)
 - [Funktionen](#funktionen)
@@ -113,10 +118,70 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 - [Fehlerbehebung](#fehlerbehebung)
 - [Projektaufbau](#projektaufbau)
 - [Credits & Lizenz](#credits--lizenz)
+- [Rechtliche Hinweise](docs/RECHTLICHES.md)
 
 </details>
 
 ---
+
+## Neu in 2.0.9 – erste stabile Version
+
+Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.9.md).
+
+- **Rollenwechsel ohne Eingriff:** Klappe auf, neue Rolle, Klappe zu – LinPrint druckt von selbst weiter, kein „Fortsetzen“ mehr
+- **Kleinere Etiketten** werden automatisch verkleinert und mittig gesetzt
+- **Schneller:** der Druckerstatus kommt aus dem Hintergrund, die Weboberfläche wartet nicht mehr auf den Zebra
+- **Statistik:** heute im Vergleich zu gestern zur gleichen Uhrzeit, Gesamt mit LinPrint, Zurücksetzen, Export mit Zebra-Metern · Total auf der Statusseite
+- **Arbeitsplätze per PC-Liste** – die Zuordnung folgt dem PC auch bei DHCP (MAC/Rechnername)
+- **Sicherheit:** Schalter direkt im Sicherheitscheck · **Letzte Drucke:** Vorschau, Erneut drucken, Anderer Drucker
+- **Ersteinrichtung:** Druck-API-Adresse zum Kopieren in der Glocke · **ZPL-Konsole** mit Befehlshilfe
+- **Dokumente:** Handbücher 2.0.9, [Datenschutz](docs/DATENSCHUTZ.md) und [Rechtliche Hinweise](docs/RECHTLICHES.md)
+
+### Screenshots 2.0.9 – Grau-Modus (Standard)
+
+| Übersicht | Statistik |
+|---|---|
+| ![Übersicht](docs/img/209-uebersicht.jpg) | ![Statistik](docs/img/209-statistik.jpg) |
+| **Etikettendrucker** | **Letzte Drucke** |
+| ![Drucker](docs/img/209-drucker.jpg) | ![Letzte Drucke](docs/img/209-auftraege.jpg) |
+| **Arbeitsplätze** | **PCs** |
+| ![Arbeitsplätze](docs/img/209-arbeitsplaetze.jpg) | ![PCs](docs/img/209-pcs.jpg) |
+| **Sicherheit mit Schaltern im Check** | **Funktionen** |
+| ![Sicherheit](docs/img/209-sicherheit.jpg) | ![Funktionen](docs/img/209-funktionen.jpg) |
+| **Konsole (freischwebend)** | **ZPL-/SGD-Befehle** |
+| ![Konsole](docs/img/209-konsole.jpg) | ![ZPL-Befehle](docs/img/209-zpl-befehle.jpg) |
+| **Statusseite** | **Statusseite: Einstellungen** |
+| ![Statusseite](docs/img/209-statusseite.jpg) | ![Statusseite Einstellungen](docs/img/209-statusseite-einstellungen.jpg) |
+| **Diagnose** | **Über LinPrint** |
+| ![Diagnose](docs/img/209-diagnose.jpg) | ![Info](docs/img/209-info.jpg) |
+| **Anmeldung** | **Meldungen (Glocke)** |
+| ![Anmeldung](docs/img/209-login.jpg) | ![Meldungen](docs/img/209-meldungen.jpg) |
+
+**Handy: Übersicht und Statusseite**
+
+<img src="docs/img/209-mobile.jpg" alt="LinPrint auf dem Handy" width="620">
+
+### Screenshots 2.0.9 – Hell
+
+| Übersicht | Statistik |
+|---|---|
+| ![Übersicht hell](docs/img/209-uebersicht-hell.jpg) | ![Statistik hell](docs/img/209-statistik-hell.jpg) |
+| **Letzte Drucke** | **Sicherheit** |
+| ![Letzte Drucke hell](docs/img/209-auftraege-hell.jpg) | ![Sicherheit hell](docs/img/209-sicherheit-hell.jpg) |
+| **Statusseite** | **Handy** |
+| ![Statusseite hell](docs/img/209-statusseite-hell.jpg) | <img src="docs/img/209-mobile-hell.jpg" alt="Handy hell" width="400"> |
+
+*Alle Bildschirmfotos stammen aus einer Testumgebung mit Beispieldaten – keine echten Praxis- oder Patientendaten.*
+
+## Vorschau: LinPrint für Windows
+
+> **Sneak Peek** – geplant ab Version 2.1.1 für **Windows 10 und 11 (x64)**: Installation per **.msi** (einfach oder erweitert),
+> LinPrint als **Windows-Dienst**, **Tray-Symbol** mit Schnelloptionen (Status, Statusseite, Weboberfläche, Testdruck,
+> Fernwartung, Infos kopieren, Dienst neu starten). Danach als **winget**-Paket `LinPrint.LinPrint`.
+
+<img src="docs/img/209-windows-vorschau.jpg" alt="Vorschau: Windows-Installer von LinPrint" width="820">
+
+*Entwurf – Darstellung und Texte können sich bis zur Veröffentlichung noch ändern.*
 
 ## Neu in 2.0.8
 
@@ -953,7 +1018,7 @@ In der Shell fragt `update`/`downgrade`/`rollback` mit [j/N] nach; für RMM-Skri
 **Update mit dem Debian-Paket** (z.B. als NinjaOne-Skript):
 
 ```bash
-sudo apt install -y ./linprint_2.0.8_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
+sudo apt install -y ./linprint_2.0.9_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
 sudo linprint update --yes                      # oder direkt von GitHub (nimmt das .deb, falls installiert als Paket)
 ```
 
@@ -999,7 +1064,7 @@ Alle Befehle laufen ohne Rückfragen und ohne Terminal; der Exit-Code zeigt Erfo
 
 | Aufgabe | Skript (als root) |
 |---|---|
-| Installieren | `apt-get install -y ./linprint_2.0.8_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
+| Installieren | `apt-get install -y ./linprint_2.0.9_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
 | Update | `linprint update --yes` oder `apt-get install -y ./linprint_X.Y.Z_all.deb` |
 | Bestimmte Version | `linprint update --version 2.0.0 --yes` |
 | Zustand für RMM (ab 2.0.2) | `linprint rmm status` → `OK/WARN/CRIT – Text`, Exit **0/1/2** |
@@ -1119,6 +1184,9 @@ Systemdateien: `/etc/systemd/system/linprint.service`, `/usr/bin/linprint` (Pake
 **LinPrint** wurde entwickelt von **Adrian Meier**.
 
 © 2026 Adrian Meier · Alle Rechte vorbehalten. Quellcode einsehbar; kommerzielle Nutzung nur mit Erlaubnis.
+
+LinPrint ist ein eigenständiges Produkt: kein Modul eines Befundportals, ohne fremden Code oder fremde Dokumentation.
+Details zu Urheberrecht, Lizenz und Eigenständigkeit: [docs/RECHTLICHES.md](docs/RECHTLICHES.md).
 
 LinPrint ist ein unabhängiges Projekt und steht in keiner Verbindung zu Zebra Technologies,
 Anbietern von Befundportalen oder Herstellern von Praxissoftware. Zebra, ZPL, Link-OS und die Modellbezeichnungen
