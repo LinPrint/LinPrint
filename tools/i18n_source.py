@@ -1887,6 +1887,11 @@ T = [
     ('Nochmals drucken ist {0} Minuten lang möglich – danach sind die Inhalte gelöscht.', 'Printing again is possible for {0} minutes – after that the contents are deleted.', 'La réimpression est possible pendant {0} minutes – ensuite le contenu est supprimé.', 'La ristampa è possibile per {0} minuti – poi i contenuti vengono eliminati.'),
     ('Den Auftrag nochmals auf {0} drucken?', 'Print the job again on {0}?', 'Imprimer à nouveau la tâche sur {0} ?', 'Stampare di nuovo il lavoro su {0}?'),
     ('wird gelesen …', 'reading …', 'lecture …', 'lettura …'),
+    ('Letzte Drucke · erneut drucken · Vorschau · wartende Aufträge oben', 'Recent prints · print again · preview · waiting jobs at the top', 'Dernières impressions · réimprimer · aperçu · tâches en attente en haut', 'Ultime stampe · ristampa · anteprima · lavori in attesa in alto'),
+    ('Heute und zu gestern · pro Drucker und Arbeitsplatz · Zebra-Zähler · Export', 'Today and vs. yesterday · per printer and workstation · Zebra counters · export', 'Aujourd’hui et par rapport à hier · par imprimante et poste · compteurs Zebra · export', 'Oggi e rispetto a ieri · per stampante e postazione · contatori Zebra · esportazione'),
+    ('Arbeitsplätze (welcher PC druckt wohin) · PCs mit MAC und Rechnername', 'Workstations (which PC prints where) · PCs with MAC and computer name', 'Postes (quel PC imprime où) · PC avec MAC et nom', 'Postazioni (quale PC stampa dove) · PC con MAC e nome'),
+    ('Version · Gerät · Lizenz · Dokumente · Betreut von', 'Version · device · licence · documents · supported by', 'Version · appareil · licence · documents · géré par', 'Versione · dispositivo · licenza · documenti · assistito da'),
+    ('ⓘ Befehle', 'ⓘ Commands', 'ⓘ Commandes', 'ⓘ Comandi'),
 ]
 
 LANGS = ("en", "fr", "it")

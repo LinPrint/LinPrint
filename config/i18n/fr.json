@@ -1699,6 +1699,11 @@
   "Anderer Drucker…": "Autre imprimante…",
   "Nochmals drucken ist {0} Minuten lang möglich – danach sind die Inhalte gelöscht.": "La réimpression est possible pendant {0} minutes – ensuite le contenu est supprimé.",
   "Den Auftrag nochmals auf {0} drucken?": "Imprimer à nouveau la tâche sur {0} ?",
-  "wird gelesen …": "lecture …"
+  "wird gelesen …": "lecture …",
+  "Letzte Drucke · erneut drucken · Vorschau · wartende Aufträge oben": "Dernières impressions · réimprimer · aperçu · tâches en attente en haut",
+  "Heute und zu gestern · pro Drucker und Arbeitsplatz · Zebra-Zähler · Export": "Aujourd’hui et par rapport à hier · par imprimante et poste · compteurs Zebra · export",
+  "Arbeitsplätze (welcher PC druckt wohin) · PCs mit MAC und Rechnername": "Postes (quel PC imprime où) · PC avec MAC et nom",
+  "Version · Gerät · Lizenz · Dokumente · Betreut von": "Version · appareil · licence · documents · géré par",
+  "ⓘ Befehle": "ⓘ Commandes"
  }
 }

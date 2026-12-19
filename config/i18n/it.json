@@ -1699,6 +1699,11 @@
   "Anderer Drucker…": "Altra stampante…",
   "Nochmals drucken ist {0} Minuten lang möglich – danach sind die Inhalte gelöscht.": "La ristampa è possibile per {0} minuti – poi i contenuti vengono eliminati.",
   "Den Auftrag nochmals auf {0} drucken?": "Stampare di nuovo il lavoro su {0}?",
-  "wird gelesen …": "lettura …"
+  "wird gelesen …": "lettura …",
+  "Letzte Drucke · erneut drucken · Vorschau · wartende Aufträge oben": "Ultime stampe · ristampa · anteprima · lavori in attesa in alto",
+  "Heute und zu gestern · pro Drucker und Arbeitsplatz · Zebra-Zähler · Export": "Oggi e rispetto a ieri · per stampante e postazione · contatori Zebra · esportazione",
+  "Arbeitsplätze (welcher PC druckt wohin) · PCs mit MAC und Rechnername": "Postazioni (quale PC stampa dove) · PC con MAC e nome",
+  "Version · Gerät · Lizenz · Dokumente · Betreut von": "Versione · dispositivo · licenza · documenti · assistito da",
+  "ⓘ Befehle": "ⓘ Comandi"
  }
 }
