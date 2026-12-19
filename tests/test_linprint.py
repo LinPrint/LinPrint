@@ -1616,6 +1616,74 @@ class V209Tests(unittest.TestCase):
         self.assertNotIn("add(10,", lp.WEB_UI)
 
 
+class V209StableTests(unittest.TestCase):
+    """2.0.9 stable: Rollenwechsel, Zebra-Abfragen, Vergleich zu gestern, Statistik zurücksetzen."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cfg = lp.Config(self.tmp)
+        self.cfg.save_manual_printers([{"name": "Z", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "zpl"}])
+        lp._LAST_PROBLEM.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_roll_change_auto_resume_only_after_head_open(self):
+        calls, orig = [], lp.zebra_action
+        lp.zebra_action = lambda p, a: calls.append((p["name"], a))
+        orig_geom = lp.label_geometry
+        lp.label_geometry = lambda p, max_age=600: None
+        try:
+            lp.roll_change_check(self.cfg, [{"name": "Z", "status": "Warning", "status_text": "Pausiert"}])
+            self.assertEqual(calls, [])                      # von Hand pausiert → bleibt pausiert
+            lp.roll_change_check(self.cfg, [{"name": "Z", "status": "Warning", "status_text": "Druckkopf offen, Pausiert"}])
+            e = [{"name": "Z", "status": "Warning", "status_text": "Pausiert"}]
+            lp.roll_change_check(self.cfg, e)
+            self.assertEqual(calls, [("Z", "resume")])
+            self.assertEqual(e[0]["status"], "Available")
+            self.cfg.set("printers", "auto_resume", "false")
+            lp.roll_change_check(self.cfg, [{"name": "Z", "status": "Warning", "status_text": "Papier leer"}])
+            lp.roll_change_check(self.cfg, [{"name": "Z", "status": "Warning", "status_text": "Pausiert"}])
+            self.assertEqual(len(calls), 1)                  # Schalter aus → kein automatisches Fortsetzen
+        finally:
+            lp.zebra_action, lp.label_geometry = orig, orig_geom
+
+    def test_getvars_missing_answer_does_not_shift(self):
+        class L:
+            def __init__(self):
+                self.q = []
+            def send(self, b):
+                n = b.decode().split('"')[1]
+                self.q.append(b"" if n == "b" else f'"{n.upper()}"'.encode())
+            def read(self, timeout=0, until=None, idle=None):
+                return self.q.pop(0)
+        v = lp.zebra_getvars(L(), ["a", "b", "c"])
+        self.assertEqual(v, {"a": "A", "b": "", "c": "C"})
+
+    def test_yesterday_same_time(self):
+        import datetime as dt
+        st = lp.Stats()
+        y = (dt.date.today() - dt.timedelta(days=1)).isoformat()
+        st.data = {"days": {y: {"Z": {"jobs": 100, "labels": 100}}}, "hours": {y: [0] * 8 + [50] + [0] * 3 + [50] + [0] * 11}}
+        noon = dt.datetime.combine(dt.date.today(), dt.time(10, 0))
+        self.assertAlmostEqual(st.yesterday_share(noon), 0.5)
+        st.reset()
+        self.assertEqual(st.all_time_total(), 0)
+
+    def test_link_read_idle_stops_early(self):
+        a, b = socket.socketpair()
+        try:
+            link = lp.Link({"name": "x"})
+            link.sock = a
+            b.sendall(b"\x02abc\x03")
+            t = time.time()
+            link.read(3.0, until=lambda d: d.count(b"\x03") >= 3, idle=0.2)
+            self.assertLess(time.time() - t, 1.0)
+            link.sock = None
+        finally:
+            a.close(); b.close()
+
+
 if __name__ == "__main__":
     unittest.main()
 

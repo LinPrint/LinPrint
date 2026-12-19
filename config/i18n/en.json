@@ -1707,6 +1707,10 @@
   "ⓘ Befehle": "ⓘ Commands",
   "Druck-API im Befundportal eintragen": "Enter the print API in the results portal",
   "Adresse kopieren und im Portal als Druckdienst eintragen – danach einen Testdruck aus dem Portal.": "Copy the address and enter it in the portal as print service – then do a test print from the portal.",
-  "Erledigt": "Done"
+  "Erledigt": "Done",
+  "Rollenwechsel ohne Eingriff": "Roll change without intervention",
+  "Nach dem Schliessen der Klappe automatisch weiterdrucken – kein „Fortsetzen“ nötig": "Continue printing automatically after closing the cover – no “Resume” needed",
+  "Kleinere Etiketten automatisch anpassen": "Adjust smaller labels automatically",
+  "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen": "If the inserted roll is smaller than the fixed format: shrink and center"
  }
 }

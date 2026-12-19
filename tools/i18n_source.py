@@ -1895,6 +1895,10 @@ T = [
     ('Druck-API im Befundportal eintragen', 'Enter the print API in the results portal', 'Saisir l’API d’impression dans le portail de résultats', 'Inserire l’API di stampa nel portale dei referti'),
     ('Adresse kopieren und im Portal als Druckdienst eintragen – danach einen Testdruck aus dem Portal.', 'Copy the address and enter it in the portal as print service – then do a test print from the portal.', 'Copier l’adresse et la saisir dans le portail comme service d’impression – puis faire une impression test depuis le portail.', 'Copiare l’indirizzo e inserirlo nel portale come servizio di stampa – poi eseguire una stampa di prova dal portale.'),
     ('Erledigt', 'Done', 'Terminé', 'Fatto'),
+    ('Rollenwechsel ohne Eingriff', 'Roll change without intervention', 'Changement de rouleau sans intervention', 'Cambio rotolo senza intervento'),
+    ('Nach dem Schliessen der Klappe automatisch weiterdrucken – kein „Fortsetzen“ nötig', 'Continue printing automatically after closing the cover – no “Resume” needed', 'Reprendre automatiquement l’impression après fermeture du capot – pas besoin de « Reprendre »', 'Riprendere automaticamente la stampa dopo la chiusura del coperchio – nessun «Riprendi» necessario'),
+    ('Kleinere Etiketten automatisch anpassen', 'Adjust smaller labels automatically', 'Adapter automatiquement les petites étiquettes', 'Adattare automaticamente le etichette più piccole'),
+    ('Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen', 'If the inserted roll is smaller than the fixed format: shrink and center', 'Si le rouleau inséré est plus petit que le format fixe : réduire et centrer', 'Se il rotolo inserito è più piccolo del formato fisso: ridurre e centrare'),
 ]
 
 LANGS = ("en", "fr", "it")

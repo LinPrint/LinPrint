@@ -1707,6 +1707,10 @@
   "ⓘ Befehle": "ⓘ Commandes",
   "Druck-API im Befundportal eintragen": "Saisir l’API d’impression dans le portail de résultats",
   "Adresse kopieren und im Portal als Druckdienst eintragen – danach einen Testdruck aus dem Portal.": "Copier l’adresse et la saisir dans le portail comme service d’impression – puis faire une impression test depuis le portail.",
-  "Erledigt": "Terminé"
+  "Erledigt": "Terminé",
+  "Rollenwechsel ohne Eingriff": "Changement de rouleau sans intervention",
+  "Nach dem Schliessen der Klappe automatisch weiterdrucken – kein „Fortsetzen“ nötig": "Reprendre automatiquement l’impression après fermeture du capot – pas besoin de « Reprendre »",
+  "Kleinere Etiketten automatisch anpassen": "Adapter automatiquement les petites étiquettes",
+  "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen": "Si le rouleau inséré est plus petit que le format fixe : réduire et centrer"
  }
 }

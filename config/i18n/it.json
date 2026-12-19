@@ -1707,6 +1707,10 @@
   "ⓘ Befehle": "ⓘ Comandi",
   "Druck-API im Befundportal eintragen": "Inserire l’API di stampa nel portale dei referti",
   "Adresse kopieren und im Portal als Druckdienst eintragen – danach einen Testdruck aus dem Portal.": "Copiare l’indirizzo e inserirlo nel portale come servizio di stampa – poi eseguire una stampa di prova dal portale.",
-  "Erledigt": "Fatto"
+  "Erledigt": "Fatto",
+  "Rollenwechsel ohne Eingriff": "Cambio rotolo senza intervento",
+  "Nach dem Schliessen der Klappe automatisch weiterdrucken – kein „Fortsetzen“ nötig": "Riprendere automaticamente la stampa dopo la chiusura del coperchio – nessun «Riprendi» necessario",
+  "Kleinere Etiketten automatisch anpassen": "Adattare automaticamente le etichette più piccole",
+  "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen": "Se il rotolo inserito è più piccolo del formato fisso: ridurre e centrare"
  }
 }
