@@ -2311,10 +2311,11 @@ def make_test_zpl(printer, cfg=None):
                 "^FO20,130^BY2^BCN,50,Y,N,N^FD123456789^FS\n^XZ\n").encode("utf-8")
     w, h = geom["width"], geom["length"]
     ox, oy = (round(fx[2] * dpi / 25.4), round(fx[3] * dpi / 25.4)) if fx else (0, 0)
-    s = max(0.45, min(2.5, w / 400, h / 230))          # Layout ist für ca. 400 × 230 Punkte entworfen
+    s = max(0.45, min(2.5, w / 400, h / 230)) * 0.9    # Layout für ca. 400 × 230 Punkte; 2.0.9: 10 % kleiner
     f = lambda v: max(1, int(round(v * s)))
     mm = lambda d: round(d * 25.4 / dpi)
-    m = f(16)
+    ins = round(1.5 * dpi / 25.4)                        # 2.0.9: Rahmen 1,5 mm vom Rand – Toleranz beim Einlegen
+    m = f(16) + ins
     y1, y2, y3, y4 = m, m + f(42), m + f(70), m + f(100)
     bc = f(48) if h - y4 > f(48) + f(26) else max(16, h - y4 - f(26))
     size = info or f"{mm(w)}×{mm(h)} mm"
@@ -2325,7 +2326,7 @@ def make_test_zpl(printer, cfg=None):
             f"^FO{m},{y2}^A0N,{f(24)},{f(24)}^FD{printer[:16]} · {now}^FS\n"
             f"^FO{m},{y3}^A0N,{f(22)},{f(22)}^FD{size} · {dpi} dpi^FS\n"
             f"^FO{m},{y4}^BY{max(1, f(2))}^BCN,{bc},Y,N,N^FD123456789^FS\n"
-            f"^FO0,0^GB{fw},{h},{max(2, f(3))}^FS\n^XZ\n").encode("utf-8")
+            f"^FO{ins},{ins}^GB{max(f(40), fw - 2 * ins)},{max(f(40), h - 2 * ins)},{max(2, f(3))}^FS\n^XZ\n").encode("utf-8")
 
 
 # ==========================================================================

@@ -1559,7 +1559,7 @@ class V209Tests(unittest.TestCase):
             z = lp.make_test_zpl("z", C()).decode()
         finally:
             lp.label_geometry = orig
-        self.assertIn("^GB424,", z)                           # Rahmen endet an der Druckbreite (448 - 24)
+        self.assertIn("^GB400,", z)                           # 2.0.9: Rahmen 1,5 mm eingerückt, endet vor der Druckbreite (448 - 24 - 2×12)
         self.assertIn("z", lp.TEST_WIDTH_WARN)
 
     def test_praxis_website(self):
