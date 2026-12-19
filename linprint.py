@@ -9398,6 +9398,8 @@ section.card input+button,section.card input+.btns,section.card label+button,sec
 section.card textarea+.btns,section.card textarea+button,section.card .fl+.btns{margin-top:12px}
 section.card h2 input+button,section.card h2 select+button,section.card h2 label+button{margin-top:0}   /* 2.0.9: Knöpfe in Titelzeilen nicht verrutschen (PCs) */
 #pc-card td code{white-space:nowrap}
+.cf .zhelp table{width:100%;table-layout:fixed}.cf .zhelp td:nth-child(1){width:44%}.cf .zhelp td:nth-child(2){width:32%}.cf .zhelp td:nth-child(3){width:24%}.cf .zhelp td.act button{padding:4px 9px;min-height:28px;font-size:12px}.cf .zhelp td{vertical-align:middle;padding:5px 6px}.cf .zhelp td code{white-space:nowrap;font-size:12px}
+.cf .zhelp td.act{white-space:nowrap;text-align:right}.cf .zhelp td.act button{margin-left:4px}.cf:has(.zhelp){width:min(760px,96vw)}
 #jobs td.jact .btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin:0}#jobs td.jact select{width:auto;margin:0;padding:4px 8px}
 section.card .btns+h3,section.card .btns+h4,section.card button+h3,section.card .btns+.sub-card,section.card div:has(>.btns:last-child)+h3,section.card .inl+h3,section.card .inl+p{margin-top:24px}
 section.card .btns+.btns{margin-top:10px}
