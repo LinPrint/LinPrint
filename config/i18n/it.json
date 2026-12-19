@@ -1704,6 +1704,9 @@
   "Heute und zu gestern · pro Drucker und Arbeitsplatz · Zebra-Zähler · Export": "Oggi e rispetto a ieri · per stampante e postazione · contatori Zebra · esportazione",
   "Arbeitsplätze (welcher PC druckt wohin) · PCs mit MAC und Rechnername": "Postazioni (quale PC stampa dove) · PC con MAC e nome",
   "Version · Gerät · Lizenz · Dokumente · Betreut von": "Versione · dispositivo · licenza · documenti · assistito da",
-  "ⓘ Befehle": "ⓘ Comandi"
+  "ⓘ Befehle": "ⓘ Comandi",
+  "Druck-API im Befundportal eintragen": "Inserire l’API di stampa nel portale dei referti",
+  "Adresse kopieren und im Portal als Druckdienst eintragen – danach einen Testdruck aus dem Portal.": "Copiare l’indirizzo e inserirlo nel portale come servizio di stampa – poi eseguire una stampa di prova dal portale.",
+  "Erledigt": "Fatto"
  }
 }

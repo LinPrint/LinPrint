@@ -1704,6 +1704,9 @@
   "Heute und zu gestern · pro Drucker und Arbeitsplatz · Zebra-Zähler · Export": "Today and vs. yesterday · per printer and workstation · Zebra counters · export",
   "Arbeitsplätze (welcher PC druckt wohin) · PCs mit MAC und Rechnername": "Workstations (which PC prints where) · PCs with MAC and computer name",
   "Version · Gerät · Lizenz · Dokumente · Betreut von": "Version · device · licence · documents · supported by",
-  "ⓘ Befehle": "ⓘ Commands"
+  "ⓘ Befehle": "ⓘ Commands",
+  "Druck-API im Befundportal eintragen": "Enter the print API in the results portal",
+  "Adresse kopieren und im Portal als Druckdienst eintragen – danach einen Testdruck aus dem Portal.": "Copy the address and enter it in the portal as print service – then do a test print from the portal.",
+  "Erledigt": "Done"
  }
 }

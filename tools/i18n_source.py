@@ -1892,6 +1892,9 @@ T = [
     ('Arbeitsplätze (welcher PC druckt wohin) · PCs mit MAC und Rechnername', 'Workstations (which PC prints where) · PCs with MAC and computer name', 'Postes (quel PC imprime où) · PC avec MAC et nom', 'Postazioni (quale PC stampa dove) · PC con MAC e nome'),
     ('Version · Gerät · Lizenz · Dokumente · Betreut von', 'Version · device · licence · documents · supported by', 'Version · appareil · licence · documents · géré par', 'Versione · dispositivo · licenza · documenti · assistito da'),
     ('ⓘ Befehle', 'ⓘ Commands', 'ⓘ Commandes', 'ⓘ Comandi'),
+    ('Druck-API im Befundportal eintragen', 'Enter the print API in the results portal', 'Saisir l’API d’impression dans le portail de résultats', 'Inserire l’API di stampa nel portale dei referti'),
+    ('Adresse kopieren und im Portal als Druckdienst eintragen – danach einen Testdruck aus dem Portal.', 'Copy the address and enter it in the portal as print service – then do a test print from the portal.', 'Copier l’adresse et la saisir dans le portail comme service d’impression – puis faire une impression test depuis le portail.', 'Copiare l’indirizzo e inserirlo nel portale come servizio di stampa – poi eseguire una stampa di prova dal portale.'),
+    ('Erledigt', 'Done', 'Terminé', 'Fatto'),
 ]
 
 LANGS = ("en", "fr", "it")
