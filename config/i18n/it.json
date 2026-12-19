@@ -1675,6 +1675,24 @@
   "Alle Zählerstände von LinPrint (Etiketten, Seiten, Arbeitsplätze, Stosszeiten) werden gelöscht. Die Zähler im Zebra bleiben. Tipp: vorher exportieren.": "Tutti i contatori di LinPrint (etichette, pagine, postazioni, ore di punta) verranno eliminati. I contatori della Zebra restano. Suggerimento: esportare prima.",
   "Statistik zurückgesetzt": "Statistiche azzerate",
   "Zurücksetzen…": "Azzera…",
-  "Total gedruckt": "Totale stampato"
+  "Total gedruckt": "Totale stampato",
+  "– von Hand eingeben –": "– inserire manualmente –",
+  "Dieser PC hat keine MAC-Adresse (anderes Netz) – bei DHCP besser eine Reservierung im Router einrichten.": "Questo PC non ha un indirizzo MAC (altra rete) – con DHCP è meglio impostare una prenotazione nel router.",
+  "PC aus der Liste (empfohlen)": "PC dall’elenco (consigliato)",
+  "Der Arbeitsplatz folgt dem PC über MAC-Adresse bzw. Rechnername – auch wenn er per DHCP eine neue IP bekommt.": "La postazione segue il PC tramite indirizzo MAC o nome del computer – anche se riceve un nuovo IP via DHCP.",
+  "Nützliche Befehle": "Comandi utili",
+  "Abfragen": "Interrogazioni",
+  "Vorsicht": "Attenzione",
+  "Status (Papier, Klappe, Pause)": "Stato (carta, coperchio, pausa)",
+  "Modell und Auflösung": "Modello e risoluzione",
+  "Medien kalibrieren (Etikettenlänge neu messen)": "Calibra supporto (rimisura la lunghezza)",
+  "Ein Etikett vorschieben": "Avanza un’etichetta",
+  "Fortsetzen (Pause aufheben)": "Riprendi (termina pausa)",
+  "Alle Aufträge im Drucker löschen": "Elimina tutti i lavori nella stampante",
+  "Etiketten mit Lücke (dauerhaft)": "Etichette con spazio (permanente)",
+  "Einstellungen im Drucker speichern": "Salva impostazioni nella stampante",
+  "Übernehmen": "Applica",
+  "„Vorsicht“: ändert den Drucker dauerhaft. Antworten erscheinen unter dem Senden-Knopf.": "«Attenzione»: modifica la stampante in modo permanente. Le risposte appaiono sotto il pulsante Invia.",
+  "Heute bis jetzt gegen gestern bis zur gleichen Uhrzeit": "Oggi finora rispetto a ieri alla stessa ora"
  }
 }

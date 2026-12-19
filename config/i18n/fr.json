@@ -1675,6 +1675,24 @@
   "Alle Zählerstände von LinPrint (Etiketten, Seiten, Arbeitsplätze, Stosszeiten) werden gelöscht. Die Zähler im Zebra bleiben. Tipp: vorher exportieren.": "Tous les compteurs de LinPrint (étiquettes, pages, postes, heures de pointe) seront supprimés. Les compteurs de la Zebra restent. Conseil : exporter d’abord.",
   "Statistik zurückgesetzt": "Statistiques réinitialisées",
   "Zurücksetzen…": "Réinitialiser…",
-  "Total gedruckt": "Total imprimé"
+  "Total gedruckt": "Total imprimé",
+  "– von Hand eingeben –": "– saisir manuellement –",
+  "Dieser PC hat keine MAC-Adresse (anderes Netz) – bei DHCP besser eine Reservierung im Router einrichten.": "Ce PC n’a pas d’adresse MAC (autre réseau) – avec DHCP, mieux vaut créer une réservation dans le routeur.",
+  "PC aus der Liste (empfohlen)": "PC de la liste (recommandé)",
+  "Der Arbeitsplatz folgt dem PC über MAC-Adresse bzw. Rechnername – auch wenn er per DHCP eine neue IP bekommt.": "Le poste suit le PC par son adresse MAC ou son nom – même s’il reçoit une nouvelle IP par DHCP.",
+  "Nützliche Befehle": "Commandes utiles",
+  "Abfragen": "Requêtes",
+  "Vorsicht": "Attention",
+  "Status (Papier, Klappe, Pause)": "État (papier, capot, pause)",
+  "Modell und Auflösung": "Modèle et résolution",
+  "Medien kalibrieren (Etikettenlänge neu messen)": "Calibrer le support (mesurer à nouveau la longueur)",
+  "Ein Etikett vorschieben": "Avancer une étiquette",
+  "Fortsetzen (Pause aufheben)": "Reprendre (fin de la pause)",
+  "Alle Aufträge im Drucker löschen": "Supprimer toutes les tâches dans l’imprimante",
+  "Etiketten mit Lücke (dauerhaft)": "Étiquettes avec espace (permanent)",
+  "Einstellungen im Drucker speichern": "Enregistrer les réglages dans l’imprimante",
+  "Übernehmen": "Reprendre",
+  "„Vorsicht“: ändert den Drucker dauerhaft. Antworten erscheinen unter dem Senden-Knopf.": "« Attention » : modifie l’imprimante durablement. Les réponses s’affichent sous le bouton Envoyer.",
+  "Heute bis jetzt gegen gestern bis zur gleichen Uhrzeit": "Aujourd’hui jusqu’à maintenant par rapport à hier à la même heure"
  }
 }
