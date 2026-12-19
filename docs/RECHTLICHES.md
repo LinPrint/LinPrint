@@ -1,6 +1,6 @@
 # LinPrint – Rechtliche Hinweise
 
-Stand: LinPrint 2.0.9. Dieses Dokument beschreibt Urheberrecht, Lizenz und Eigenständigkeit von LinPrint.
+Stand: LinPrint 2.0.10. Dieses Dokument beschreibt Urheberrecht, Lizenz und Eigenständigkeit von LinPrint.
 Es ist keine Rechtsberatung. Vor einem kommerziellen Einsatz empfiehlt sich eine Prüfung durch eine Fachperson.
 
 ## Urheberrecht

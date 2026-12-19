@@ -300,7 +300,7 @@ def it():
              'Diagnose-Export, Tickets und „Infos kopieren“ enthalten nie Druckinhalte. Greift der IT-Dienstleister per Fernwartung oder RMM '
              'auf das Gerät zu, ist er Auftragsbearbeiter der Praxis (Vertrag zur Auftragsbearbeitung, Berufsgeheimnis Art. 321 StGB). '
              'Details: <code>docs/DATENSCHUTZ.md</code>.</p>')
-    h.append('<h2 class="pb">14. Neu in 2.0.9</h2>' + table(["Thema", "Was LinPrint macht"], [
+    h.append('<h2 class="pb">14. Neu in 2.0.10 (stabile Fassung von 2.0.9)</h2>' + table(["Thema", "Was LinPrint macht"], [
         ["Rollenwechsel (Plug &amp; Play)", "Klappe auf → neue Rolle → Klappe zu: LinPrint erkennt das, setzt einen dadurch pausierten Zebra selbst fort und liest das Etikettenformat neu. "
          "Ein von Hand pausierter Drucker bleibt pausiert. Schalter: " + c("printers.auto_resume")],
         ["Kleinere Etiketten", "Ist die eingelegte Rolle kleiner als das feste Format, wird der Inhalt verkleinert und mittig gesetzt; Hinweis im Log. Schalter: " + c("printers.auto_media")],

@@ -1808,12 +1808,12 @@ class V206Tests(Base):
         ui = lp.WEB_UI
         for s in ('id="mail-card"', 'id="sup-card"', 'id="spv-card"', "function mailState", "function conFit", "let CAPF", "function tkTest"):
             self.assertIn(s, ui)
-        self.assertTrue(lp.VERSION >= "2.0.6")
+        self.assertTrue(lp._vtuple(lp.VERSION) >= lp._vtuple("2.0.6"))
 
 
 class V207Tests(Base):
     def test_version(self):
-        self.assertTrue(lp.VERSION >= "2.0.7")
+        self.assertTrue(lp._vtuple(lp.VERSION) >= lp._vtuple("2.0.7"))
 
     def test_document_printer_never_zebra(self):   # Punkt 71
         self.cfg.save_manual_printers([{"name": "ZD411", "conn": "network", "ip": "10.0.0.5", "port": "9100", "language": "zpl", "dpi": 203}])

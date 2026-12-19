@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.9.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.9.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.9.pdf)** · **[Release-Notizen 2.0.9](docs/RELEASE_NOTES_2.0.9.md)**
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.10.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.10.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.10.pdf)** · **[Release-Notizen 2.0.10](docs/RELEASE_NOTES_2.0.10.md)**
 
 🔒 [Datenschutz](docs/DATENSCHUTZ.md) · ⚖️ [Rechtliche Hinweise](docs/RECHTLICHES.md)
 
@@ -65,9 +65,9 @@ die Adresse der Weboberfläche und das Admin-Passwort.
 **Als Debian-Paket** (ab 2.0, z.B. für NinjaOne – ohne Fragen, Zugangsdaten in `/root/linprint-zugang.txt`):
 
 ```bash
-wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.9_all.deb
-sudo apt install -y ./linprint_2.0.9_all.deb
-# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.9_all.deb
+wget https://github.com/LinPrint/LinPrint/releases/latest/download/linprint_2.0.10_all.deb
+sudo apt install -y ./linprint_2.0.10_all.deb
+# ohne Weboberfläche (Headless):  sudo LINPRINT_WEB=off apt install -y ./linprint_2.0.10_all.deb
 ```
 
 **Ohne git** (ZIP von GitHub):
@@ -95,7 +95,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 <summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
-- [Neu in 2.0.9 – erste stabile Version](#neu-in-209--erste-stabile-version)
+- [Neu in 2.0.10 – erste stabile Version](#neu-in-2010--erste-stabile-version)
 - [Vorschau: LinPrint für Windows](#vorschau-linprint-für-windows)
 - [Neu in 2.0.8](#neu-in-208)
 - [Was ist LinPrint?](#was-ist-linprint)
@@ -124,9 +124,9 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ---
 
-## Neu in 2.0.9 – erste stabile Version
+## Neu in 2.0.10 – erste stabile Version
 
-Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.9.md).
+Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.10.md).
 
 - **Rollenwechsel ohne Eingriff:** Klappe auf, neue Rolle, Klappe zu – LinPrint druckt von selbst weiter, kein „Fortsetzen“ mehr
 - **Kleinere Etiketten** werden automatisch verkleinert und mittig gesetzt
@@ -135,9 +135,9 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.9.m
 - **Arbeitsplätze per PC-Liste** – die Zuordnung folgt dem PC auch bei DHCP (MAC/Rechnername)
 - **Sicherheit:** Schalter direkt im Sicherheitscheck · **Letzte Drucke:** Vorschau, Erneut drucken, Anderer Drucker
 - **Ersteinrichtung:** Druck-API-Adresse zum Kopieren in der Glocke · **ZPL-Konsole** mit Befehlshilfe
-- **Dokumente:** Handbücher 2.0.9, [Datenschutz](docs/DATENSCHUTZ.md) und [Rechtliche Hinweise](docs/RECHTLICHES.md)
+- **Dokumente:** Handbücher 2.0.10, [Datenschutz](docs/DATENSCHUTZ.md) und [Rechtliche Hinweise](docs/RECHTLICHES.md)
 
-### Screenshots 2.0.9 – Grau-Modus (Standard)
+### Screenshots 2.0.10 – Grau-Modus (Standard)
 
 | Übersicht | Statistik |
 |---|---|
@@ -161,7 +161,7 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.9.m
 
 <img src="docs/img/209-mobile.jpg" alt="LinPrint auf dem Handy" width="620">
 
-### Screenshots 2.0.9 – Hell
+### Screenshots 2.0.10 – Hell
 
 | Übersicht | Statistik |
 |---|---|
@@ -1018,7 +1018,7 @@ In der Shell fragt `update`/`downgrade`/`rollback` mit [j/N] nach; für RMM-Skri
 **Update mit dem Debian-Paket** (z.B. als NinjaOne-Skript):
 
 ```bash
-sudo apt install -y ./linprint_2.0.9_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
+sudo apt install -y ./linprint_2.0.10_all.deb    # Update; Einstellungen bleiben, Dienst startet neu
 sudo linprint update --yes                      # oder direkt von GitHub (nimmt das .deb, falls installiert als Paket)
 ```
 
@@ -1064,7 +1064,7 @@ Alle Befehle laufen ohne Rückfragen und ohne Terminal; der Exit-Code zeigt Erfo
 
 | Aufgabe | Skript (als root) |
 |---|---|
-| Installieren | `apt-get install -y ./linprint_2.0.9_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
+| Installieren | `apt-get install -y ./linprint_2.0.10_all.deb` (Headless: `LINPRINT_WEB=off apt-get install -y …`) |
 | Update | `linprint update --yes` oder `apt-get install -y ./linprint_X.Y.Z_all.deb` |
 | Bestimmte Version | `linprint update --version 2.0.0 --yes` |
 | Zustand für RMM (ab 2.0.2) | `linprint rmm status` → `OK/WARN/CRIT – Text`, Exit **0/1/2** |

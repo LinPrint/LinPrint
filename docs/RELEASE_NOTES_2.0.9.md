@@ -1,6 +1,6 @@
-# LinPrint 2.0.9 – Linux (stabil)
+# LinPrint 2.0.9 – Linux (Test)
 
-Erste stabile Version von LinPrint. Enthält alle Neuerungen der Vorabversionen 2.0.2 bis 2.0.9 und die Korrekturen aus den Tests.
+Vorabversion. Die stabile Fassung ist [2.0.10](RELEASE_NOTES_2.0.10.md).
 
 ## Neu bis zur stabilen Version
 - **Rollenwechsel ohne Eingriff (Plug & Play):** Klappe auf, neue Rolle, Klappe zu – LinPrint erkennt das, setzt einen dadurch pausierten Zebra selbst fort und liest das Etikettenformat neu. Kein „Fortsetzen“ mehr nötig. Ein von Hand pausierter Drucker bleibt pausiert. Schalter unter **Funktionen** · Shell: `sudo linprint config set printers.auto_resume true|false`

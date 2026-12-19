@@ -65,7 +65,7 @@ from email.policy import HTTP as HTTP_POLICY
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "2.0.9"
+VERSION = "2.0.10"
 APP = "linprint"
 NAME = "LinPrint"
 AUTHOR = "Adrian Meier"
@@ -11863,6 +11863,11 @@ setInterval(()=>{if(document.hidden)return;/* 2.0.7: im Hintergrund nicht abfrag
 
 # Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
 WHATS_NEW = {
+    "2.0.10": [
+        "Erste stabile Version (entspricht 2.0.9 mit allen Korrekturen aus den Tests)",
+        "Rollenwechsel ohne „Fortsetzen“ · kleinere Etiketten automatisch angepasst",
+        "Weboberfläche schneller · Statistik mit Vergleich zu gestern · Arbeitsplätze per PC-Liste",
+    ],
     "2.0.9": [
         "Festes Etikettenformat pro Drucker (z. B. 55 × 31 mm, Rand 3/3): jedes Etikett kommt gleich heraus, auch wenn im Portal etwas verstellt wurde",
         "Überwachung (RMM): Schalter und Einstellungen in einer Karte",
