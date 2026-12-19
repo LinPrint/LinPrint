@@ -1693,6 +1693,12 @@
   "Einstellungen im Drucker speichern": "Enregistrer les réglages dans l’imprimante",
   "Übernehmen": "Reprendre",
   "„Vorsicht“: ändert den Drucker dauerhaft. Antworten erscheinen unter dem Senden-Knopf.": "« Attention » : modifie l’imprimante durablement. Les réponses s’affichent sous le bouton Envoyer.",
-  "Heute bis jetzt gegen gestern bis zur gleichen Uhrzeit": "Aujourd’hui jusqu’à maintenant par rapport à hier à la même heure"
+  "Heute bis jetzt gegen gestern bis zur gleichen Uhrzeit": "Aujourd’hui jusqu’à maintenant par rapport à hier à la même heure",
+  "Erneut drucken": "Imprimer à nouveau",
+  "Auf anderem Drucker": "Sur une autre imprimante",
+  "Anderer Drucker…": "Autre imprimante…",
+  "Nochmals drucken ist {0} Minuten lang möglich – danach sind die Inhalte gelöscht.": "La réimpression est possible pendant {0} minutes – ensuite le contenu est supprimé.",
+  "Den Auftrag nochmals auf {0} drucken?": "Imprimer à nouveau la tâche sur {0} ?",
+  "wird gelesen …": "lecture …"
  }
 }

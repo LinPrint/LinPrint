@@ -1693,6 +1693,12 @@
   "Einstellungen im Drucker speichern": "Salva impostazioni nella stampante",
   "Übernehmen": "Applica",
   "„Vorsicht“: ändert den Drucker dauerhaft. Antworten erscheinen unter dem Senden-Knopf.": "«Attenzione»: modifica la stampante in modo permanente. Le risposte appaiono sotto il pulsante Invia.",
-  "Heute bis jetzt gegen gestern bis zur gleichen Uhrzeit": "Oggi finora rispetto a ieri alla stessa ora"
+  "Heute bis jetzt gegen gestern bis zur gleichen Uhrzeit": "Oggi finora rispetto a ieri alla stessa ora",
+  "Erneut drucken": "Stampa di nuovo",
+  "Auf anderem Drucker": "Su un’altra stampante",
+  "Anderer Drucker…": "Altra stampante…",
+  "Nochmals drucken ist {0} Minuten lang möglich – danach sind die Inhalte gelöscht.": "La ristampa è possibile per {0} minuti – poi i contenuti vengono eliminati.",
+  "Den Auftrag nochmals auf {0} drucken?": "Stampare di nuovo il lavoro su {0}?",
+  "wird gelesen …": "lettura …"
  }
 }

@@ -1881,6 +1881,12 @@ T = [
     ('Übernehmen', 'Apply', 'Reprendre', 'Applica'),
     ('„Vorsicht“: ändert den Drucker dauerhaft. Antworten erscheinen unter dem Senden-Knopf.', '“Caution”: changes the printer permanently. Replies appear below the Send button.', '« Attention » : modifie l’imprimante durablement. Les réponses s’affichent sous le bouton Envoyer.', '«Attenzione»: modifica la stampante in modo permanente. Le risposte appaiono sotto il pulsante Invia.'),
     ('Heute bis jetzt gegen gestern bis zur gleichen Uhrzeit', 'Today so far vs. yesterday up to the same time', 'Aujourd’hui jusqu’à maintenant par rapport à hier à la même heure', 'Oggi finora rispetto a ieri alla stessa ora'),
+    ('Erneut drucken', 'Print again', 'Imprimer à nouveau', 'Stampa di nuovo'),
+    ('Auf anderem Drucker', 'On another printer', 'Sur une autre imprimante', 'Su un’altra stampante'),
+    ('Anderer Drucker…', 'Other printer…', 'Autre imprimante…', 'Altra stampante…'),
+    ('Nochmals drucken ist {0} Minuten lang möglich – danach sind die Inhalte gelöscht.', 'Printing again is possible for {0} minutes – after that the contents are deleted.', 'La réimpression est possible pendant {0} minutes – ensuite le contenu est supprimé.', 'La ristampa è possibile per {0} minuti – poi i contenuti vengono eliminati.'),
+    ('Den Auftrag nochmals auf {0} drucken?', 'Print the job again on {0}?', 'Imprimer à nouveau la tâche sur {0} ?', 'Stampare di nuovo il lavoro su {0}?'),
+    ('wird gelesen …', 'reading …', 'lecture …', 'lettura …'),
 ]
 
 LANGS = ("en", "fr", "it")

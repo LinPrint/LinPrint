@@ -1693,6 +1693,12 @@
   "Einstellungen im Drucker speichern": "Save settings in the printer",
   "Übernehmen": "Apply",
   "„Vorsicht“: ändert den Drucker dauerhaft. Antworten erscheinen unter dem Senden-Knopf.": "“Caution”: changes the printer permanently. Replies appear below the Send button.",
-  "Heute bis jetzt gegen gestern bis zur gleichen Uhrzeit": "Today so far vs. yesterday up to the same time"
+  "Heute bis jetzt gegen gestern bis zur gleichen Uhrzeit": "Today so far vs. yesterday up to the same time",
+  "Erneut drucken": "Print again",
+  "Auf anderem Drucker": "On another printer",
+  "Anderer Drucker…": "Other printer…",
+  "Nochmals drucken ist {0} Minuten lang möglich – danach sind die Inhalte gelöscht.": "Printing again is possible for {0} minutes – after that the contents are deleted.",
+  "Den Auftrag nochmals auf {0} drucken?": "Print the job again on {0}?",
+  "wird gelesen …": "reading …"
  }
 }
