@@ -1665,6 +1665,16 @@
   "Etikettendrucker (Zebra)": "Imprimantes d’étiquettes (Zebra)",
   "Andere Geräte": "Autres appareils",
   "Druckdichte": "Densité d’impression",
-  "Gedruckte Etiketten (Drucker)": "Étiquettes imprimées (imprimante)"
+  "Gedruckte Etiketten (Drucker)": "Étiquettes imprimées (imprimante)",
+  "gestern: keine Drucke": "hier : aucune impression",
+  "Gesamt mit LinPrint": "Total avec LinPrint",
+  "Gedruckt laut Zebra": "Imprimé selon Zebra",
+  "alle Zebra zusammen": "toutes les Zebra",
+  "haben gedruckt": "ont imprimé",
+  "Statistik zurücksetzen": "Réinitialiser les statistiques",
+  "Alle Zählerstände von LinPrint (Etiketten, Seiten, Arbeitsplätze, Stosszeiten) werden gelöscht. Die Zähler im Zebra bleiben. Tipp: vorher exportieren.": "Tous les compteurs de LinPrint (étiquettes, pages, postes, heures de pointe) seront supprimés. Les compteurs de la Zebra restent. Conseil : exporter d’abord.",
+  "Statistik zurückgesetzt": "Statistiques réinitialisées",
+  "Zurücksetzen…": "Réinitialiser…",
+  "Total gedruckt": "Total imprimé"
  }
 }

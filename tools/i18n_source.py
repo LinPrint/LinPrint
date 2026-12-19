@@ -1853,6 +1853,16 @@ T = [
     ('Andere Geräte', 'Other devices', 'Autres appareils', 'Altri dispositivi'),
     ('Druckdichte', 'Darkness', 'Densité d’impression', 'Densità di stampa'),
     ('Gedruckte Etiketten (Drucker)', 'Printed labels (printer)', 'Étiquettes imprimées (imprimante)', 'Etichette stampate (stampante)'),
+    ('gestern: keine Drucke', 'yesterday: no prints', 'hier : aucune impression', 'ieri: nessuna stampa'),
+    ('Gesamt mit LinPrint', 'Total with LinPrint', 'Total avec LinPrint', 'Totale con LinPrint'),
+    ('Gedruckt laut Zebra', 'Printed according to Zebra', 'Imprimé selon Zebra', 'Stampato secondo Zebra'),
+    ('alle Zebra zusammen', 'all Zebras combined', 'toutes les Zebra', 'tutte le Zebra insieme'),
+    ('haben gedruckt', 'have printed', 'ont imprimé', 'hanno stampato'),
+    ('Statistik zurücksetzen', 'Reset statistics', 'Réinitialiser les statistiques', 'Azzera statistiche'),
+    ('Alle Zählerstände von LinPrint (Etiketten, Seiten, Arbeitsplätze, Stosszeiten) werden gelöscht. Die Zähler im Zebra bleiben. Tipp: vorher exportieren.', 'All LinPrint counters (labels, pages, workstations, peak times) will be deleted. The counters in the Zebra remain. Tip: export first.', 'Tous les compteurs de LinPrint (étiquettes, pages, postes, heures de pointe) seront supprimés. Les compteurs de la Zebra restent. Conseil : exporter d’abord.', 'Tutti i contatori di LinPrint (etichette, pagine, postazioni, ore di punta) verranno eliminati. I contatori della Zebra restano. Suggerimento: esportare prima.'),
+    ('Statistik zurückgesetzt', 'Statistics reset', 'Statistiques réinitialisées', 'Statistiche azzerate'),
+    ('Zurücksetzen…', 'Reset…', 'Réinitialiser…', 'Azzera…'),
+    ('Total gedruckt', 'Total printed', 'Total imprimé', 'Totale stampato'),
 ]
 
 LANGS = ("en", "fr", "it")

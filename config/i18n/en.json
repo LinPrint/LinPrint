@@ -1665,6 +1665,16 @@
   "Etikettendrucker (Zebra)": "Label printers (Zebra)",
   "Andere Geräte": "Other devices",
   "Druckdichte": "Darkness",
-  "Gedruckte Etiketten (Drucker)": "Printed labels (printer)"
+  "Gedruckte Etiketten (Drucker)": "Printed labels (printer)",
+  "gestern: keine Drucke": "yesterday: no prints",
+  "Gesamt mit LinPrint": "Total with LinPrint",
+  "Gedruckt laut Zebra": "Printed according to Zebra",
+  "alle Zebra zusammen": "all Zebras combined",
+  "haben gedruckt": "have printed",
+  "Statistik zurücksetzen": "Reset statistics",
+  "Alle Zählerstände von LinPrint (Etiketten, Seiten, Arbeitsplätze, Stosszeiten) werden gelöscht. Die Zähler im Zebra bleiben. Tipp: vorher exportieren.": "All LinPrint counters (labels, pages, workstations, peak times) will be deleted. The counters in the Zebra remain. Tip: export first.",
+  "Statistik zurückgesetzt": "Statistics reset",
+  "Zurücksetzen…": "Reset…",
+  "Total gedruckt": "Total printed"
  }
 }
