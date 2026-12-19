@@ -1661,6 +1661,10 @@
   "Token": "Jeton",
   "eingerichtet": "configuré",
   "geht an den Empfangsdienst": "va au service relais",
-  "im Befundportal immer mit https:// eintragen – http wird von https-Portalen blockiert": "toujours saisir avec https:// dans le portail – http est bloqué par les portails https"
+  "im Befundportal immer mit https:// eintragen – http wird von https-Portalen blockiert": "toujours saisir avec https:// dans le portail – http est bloqué par les portails https",
+  "Etikettendrucker (Zebra)": "Imprimantes d’étiquettes (Zebra)",
+  "Andere Geräte": "Autres appareils",
+  "Druckdichte": "Densité d’impression",
+  "Gedruckte Etiketten (Drucker)": "Étiquettes imprimées (imprimante)"
  }
 }

@@ -1848,6 +1848,11 @@ T = [
     ('eingerichtet', 'set up', 'configuré', 'configurato'),
     ('geht an den Empfangsdienst', 'goes to the relay service', 'va au service relais', 'va al servizio relay'),
     ('im Befundportal immer mit https:// eintragen – http wird von https-Portalen blockiert', 'always enter with https:// in the portal – http is blocked by https portals', 'toujours saisir avec https:// dans le portail – http est bloqué par les portails https', 'inserire sempre con https:// nel portale – http viene bloccato dai portali https'),
+    # ---- 2.0.9 stable ----
+    ('Etikettendrucker (Zebra)', 'Label printers (Zebra)', 'Imprimantes d’étiquettes (Zebra)', 'Stampanti di etichette (Zebra)'),
+    ('Andere Geräte', 'Other devices', 'Autres appareils', 'Altri dispositivi'),
+    ('Druckdichte', 'Darkness', 'Densité d’impression', 'Densità di stampa'),
+    ('Gedruckte Etiketten (Drucker)', 'Printed labels (printer)', 'Étiquettes imprimées (imprimante)', 'Etichette stampate (stampante)'),
 ]
 
 LANGS = ("en", "fr", "it")

@@ -1661,6 +1661,10 @@
   "Token": "Token",
   "eingerichtet": "set up",
   "geht an den Empfangsdienst": "goes to the relay service",
-  "im Befundportal immer mit https:// eintragen – http wird von https-Portalen blockiert": "always enter with https:// in the portal – http is blocked by https portals"
+  "im Befundportal immer mit https:// eintragen – http wird von https-Portalen blockiert": "always enter with https:// in the portal – http is blocked by https portals",
+  "Etikettendrucker (Zebra)": "Label printers (Zebra)",
+  "Andere Geräte": "Other devices",
+  "Druckdichte": "Darkness",
+  "Gedruckte Etiketten (Drucker)": "Printed labels (printer)"
  }
 }
