@@ -251,7 +251,7 @@ DEFAULTS = {
     "queue": {"enabled": "false", "max_age_minutes": "5", "retry_seconds": "10", "hold_on_problem": "false"},
     # 2.0.7: Wartungsfenster – Systemupdate und Neustart (standardmässig aus)
     "maintenance": {"mode": "off", "updates": "security", "interval": "weekly", "weekday": "sun", "monthday": "1", "time": "02:00"},
-    "label": {"default_fix": "55,31,3,3"},   # 2.0.9 (Punkt 103): festes Format für neu hinzugefügte Zebra
+    "label": {"default_fix": "55,31,3,3", "svg_renderer": "auto"},   # 2.0.9 (Punkt 103): festes Format für neu hinzugefügte Zebra
     "update": {"repo": "LinPrint/LinPrint", "check": "true", "channel": "stable"},
     "stats": {"head_warn_km": "0"},
     "diagnose": {"targets": ""},
@@ -317,6 +317,7 @@ CONFIG_DOCS = {
     "status.easy_port80": ("Statusseite zusätzlich auf Port 80 (http://name ohne Port) (true/false)", "bool", False),
     "status.easy_llmnr": ("Statusseite: Name selbst per LLMNR im Netz melden (Sicherheitssoftware kann das melden) (true/false)", "bool", False),
     "status.portal_domains": ("Adressen des Befundportals für die Firefox-Richtlinie, mit Komma", "str", False),
+    "label.svg_renderer": ("SVG-Renderer: auto, rsvg (rsvg-convert), resvg oder cairosvg (Notlösung)", "choice:auto,rsvg,resvg,cairosvg", False),
     "label.default_fix": ("Festes Etikettenformat für neu hinzugefügte Zebra: Breite,Höhe,Rand links,Rand oben in mm", "str", False),
     "security.2fa_required": ("Zwei-Faktor-Anmeldung für Admins Pflicht (true/false)", "bool", False),
     "security.2fa_trust_days": ("2FA: „Diesem Gerät vertrauen“ – 0, 7 oder 30 Tage", "choice:0,7,30", False),
@@ -1689,6 +1690,87 @@ def get_raw(cfg, name):
 
 
 # ==========================================================================
+# 2.1.0: SVG-Renderer austauschbar – rsvg-convert (Linux, Standard), resvg (Windows: eine .exe ohne
+# Abhängigkeiten), CairoSVG (Python, nur Notlösung). Einstellung label.svg_renderer = auto|rsvg|resvg|cairosvg
+# ==========================================================================
+
+SVG_RENDERERS = ("rsvg", "resvg", "cairosvg")
+SVG_RENDER_ORDER = ("rsvg", "resvg", "cairosvg")   # „auto“: erster vorhandener (Windows-Build: resvg zuerst)
+
+
+def _cairosvg():
+    try:
+        import cairosvg   # optional – nicht Teil der Standardinstallation
+        return cairosvg
+    except Exception:     # nicht installiert oder Cairo fehlt
+        return None
+
+
+def _renderer_ok(name):
+    if name == "rsvg":
+        return bool(shutil.which("rsvg-convert"))
+    if name == "resvg":
+        return bool(shutil.which("resvg"))
+    if name == "cairosvg":
+        return _cairosvg() is not None
+    return False
+
+
+def svg_renderer():
+    """Welcher Renderer wird benutzt? Eingestellter, wenn vorhanden – sonst der erste vorhandene. None = keiner."""
+    cfg = SERVE_CFG[0]
+    want = (cfg.get("label", "svg_renderer", "auto") if cfg is not None else "auto").strip().lower()
+    if want in SVG_RENDERERS and _renderer_ok(want):
+        return want
+    return next((r for r in SVG_RENDER_ORDER if _renderer_ok(r)), None)
+
+
+def svg_available():
+    return svg_renderer() is not None
+
+
+def svg_png(svg, dpi=96, zoom=1.0):
+    """SVG (Bytes oder Text) als PNG bei `dpi`, vergrössert um `zoom` (px-Angaben: 96 px = 1 Zoll → für 203 dpi
+    zoom = 203/96). None, wenn kein Renderer da ist oder es scheitert."""
+    data = svg.encode("utf-8") if isinstance(svg, str) else svg
+    name = svg_renderer()
+    if name == "cairosvg":
+        try:
+            return _cairosvg().svg2png(bytestring=data, dpi=dpi, scale=zoom)
+        except Exception as e:
+            log.debug("CairoSVG: %s", e)
+            return None
+    if name not in ("rsvg", "resvg"):
+        return None
+    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+        src, dst = os.path.join(tmp, "in.svg"), os.path.join(tmp, "out.png")
+        with open(src, "wb") as f:
+            f.write(data)
+        if name == "rsvg":
+            r = _run(["rsvg-convert", "-f", "png", "-d", str(dpi), "-p", str(dpi)]
+                     + (["-z", f"{zoom:.6f}"] if zoom != 1.0 else []) + [src], timeout=60)
+            return r.stdout if r.returncode == 0 and r.stdout else None
+        r = _run(["resvg", "--dpi", str(dpi)] + (["--zoom", f"{zoom:.6f}"] if zoom != 1.0 else []) + [src, dst], timeout=60)
+        if r.returncode != 0 or not os.path.exists(dst):
+            return None
+        with open(dst, "rb") as f:
+            return f.read()
+
+
+def svg_pdf(svg_path, dst):
+    """SVG-Datei als PDF schreiben (für Büro-Drucker und PDF → ZPL). resvg kann kein PDF → None
+    (dann geht SVG über PNG weiter). Rückgabe: CompletedProcess-ähnlich oder None."""
+    name = svg_renderer()
+    if name == "rsvg":
+        return _run(["rsvg-convert", "-f", "pdf", "-o", dst, svg_path], timeout=60)
+    if name == "cairosvg":
+        try:
+            _cairosvg().svg2pdf(url=svg_path, write_to=dst)
+            return subprocess.CompletedProcess([], 0, b"", b"")
+        except Exception as e:
+            return subprocess.CompletedProcess([], 1, b"", str(e).encode())
+    return None
+# ==========================================================================
 # Dokumente / Konvertierung
 # ==========================================================================
 
@@ -1698,12 +1780,49 @@ def detect_kind(data):
         return "pdf"
     if head.startswith(b"\x89PNG"):
         return "png"
+    if head.startswith(b"\xff\xd8\xff"):   # 2.1.0: JPG
+        return "jpg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
     low = head.lower()
     if b"<svg" in low:
         return "svg"
     if b"^xa" in low[:512] or head.startswith(b"~"):
         return "zpl"
     return None
+
+
+def image_size(img):
+    """Breite/Höhe in Pixeln von PNG, JPG oder GIF – ohne Zusatzpakete."""
+    if img[:8] == b"\x89PNG\r\n\x1a\n":
+        return struct.unpack(">II", img[16:24])
+    if img[:6] in (b"GIF87a", b"GIF89a"):
+        return struct.unpack("<HH", img[6:10])
+    if img[:3] == b"\xff\xd8\xff":
+        i = 2
+        while i + 9 < len(img):
+            if img[i] != 0xFF:
+                i += 1
+                continue
+            m = img[i + 1]
+            if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+                i += 2
+                continue
+            ln = struct.unpack(">H", img[i + 2:i + 4])[0]
+            if m in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                h, w = struct.unpack(">HH", img[i + 5:i + 9])
+                return w, h
+            i += 2 + ln
+    raise PrintError("Bild nicht lesbar (erlaubt: PNG, JPG, GIF)")
+
+
+def image_to_svg(img):
+    """2.1.0: PNG, JPG oder GIF als SVG einbetten (96 px = 1 Zoll) – dann wie jedes Etikett weiter
+    (aufs Etikett gesetzt, bei Bedarf verkleinert, nie vergrössert)."""
+    w, h = image_size(img)
+    mime = "image/png" if img[:4] == b"\x89PNG" else "image/gif" if img[:3] == b"GIF" else "image/jpeg"
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}px" height="{h}px">'
+            f'<image width="{w}" height="{h}" xlink:href="data:{mime};base64,{base64.b64encode(img).decode()}"/></svg>').encode()
 
 
 def png_to_svg(png):
@@ -1720,8 +1839,9 @@ def svg_to_pdf(svg_bytes):
         src, dst = os.path.join(tmp, "in.svg"), os.path.join(tmp, "out.pdf")
         with open(src, "wb") as f:
             f.write(svg_bytes)
-        if shutil.which("rsvg-convert"):
-            r = _run(["rsvg-convert", "-f", "pdf", "-o", dst, src], timeout=60)
+        r = svg_pdf(src, dst)   # 2.1.0: eingestellter Renderer (rsvg-convert / CairoSVG)
+        if r is not None:
+            pass
         elif shutil.which("inkscape"):
             r = _run(["inkscape", src, "--export-type=pdf", f"--export-filename={dst}"], timeout=120)
         else:
@@ -1862,18 +1982,15 @@ def pdf_fit_zpl(p, pdf, copies=1):
 
 
 def svg_to_zpl(svg, dpi=203, copies=1):
-    if shutil.which("pdftoppm"):
+    name = svg_renderer()
+    if shutil.which("pdftoppm") and name in ("rsvg", "cairosvg"):
         return pdf_to_zpl(svg_to_pdf(svg), dpi, copies)
-    if not shutil.which("rsvg-convert"):
-        raise PrintError("SVG an ZPL-Drucker benötigt 'librsvg2-bin'")
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
-        src = os.path.join(tmp, "in.svg")
-        with open(src, "wb") as f:
-            f.write(svg)
-        r = _run(["rsvg-convert", "-f", "png", "-d", str(dpi), "-p", str(dpi), src], timeout=60)
-        if r.returncode != 0:
-            raise PrintError("SVG-Konvertierung fehlgeschlagen: " + _out(r))
-        return bitmap_to_zpl(*_png_to_mono(r.stdout), copies=copies)
+    if not name:
+        raise PrintError("SVG an ZPL-Drucker benötigt 'librsvg2-bin' (rsvg-convert) oder resvg")
+    png = svg_png(svg, dpi, zoom=dpi / 96.0)   # 2.1.0: resvg (Windows) direkt als Bild – px in Druckpunkte
+    if not png:
+        raise PrintError("SVG-Konvertierung fehlgeschlagen")
+    return bitmap_to_zpl(*_png_to_mono(png), copies=copies)
 
 
 def make_test_pdf(lines, size=(595, 842)):
@@ -2097,7 +2214,7 @@ def svg_fit_zpl(p, svg, copies=1):
     """Vorlage auf das Etikett setzen: mittig, bei Bedarf verkleinert. Barcode-Module auf ganze Druckpunkte.
     None = keine Anpassung möglich (dann normale Umwandlung)."""
     info, lab = svg_label_info(svg), printer_label_dots(p)
-    if not info or not lab or not shutil.which("rsvg-convert"):
+    if not info or not lab or not svg_available():
         return None
     W, L, dpi = lab
     cw, ch = info["w"] - info["ox"], info["h"] - info["oy"]
@@ -2122,14 +2239,10 @@ def svg_fit_zpl(p, svg, copies=1):
     doc = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}px" height="{L}px" viewBox="0 0 {W} {L}" '
            f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/>'
            f'<g transform="translate({tx:.3f} {ty:.3f}) scale({s:.6f})">{inner}</g></svg>')
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
-        src = os.path.join(tmp, "fit.svg")
-        with open(src, "w", encoding="utf-8") as fh:
-            fh.write(doc)
-        r = _run(["rsvg-convert", "-f", "png", "-d", "96", "-p", "96", src], timeout=60)
-        if r.returncode != 0:
-            return None
-        return bitmap_to_zpl(*_png_to_mono(r.stdout), copies=copies)
+    png = svg_png(doc, 96)   # 2.1.0: eingestellter Renderer
+    if not png:
+        return None
+    return bitmap_to_zpl(*_png_to_mono(png), copies=copies)
 
 
 def label_unset(cfg):
@@ -2168,7 +2281,7 @@ def svg_fixed_zpl(p, svg, copies=1):
     passt. Das Portal zeichnet Schrift und Barcode immer gleich gross; Breite/Höhe dort sind nur die Fläche.
     None = nicht möglich."""
     fx, info = label_fix(p), svg_label_info(svg)
-    if not fx or not info or not shutil.which("rsvg-convert"):
+    if not fx or not info or not svg_available():
         return None
     dpi = int(p.get("dpi") or 203)
     d = lambda mm: mm * dpi / 25.4
@@ -2188,12 +2301,8 @@ def svg_fixed_zpl(p, svg, copies=1):
         doc = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{cwd}px" height="{chd}px" viewBox="0 0 {cwd} {chd}" '
                f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/>'
                f'<g transform="translate({tx:.3f} {ty:.3f}) scale({s:.6f})">{inner}</g></svg>')
-        with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
-            src = os.path.join(tmp, "fix.svg")
-            with open(src, "w", encoding="utf-8") as fh:
-                fh.write(doc)
-            r = _run(["rsvg-convert", "-f", "png", "-d", "96", "-p", "96", src], timeout=60)
-            return _png_to_mono(r.stdout) if r.returncode == 0 else None
+        png = svg_png(doc, 96)   # 2.1.0: eingestellter Renderer
+        return _png_to_mono(png) if png else None
 
     s0 = dpi / 96.0
     first = render(round(max(W, cw * s0) * 2), round(max(H, ch * s0) * 2), -info["ox"] * s0, -info["oy"] * s0, s0)
@@ -3403,11 +3512,12 @@ def _print_document(cfg, data, kind=None, printer=None, copies=1, title=None, so
     if not data:
         raise PrintError("Leeres Dokument")
     kind = (kind or detect_kind(data) or "").lower()
-    kind = {"label": "zpl", "zebra": "zpl", "image/png": "png"}.get(kind, kind)
-    if kind == "png" or (kind == "svg" and data[:4] == b"\x89PNG"):
-        data, kind = png_to_svg(data), "svg"
+    kind = {"label": "zpl", "zebra": "zpl", "image/png": "png", "image/jpeg": "jpg", "jpeg": "jpg",
+            "image/jpg": "jpg", "image/gif": "gif"}.get(kind, kind)
+    if kind in ("png", "jpg", "gif") or (kind == "svg" and detect_kind(data) in ("png", "jpg", "gif")):
+        data, kind = image_to_svg(data), "svg"   # 2.1.0: auch JPG und GIF
     if kind not in ("pdf", "svg", "zpl", "raw"):
-        raise PrintError("Unbekanntes Format – erlaubt sind pdf, svg, png, zpl, raw")
+        raise PrintError("Unbekanntes Format – erlaubt sind pdf, svg, png, jpg, gif, zpl, raw")
     try:
         copies = max(1, min(int(copies or 1), 999))
     except ValueError:
@@ -7137,6 +7247,9 @@ def doctor(cfg):
     for prog, pkg, what in (("pdftoppm", "poppler-utils", "PDF → ZPL"), ("rsvg-convert", "librsvg2-bin", "SVG"),
                             ("avahi-browse", "avahi-utils", "Bonjour-Suche"), ("openssl", "openssl", "Zertifikate")):
         opt = pkg in ("librsvg2-bin", "avahi-utils")   # 2.0.5: bei Bedarf, bei Neuinstallation nicht dabei
+        if what == "SVG" and svg_available():         # 2.1.0: Renderer austauschbar
+            add("ok", what, {"rsvg": "rsvg-convert", "resvg": "resvg", "cairosvg": "CairoSVG (Notlösung)"}[svg_renderer()])
+            continue
         add("ok" if shutil.which(prog) else ("info" if opt else "warn"), what,
             prog if shutil.which(prog) else (f"nicht installiert (bei Bedarf: sudo apt install {pkg})" if opt else f"fehlt (Paket {pkg})"))
     for p in raw_printers(cfg, check=True, zebra=True):
@@ -8398,7 +8511,7 @@ class WebHandler(BaseHandler):
                 "ticket_to": ticket_to(self.cfg), "smtp": bool(self.cfg.get("alerts", "smtp_host")),
                 "netz": netz_state(self.cfg), "server_time": int(time.time() * 1000),
                 "update_channel": update_channel(self.cfg),
-                "svg": bool(shutil.which("rsvg-convert") or shutil.which("inkscape")),
+                "svg": bool(svg_available() or shutil.which("inkscape")),
                 "zplconv": bool(shutil.which("pdftoppm")),
                 "system": [p for p in printers if p["type"] == "system"],
                 "overview": overview_cards(self.cfg, printers),

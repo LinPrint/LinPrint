@@ -114,7 +114,7 @@ def svg_fit_zpl(p, svg, copies=1):
     """Vorlage auf das Etikett setzen: mittig, bei Bedarf verkleinert. Barcode-Module auf ganze Druckpunkte.
     None = keine Anpassung möglich (dann normale Umwandlung)."""
     info, lab = svg_label_info(svg), printer_label_dots(p)
-    if not info or not lab or not shutil.which("rsvg-convert"):
+    if not info or not lab or not svg_available():
         return None
     W, L, dpi = lab
     cw, ch = info["w"] - info["ox"], info["h"] - info["oy"]
@@ -139,14 +139,10 @@ def svg_fit_zpl(p, svg, copies=1):
     doc = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}px" height="{L}px" viewBox="0 0 {W} {L}" '
            f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/>'
            f'<g transform="translate({tx:.3f} {ty:.3f}) scale({s:.6f})">{inner}</g></svg>')
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
-        src = os.path.join(tmp, "fit.svg")
-        with open(src, "w", encoding="utf-8") as fh:
-            fh.write(doc)
-        r = _run(["rsvg-convert", "-f", "png", "-d", "96", "-p", "96", src], timeout=60)
-        if r.returncode != 0:
-            return None
-        return bitmap_to_zpl(*_png_to_mono(r.stdout), copies=copies)
+    png = svg_png(doc, 96)   # 2.1.0: eingestellter Renderer
+    if not png:
+        return None
+    return bitmap_to_zpl(*_png_to_mono(png), copies=copies)
 
 
 def label_unset(cfg):
@@ -185,7 +181,7 @@ def svg_fixed_zpl(p, svg, copies=1):
     passt. Das Portal zeichnet Schrift und Barcode immer gleich gross; Breite/Höhe dort sind nur die Fläche.
     None = nicht möglich."""
     fx, info = label_fix(p), svg_label_info(svg)
-    if not fx or not info or not shutil.which("rsvg-convert"):
+    if not fx or not info or not svg_available():
         return None
     dpi = int(p.get("dpi") or 203)
     d = lambda mm: mm * dpi / 25.4
@@ -205,12 +201,8 @@ def svg_fixed_zpl(p, svg, copies=1):
         doc = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{cwd}px" height="{chd}px" viewBox="0 0 {cwd} {chd}" '
                f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/>'
                f'<g transform="translate({tx:.3f} {ty:.3f}) scale({s:.6f})">{inner}</g></svg>')
-        with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
-            src = os.path.join(tmp, "fix.svg")
-            with open(src, "w", encoding="utf-8") as fh:
-                fh.write(doc)
-            r = _run(["rsvg-convert", "-f", "png", "-d", "96", "-p", "96", src], timeout=60)
-            return _png_to_mono(r.stdout) if r.returncode == 0 else None
+        png = svg_png(doc, 96)   # 2.1.0: eingestellter Renderer
+        return _png_to_mono(png) if png else None
 
     s0 = dpi / 96.0
     first = render(round(max(W, cw * s0) * 2), round(max(H, ch * s0) * 2), -info["ox"] * s0, -info["oy"] * s0, s0)

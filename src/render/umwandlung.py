@@ -8,12 +8,49 @@ def detect_kind(data):
         return "pdf"
     if head.startswith(b"\x89PNG"):
         return "png"
+    if head.startswith(b"\xff\xd8\xff"):   # 2.1.0: JPG
+        return "jpg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
     low = head.lower()
     if b"<svg" in low:
         return "svg"
     if b"^xa" in low[:512] or head.startswith(b"~"):
         return "zpl"
     return None
+
+
+def image_size(img):
+    """Breite/Höhe in Pixeln von PNG, JPG oder GIF – ohne Zusatzpakete."""
+    if img[:8] == b"\x89PNG\r\n\x1a\n":
+        return struct.unpack(">II", img[16:24])
+    if img[:6] in (b"GIF87a", b"GIF89a"):
+        return struct.unpack("<HH", img[6:10])
+    if img[:3] == b"\xff\xd8\xff":
+        i = 2
+        while i + 9 < len(img):
+            if img[i] != 0xFF:
+                i += 1
+                continue
+            m = img[i + 1]
+            if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+                i += 2
+                continue
+            ln = struct.unpack(">H", img[i + 2:i + 4])[0]
+            if m in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                h, w = struct.unpack(">HH", img[i + 5:i + 9])
+                return w, h
+            i += 2 + ln
+    raise PrintError("Bild nicht lesbar (erlaubt: PNG, JPG, GIF)")
+
+
+def image_to_svg(img):
+    """2.1.0: PNG, JPG oder GIF als SVG einbetten (96 px = 1 Zoll) – dann wie jedes Etikett weiter
+    (aufs Etikett gesetzt, bei Bedarf verkleinert, nie vergrössert)."""
+    w, h = image_size(img)
+    mime = "image/png" if img[:4] == b"\x89PNG" else "image/gif" if img[:3] == b"GIF" else "image/jpeg"
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}px" height="{h}px">'
+            f'<image width="{w}" height="{h}" xlink:href="data:{mime};base64,{base64.b64encode(img).decode()}"/></svg>').encode()
 
 
 def png_to_svg(png):
@@ -30,8 +67,9 @@ def svg_to_pdf(svg_bytes):
         src, dst = os.path.join(tmp, "in.svg"), os.path.join(tmp, "out.pdf")
         with open(src, "wb") as f:
             f.write(svg_bytes)
-        if shutil.which("rsvg-convert"):
-            r = _run(["rsvg-convert", "-f", "pdf", "-o", dst, src], timeout=60)
+        r = svg_pdf(src, dst)   # 2.1.0: eingestellter Renderer (rsvg-convert / CairoSVG)
+        if r is not None:
+            pass
         elif shutil.which("inkscape"):
             r = _run(["inkscape", src, "--export-type=pdf", f"--export-filename={dst}"], timeout=120)
         else:
@@ -172,18 +210,15 @@ def pdf_fit_zpl(p, pdf, copies=1):
 
 
 def svg_to_zpl(svg, dpi=203, copies=1):
-    if shutil.which("pdftoppm"):
+    name = svg_renderer()
+    if shutil.which("pdftoppm") and name in ("rsvg", "cairosvg"):
         return pdf_to_zpl(svg_to_pdf(svg), dpi, copies)
-    if not shutil.which("rsvg-convert"):
-        raise PrintError("SVG an ZPL-Drucker benötigt 'librsvg2-bin'")
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
-        src = os.path.join(tmp, "in.svg")
-        with open(src, "wb") as f:
-            f.write(svg)
-        r = _run(["rsvg-convert", "-f", "png", "-d", str(dpi), "-p", str(dpi), src], timeout=60)
-        if r.returncode != 0:
-            raise PrintError("SVG-Konvertierung fehlgeschlagen: " + _out(r))
-        return bitmap_to_zpl(*_png_to_mono(r.stdout), copies=copies)
+    if not name:
+        raise PrintError("SVG an ZPL-Drucker benötigt 'librsvg2-bin' (rsvg-convert) oder resvg")
+    png = svg_png(svg, dpi, zoom=dpi / 96.0)   # 2.1.0: resvg (Windows) direkt als Bild – px in Druckpunkte
+    if not png:
+        raise PrintError("SVG-Konvertierung fehlgeschlagen")
+    return bitmap_to_zpl(*_png_to_mono(png), copies=copies)
 
 
 def make_test_pdf(lines, size=(595, 842)):

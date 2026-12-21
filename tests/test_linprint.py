@@ -1,3 +1,4 @@
+import struct
 import subprocess
 """Unit-Tests für LinPrint (ohne Hardware):  python3 -m unittest discover -s tests"""
 import base64
@@ -1740,6 +1741,60 @@ class V210BuildTests(unittest.TestCase):
             self.skipTest("kein src/ (z. B. installierte Kopie)")
         r = subprocess.run([sys.executable, os.path.join(root, "tools", "build.py"), "--check"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class V210RenderTests(unittest.TestCase):
+    """2.1.0: austauschbarer SVG-Renderer, JPG/GIF drucken."""
+
+    def _img(self, fmt):
+        # kleinste gültige Bilder ohne Zusatzpakete
+        if fmt == "gif":
+            return b"GIF89a" + struct.pack("<HH", 40, 20) + b"\x00\x00\x00;"
+        if fmt == "jpg":   # SOI + APP0 + SOF0 (40 × 20)
+            return (b"\xff\xd8\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00" + b"\x00" * 9
+                    + b"\xff\xc0" + struct.pack(">HBHH", 11, 8, 20, 40) + b"\x01\x01\x11\x00\xff\xd9")
+        raise ValueError(fmt)
+
+    def test_detect_and_size(self):
+        for fmt in ("jpg", "gif"):
+            img = self._img(fmt)
+            self.assertEqual(lp.detect_kind(img), fmt)
+            self.assertEqual(tuple(lp.image_size(img)), (40, 20))
+            svg = lp.image_to_svg(img)
+            self.assertIn(b'width="40px" height="20px"', svg)
+            self.assertIn(b"image/jpeg" if fmt == "jpg" else b"image/gif", svg)
+
+    def test_unknown_image_rejected(self):
+        with self.assertRaises(lp.PrintError):
+            lp.image_size(b"BM" + b"\x00" * 40)
+
+    def test_renderer_falls_back_when_missing(self):
+        class C:
+            def get(self, s, k, f=None):
+                return "resvg" if (s, k) == ("label", "svg_renderer") else f
+        old, okf = lp.SERVE_CFG[0], lp._renderer_ok
+        lp.SERVE_CFG[0] = C()
+        lp._renderer_ok = lambda n: n == "rsvg"
+        try:
+            self.assertEqual(lp.svg_renderer(), "rsvg")       # resvg nicht da → rsvg-convert
+            lp._renderer_ok = lambda n: n == "resvg"
+            self.assertEqual(lp.svg_renderer(), "resvg")
+            lp._renderer_ok = lambda n: False
+            self.assertIsNone(lp.svg_renderer())
+        finally:
+            lp.SERVE_CFG[0], lp._renderer_ok = old, okf
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert fehlt")
+    def test_png_path_scales_px_to_dots(self):
+        old = lp.svg_renderer
+        lp.svg_renderer = lambda: "rsvg"
+        orig_which = lp.shutil.which
+        try:
+            lp.shutil.which = lambda n: None if n == "pdftoppm" else orig_which(n)
+            z = lp.svg_to_zpl(b'<svg xmlns="http://www.w3.org/2000/svg" width="96px" height="48px"><rect width="96" height="48"/></svg>', 203)
+            self.assertIn(b"^PW203^LL102", z)                 # 96 px = 1 Zoll = 203 Punkte
+        finally:
+            lp.svg_renderer, lp.shutil.which = old, orig_which
 
 
 if __name__ == "__main__":

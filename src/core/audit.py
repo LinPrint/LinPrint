@@ -142,11 +142,12 @@ def _print_document(cfg, data, kind=None, printer=None, copies=1, title=None, so
     if not data:
         raise PrintError("Leeres Dokument")
     kind = (kind or detect_kind(data) or "").lower()
-    kind = {"label": "zpl", "zebra": "zpl", "image/png": "png"}.get(kind, kind)
-    if kind == "png" or (kind == "svg" and data[:4] == b"\x89PNG"):
-        data, kind = png_to_svg(data), "svg"
+    kind = {"label": "zpl", "zebra": "zpl", "image/png": "png", "image/jpeg": "jpg", "jpeg": "jpg",
+            "image/jpg": "jpg", "image/gif": "gif"}.get(kind, kind)
+    if kind in ("png", "jpg", "gif") or (kind == "svg" and detect_kind(data) in ("png", "jpg", "gif")):
+        data, kind = image_to_svg(data), "svg"   # 2.1.0: auch JPG und GIF
     if kind not in ("pdf", "svg", "zpl", "raw"):
-        raise PrintError("Unbekanntes Format – erlaubt sind pdf, svg, png, zpl, raw")
+        raise PrintError("Unbekanntes Format – erlaubt sind pdf, svg, png, jpg, gif, zpl, raw")
     try:
         copies = max(1, min(int(copies or 1), 999))
     except ValueError:

@@ -20,7 +20,7 @@ DEFAULTS = {
     "queue": {"enabled": "false", "max_age_minutes": "5", "retry_seconds": "10", "hold_on_problem": "false"},
     # 2.0.7: Wartungsfenster – Systemupdate und Neustart (standardmässig aus)
     "maintenance": {"mode": "off", "updates": "security", "interval": "weekly", "weekday": "sun", "monthday": "1", "time": "02:00"},
-    "label": {"default_fix": "55,31,3,3"},   # 2.0.9 (Punkt 103): festes Format für neu hinzugefügte Zebra
+    "label": {"default_fix": "55,31,3,3", "svg_renderer": "auto"},   # 2.0.9 (Punkt 103): festes Format für neu hinzugefügte Zebra
     "update": {"repo": "LinPrint/LinPrint", "check": "true", "channel": "stable"},
     "stats": {"head_warn_km": "0"},
     "diagnose": {"targets": ""},
@@ -86,6 +86,7 @@ CONFIG_DOCS = {
     "status.easy_port80": ("Statusseite zusätzlich auf Port 80 (http://name ohne Port) (true/false)", "bool", False),
     "status.easy_llmnr": ("Statusseite: Name selbst per LLMNR im Netz melden (Sicherheitssoftware kann das melden) (true/false)", "bool", False),
     "status.portal_domains": ("Adressen des Befundportals für die Firefox-Richtlinie, mit Komma", "str", False),
+    "label.svg_renderer": ("SVG-Renderer: auto, rsvg (rsvg-convert), resvg oder cairosvg (Notlösung)", "choice:auto,rsvg,resvg,cairosvg", False),
     "label.default_fix": ("Festes Etikettenformat für neu hinzugefügte Zebra: Breite,Höhe,Rand links,Rand oben in mm", "str", False),
     "security.2fa_required": ("Zwei-Faktor-Anmeldung für Admins Pflicht (true/false)", "bool", False),
     "security.2fa_trust_days": ("2FA: „Diesem Gerät vertrauen“ – 0, 7 oder 30 Tage", "choice:0,7,30", False),

@@ -5,6 +5,7 @@ core/konfiguration.py
 core/anmeldung.py
 zebra/verbindung.py
 core/drucker.py
+render/renderer.py
 render/umwandlung.py
 zebra/rollen.py
 render/etikettenformat.py

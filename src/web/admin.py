@@ -576,7 +576,7 @@ class WebHandler(BaseHandler):
                 "ticket_to": ticket_to(self.cfg), "smtp": bool(self.cfg.get("alerts", "smtp_host")),
                 "netz": netz_state(self.cfg), "server_time": int(time.time() * 1000),
                 "update_channel": update_channel(self.cfg),
-                "svg": bool(shutil.which("rsvg-convert") or shutil.which("inkscape")),
+                "svg": bool(svg_available() or shutil.which("inkscape")),
                 "zplconv": bool(shutil.which("pdftoppm")),
                 "system": [p for p in printers if p["type"] == "system"],
                 "overview": overview_cards(self.cfg, printers),

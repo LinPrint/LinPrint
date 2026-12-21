@@ -203,6 +203,9 @@ def doctor(cfg):
     for prog, pkg, what in (("pdftoppm", "poppler-utils", "PDF → ZPL"), ("rsvg-convert", "librsvg2-bin", "SVG"),
                             ("avahi-browse", "avahi-utils", "Bonjour-Suche"), ("openssl", "openssl", "Zertifikate")):
         opt = pkg in ("librsvg2-bin", "avahi-utils")   # 2.0.5: bei Bedarf, bei Neuinstallation nicht dabei
+        if what == "SVG" and svg_available():         # 2.1.0: Renderer austauschbar
+            add("ok", what, {"rsvg": "rsvg-convert", "resvg": "resvg", "cairosvg": "CairoSVG (Notlösung)"}[svg_renderer()])
+            continue
         add("ok" if shutil.which(prog) else ("info" if opt else "warn"), what,
             prog if shutil.which(prog) else (f"nicht installiert (bei Bedarf: sudo apt install {pkg})" if opt else f"fehlt (Paket {pkg})"))
     for p in raw_printers(cfg, check=True, zebra=True):
