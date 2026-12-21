@@ -333,9 +333,10 @@ def cmd_update(cfg, args):
     want = (getattr(args, "version", None) or "").lstrip("vV")
     if getattr(args, "list", False) or want:
         try:
-            rels = fetch_releases(cfg)
+            every = fetch_releases(cfg)
         except PrintError as e:
             raise SystemExit(str(e))
+        rels = releases_for_channel(cfg, every)   # 2.1.0: stabiler Kanal nur stabile Versionen
         if getattr(args, "list", False):
             if not rels:
                 print("Auf GitHub ist noch keine Version veröffentlicht.")
@@ -349,7 +350,8 @@ def cmd_update(cfg, args):
             return
         rel = next((r for r in rels if r["tag"] == want), None)
         if not rel:
-            raise SystemExit(f"Version {want} nicht gefunden. Verfügbar: {', '.join(r['tag'] for r in rels) or '–'}")
+            raise SystemExit(hidden_prerelease_error(cfg, every, want)
+                             or f"Version {want} nicht gefunden. Verfügbar: {', '.join(r['tag'] for r in rels) or '–'}")
         if want == VERSION and not getattr(args, "force", False):
             print(f"Version {want} ist bereits installiert (neu installieren mit --force).")
             return
@@ -389,7 +391,7 @@ def cmd_update(cfg, args):
 
 def cmd_downgrade(cfg, args):
     try:
-        rels = [r for r in fetch_releases(cfg) if _vtuple(r["tag"]) < _vtuple(VERSION)]
+        rels = [r for r in releases_for_channel(cfg, fetch_releases(cfg)) if _vtuple(r["tag"]) < _vtuple(VERSION)]
     except PrintError as e:
         raise SystemExit(str(e))
     if not rels:

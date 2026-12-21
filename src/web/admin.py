@@ -228,10 +228,10 @@ class WebHandler(BaseHandler):
             return self.send_json({"devices": usb_lp_devices()})
         if path == "/ui/api/update/releases":
             try:
-                rels = releases_cached(self.cfg, 0 if q.get("refresh") else 600)
+                rels = releases_for_channel(self.cfg, releases_cached(self.cfg, 0 if q.get("refresh") else 600))
             except PrintError as e:
                 return self.send_json({"ok": False, "error": str(e)}, 502)
-            return self.send_json({"current": VERSION, "releases": [
+            return self.send_json({"current": VERSION, "channel": update_channel(self.cfg), "releases": [
                 {k: r[k] for k in ("tag", "date", "prerelease", "notes")} for r in rels]})
         if path == "/ui/api/update/progress":
             return self.send_json({**UPDATE_PROG, "current": VERSION})
@@ -949,9 +949,10 @@ class WebHandler(BaseHandler):
         elif path == "/ui/api/update":
             want = str(data.get("version") or "").strip().lstrip("vV")
             if want:
-                rel = next((r for r in releases_cached(self.cfg) if r["tag"] == want), None)
+                every = releases_cached(self.cfg)
+                rel = next((r for r in releases_for_channel(self.cfg, every) if r["tag"] == want), None)
                 if not rel:
-                    raise PrintError(f"Version {want} ist auf GitHub nicht verfügbar")
+                    raise PrintError(hidden_prerelease_error(self.cfg, every, want) or f"Version {want} ist auf GitHub nicht verfügbar")
                 if want == VERSION and not data.get("force"):
                     raise PrintError(f"Version {want} ist bereits installiert (neu installieren: update --version {want} --force)")
                 result["started"] = start_update_job(self.cfg, user, rel)

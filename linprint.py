@@ -5848,6 +5848,22 @@ def apply_update(cfg, report=None, user=""):
 RELEASES_CACHE = {"t": 0, "list": []}
 
 
+def releases_for_channel(cfg, rels):
+    """2.1.0: Stabiler Kanal zeigt nur stabile Versionen (auf GitHub ohne „Pre-release“) – plus die installierte.
+    Test-Kanal zeigt alle, Vorabversionen gekennzeichnet."""
+    if update_channel(cfg) == "test":
+        return list(rels)
+    return [r for r in rels if not r.get("prerelease") or r.get("tag") == VERSION]
+
+
+def hidden_prerelease_error(cfg, rels, want):
+    """Fehlertext, wenn eine gewünschte Version nur im Test-Kanal sichtbar ist – sonst None."""
+    if update_channel(cfg) != "test" and any(r["tag"] == want and r.get("prerelease") for r in rels):
+        return (f"Version {want} ist eine Vorabversion – nur im Test-Kanal verfügbar "
+                f"(Weboberfläche → Update → Kanal „Test“ oder sudo linprint update --channel test)")
+    return None
+
+
 def releases_cached(cfg, max_age=600):
     """Veröffentlichte Versionen, 10 Minuten zwischengespeichert (GitHub begrenzt Abfragen ohne Anmeldung)."""
     if time.time() - RELEASES_CACHE["t"] > max_age or not RELEASES_CACHE["list"]:
@@ -8382,10 +8398,10 @@ class WebHandler(BaseHandler):
             return self.send_json({"devices": usb_lp_devices()})
         if path == "/ui/api/update/releases":
             try:
-                rels = releases_cached(self.cfg, 0 if q.get("refresh") else 600)
+                rels = releases_for_channel(self.cfg, releases_cached(self.cfg, 0 if q.get("refresh") else 600))
             except PrintError as e:
                 return self.send_json({"ok": False, "error": str(e)}, 502)
-            return self.send_json({"current": VERSION, "releases": [
+            return self.send_json({"current": VERSION, "channel": update_channel(self.cfg), "releases": [
                 {k: r[k] for k in ("tag", "date", "prerelease", "notes")} for r in rels]})
         if path == "/ui/api/update/progress":
             return self.send_json({**UPDATE_PROG, "current": VERSION})
@@ -9103,9 +9119,10 @@ class WebHandler(BaseHandler):
         elif path == "/ui/api/update":
             want = str(data.get("version") or "").strip().lstrip("vV")
             if want:
-                rel = next((r for r in releases_cached(self.cfg) if r["tag"] == want), None)
+                every = releases_cached(self.cfg)
+                rel = next((r for r in releases_for_channel(self.cfg, every) if r["tag"] == want), None)
                 if not rel:
-                    raise PrintError(f"Version {want} ist auf GitHub nicht verfügbar")
+                    raise PrintError(hidden_prerelease_error(self.cfg, every, want) or f"Version {want} ist auf GitHub nicht verfügbar")
                 if want == VERSION and not data.get("force"):
                     raise PrintError(f"Version {want} ist bereits installiert (neu installieren: update --version {want} --force)")
                 result["started"] = start_update_job(self.cfg, user, rel)
@@ -11393,6 +11410,7 @@ async function loadVersions(){const box=$("v-list");box.innerHTML='<p class="emp
  VREL=r.releases;$("v-load").style.display="none";
  box.innerHTML=`<label>Version<select id="v-sel" onchange="showVer()">${r.releases.map(v=>{const c=cmp(v.tag,r.current);
   return `<option value="${esc(v.tag)}"${c===0?" disabled":""}>${esc(v.tag)} · ${esc(v.date)} · ${c===0?"installiert":c>0?"neuer":"älter (Downgrade)"}${v.prerelease?" · Vorabversion":""}</option>`}).join("")}</select></label>
+  <p class="small" style="color:var(--mute)">${esc(T(r.channel==="test"?"Test-Kanal: alle Versionen, auch Vorabversionen.":"Stabiler Kanal: nur stabile Versionen. Vorabversionen im Test-Kanal."))}</p>
   <div id="v-info"></div><div class="btns" style="margin-top:10px"><button class="pri" id="v-btn" onclick="installVer()">Diese Version installieren</button></div>`;
  const first=r.releases.find(v=>cmp(v.tag,r.current)!==0);if(first)$("v-sel").value=first.tag;showVer()}
 let VREL=[];
@@ -16905,9 +16923,10 @@ def cmd_update(cfg, args):
     want = (getattr(args, "version", None) or "").lstrip("vV")
     if getattr(args, "list", False) or want:
         try:
-            rels = fetch_releases(cfg)
+            every = fetch_releases(cfg)
         except PrintError as e:
             raise SystemExit(str(e))
+        rels = releases_for_channel(cfg, every)   # 2.1.0: stabiler Kanal nur stabile Versionen
         if getattr(args, "list", False):
             if not rels:
                 print("Auf GitHub ist noch keine Version veröffentlicht.")
@@ -16921,7 +16940,8 @@ def cmd_update(cfg, args):
             return
         rel = next((r for r in rels if r["tag"] == want), None)
         if not rel:
-            raise SystemExit(f"Version {want} nicht gefunden. Verfügbar: {', '.join(r['tag'] for r in rels) or '–'}")
+            raise SystemExit(hidden_prerelease_error(cfg, every, want)
+                             or f"Version {want} nicht gefunden. Verfügbar: {', '.join(r['tag'] for r in rels) or '–'}")
         if want == VERSION and not getattr(args, "force", False):
             print(f"Version {want} ist bereits installiert (neu installieren mit --force).")
             return
@@ -16961,7 +16981,7 @@ def cmd_update(cfg, args):
 
 def cmd_downgrade(cfg, args):
     try:
-        rels = [r for r in fetch_releases(cfg) if _vtuple(r["tag"]) < _vtuple(VERSION)]
+        rels = [r for r in releases_for_channel(cfg, fetch_releases(cfg)) if _vtuple(r["tag"]) < _vtuple(VERSION)]
     except PrintError as e:
         raise SystemExit(str(e))
     if not rels:

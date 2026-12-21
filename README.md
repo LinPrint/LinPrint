@@ -135,6 +135,7 @@ Vorabversion im Test-Kanal – Details in den [Release-Notizen](docs/RELEASE_NOT
 - **JPG und GIF** drucken · SVG-Renderer austauschbar (Vorbereitung Windows)
 - **Datenschutz:** Umwandlung nur im Arbeitsspeicher, CUPS bewahrt keine Dokumente mehr auf, neutraler Auftragsname
 - **Warnung**, wenn Aufträge vom Befundportal mehrmals fehlschlagen oder in neuer Form ankommen
+- **Versionen wählen:** im stabilen Kanal nur stabile Versionen, im Test-Kanal alle
 - Code aufgeteilt in `src/` – Linux und Windows getrennt, ausgeliefert wird weiterhin eine Datei
 
 ## Neu in 2.0.11

@@ -1070,6 +1070,7 @@ async function loadVersions(){const box=$("v-list");box.innerHTML='<p class="emp
  VREL=r.releases;$("v-load").style.display="none";
  box.innerHTML=`<label>Version<select id="v-sel" onchange="showVer()">${r.releases.map(v=>{const c=cmp(v.tag,r.current);
   return `<option value="${esc(v.tag)}"${c===0?" disabled":""}>${esc(v.tag)} · ${esc(v.date)} · ${c===0?"installiert":c>0?"neuer":"älter (Downgrade)"}${v.prerelease?" · Vorabversion":""}</option>`}).join("")}</select></label>
+  <p class="small" style="color:var(--mute)">${esc(T(r.channel==="test"?"Test-Kanal: alle Versionen, auch Vorabversionen.":"Stabiler Kanal: nur stabile Versionen. Vorabversionen im Test-Kanal."))}</p>
   <div id="v-info"></div><div class="btns" style="margin-top:10px"><button class="pri" id="v-btn" onclick="installVer()">Diese Version installieren</button></div>`;
  const first=r.releases.find(v=>cmp(v.tag,r.current)!==0);if(first)$("v-sel").value=first.tag;showVer()}
 let VREL=[];

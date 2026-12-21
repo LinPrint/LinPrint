@@ -1995,6 +1995,34 @@ class V210PrivacyTests(unittest.TestCase):
         self.assertEqual(sum("neuer Form" in n["title"] for n in lp.NOTICES.infos), 1)
 
 
+class V210ChannelTests(unittest.TestCase):
+    """2.1.0: stabiler Kanal zeigt nur stabile Versionen (plus die installierte), Test-Kanal alle."""
+
+    RELS = [{"tag": "2.1.1", "prerelease": True}, {"tag": "2.0.11", "prerelease": False},
+            {"tag": "2.0.9", "prerelease": True}, {"tag": "2.0.8", "prerelease": False}]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = lp.Config(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tags(self):
+        return [r["tag"] for r in lp.releases_for_channel(self.cfg, self.RELS + [{"tag": lp.VERSION, "prerelease": True}])]
+
+    def test_stable_only_stable(self):
+        self.cfg.set("update", "channel", "stable")
+        self.assertEqual(self.tags(), ["2.0.11", "2.0.8", lp.VERSION])             # installierte immer sichtbar
+        self.assertIn("Test-Kanal", lp.hidden_prerelease_error(self.cfg, self.RELS, "2.0.9"))
+        self.assertIsNone(lp.hidden_prerelease_error(self.cfg, self.RELS, "1.0.0"))
+
+    def test_test_channel_all(self):
+        self.cfg.set("update", "channel", "test")
+        self.assertEqual(len(self.tags()), 5)
+        self.assertIsNone(lp.hidden_prerelease_error(self.cfg, self.RELS, "2.0.9"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

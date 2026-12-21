@@ -15,6 +15,9 @@ Alle Punkte betreffen **Linux**. Die Windows-Version folgt ab 2.1.1.
 - **JPG und GIF** werden wie PNG gedruckt (auf die Rolle angepasst).
 - **SVG-Renderer austauschbar:** `label.svg_renderer` = `auto`, `rsvg`, `resvg` oder `cairosvg`. Standard bleibt rsvg-convert – das Druckbild ist unverändert. Die Diagnose zeigt den aktiven Renderer.
 
+## Update
+- **„Bestimmte Version installieren“** (Weboberfläche und `linprint update --list/--version`, `linprint downgrade`): Im **stabilen Kanal** erscheinen nur stabile Versionen (auf GitHub ohne „Pre-release“) und die installierte. Im **Test-Kanal** alle, Vorabversionen gekennzeichnet. Wer eine Vorabversion im stabilen Kanal wählt, bekommt den Hinweis auf den Test-Kanal.
+
 ## Datenschutz und Robustheit
 - Druckinhalte werden für die Umwandlung nur noch **im Arbeitsspeicher** (`/dev/shm`) abgelegt und sofort gelöscht – nichts landet auf SD-Karte oder SSD.
 - **CUPS bewahrt keine Dokumente mehr auf:** CUPS hebt gedruckte Dokumente standardmässig einen Tag in `/var/spool/cups` auf. Die Diagnose warnt davor; `sudo linprint repair` setzt `PreserveJobFiles No`.

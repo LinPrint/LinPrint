@@ -126,6 +126,22 @@ def apply_update(cfg, report=None, user=""):
 RELEASES_CACHE = {"t": 0, "list": []}
 
 
+def releases_for_channel(cfg, rels):
+    """2.1.0: Stabiler Kanal zeigt nur stabile Versionen (auf GitHub ohne „Pre-release“) – plus die installierte.
+    Test-Kanal zeigt alle, Vorabversionen gekennzeichnet."""
+    if update_channel(cfg) == "test":
+        return list(rels)
+    return [r for r in rels if not r.get("prerelease") or r.get("tag") == VERSION]
+
+
+def hidden_prerelease_error(cfg, rels, want):
+    """Fehlertext, wenn eine gewünschte Version nur im Test-Kanal sichtbar ist – sonst None."""
+    if update_channel(cfg) != "test" and any(r["tag"] == want and r.get("prerelease") for r in rels):
+        return (f"Version {want} ist eine Vorabversion – nur im Test-Kanal verfügbar "
+                f"(Weboberfläche → Update → Kanal „Test“ oder sudo linprint update --channel test)")
+    return None
+
+
 def releases_cached(cfg, max_age=600):
     """Veröffentlichte Versionen, 10 Minuten zwischengespeichert (GitHub begrenzt Abfragen ohne Anmeldung)."""
     if time.time() - RELEASES_CACHE["t"] > max_age or not RELEASES_CACHE["list"]:
