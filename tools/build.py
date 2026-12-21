@@ -18,6 +18,11 @@ Aufbau:
                           aneinandergehängt und teilen sich einen Namensraum (wie bisher in einer Datei).
     #@include PFAD        eine Zeile genau so wird durch den Inhalt von src/PFAD ersetzt – z. B. die
                           Weboberfläche (web/ui/app.html, .css, .js) oder der Boot-Helfer.
+    #@plattform DATEI     (2.1.1) wie #@include, aber aus src/plattform/<plattform>/DATEI – so steht z. B. der
+                          CUPS-Teil für Linux genau an der bisherigen Stelle, unter Windows der Spooler-Teil.
+                          Die Datei muss für jede Plattform vorhanden sein.
+    #@plattform? DATEI    (2.1.1) dasselbe, aber optional: fehlt die Datei für eine Plattform, entfällt die Zeile
+                          (Zusätze, die nur eine Plattform braucht – die andere Datei bleibt Byte für Byte gleich).
 
 Trennung Linux / Windows: Was nur in plattform/windows/ geändert wird, kann die Linux-Datei nicht verändern.
 --compare zeigt das mit der Prüfsumme: „Linux unverändert“ = Raspberry Pis brauchen kein Update.
@@ -32,6 +37,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 INCLUDE = "#@include "
+PLATTFORM = "#@plattform "
+PLATTFORM_OPT = "#@plattform? "
 PLATFORMS = ("linux", "windows")
 DEFAULT_OUT = {"linux": os.path.join(ROOT, "linprint.py"),
                "windows": os.path.join(ROOT, "dist", "linprint-windows.py")}
@@ -55,21 +62,30 @@ def parts(platform="linux"):
     return out
 
 
-def expand(text, seen=()):
+def expand(text, seen=(), platform="linux"):
     res = []
     for line in text.splitlines(keepends=True):
+        rel = None
         if line.startswith(INCLUDE):
             rel = line[len(INCLUDE):].strip()
-            if rel in seen:
-                raise SystemExit(f"Zirkuläres #@include: {rel}")
-            res.append(expand(read(rel), seen + (rel,)))
-        else:
+        elif line.startswith(PLATTFORM) or line.startswith(PLATTFORM_OPT):
+            opt = line.startswith(PLATTFORM_OPT)
+            rel = f"plattform/{platform}/" + line[len(PLATTFORM_OPT if opt else PLATTFORM):].strip()
+            if not os.path.exists(os.path.join(SRC, rel)):
+                if opt:
+                    continue
+                raise SystemExit(f"#@plattform: {rel} fehlt – jede Plattform braucht diese Datei")
+        if rel is None:
             res.append(line)
+            continue
+        if rel in seen:
+            raise SystemExit(f"Zirkuläres #@include: {rel}")
+        res.append(expand(read(rel), seen + (rel,), platform))
     return "".join(res)
 
 
 def build(platform="linux"):
-    return "".join(expand(read(p), (p,)) for p in parts(platform))
+    return "".join(expand(read(p), (p,), platform) for p in parts(platform))
 
 
 def sha(text):

@@ -34,6 +34,11 @@ Python-Module: sie werden der Reihe nach aneinandergehängt und teilen sich eine
 in einer Datei. Eine Zeile `#@include PFAD` wird beim Bauen durch den Inhalt der Datei ersetzt (so stecken HTML,
 CSS und JavaScript der Weboberfläche weiterhin in `linprint.py`).
 
+Ab 2.1.1 holt eine Zeile `#@plattform DATEI` die passende Datei aus `plattform/linux/` bzw. `plattform/windows/`
+genau an diese Stelle (z. B. CUPS unter Linux, Windows-Spooler unter Windows). Jede Plattform muss die Datei haben.
+`#@plattform? DATEI` ist optional: fehlt die Datei für eine Plattform, entfällt die Zeile. So stehen die
+Linux-Stellen weiterhin an ihrem alten Ort, und `linprint.py` bleibt Byte für Byte gleich.
+
 ## Linux und Windows getrennt halten
 
 | Fehler liegt in … | Korrektur in … | Wirkung |

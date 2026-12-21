@@ -2,51 +2,7 @@
 # Drucker auflisten
 # ==========================================================================
 
-def cups_available():
-    return shutil.which("lpstat") is not None and shutil.which("lp") is not None
-
-
-def cups_device_uris():
-    if not shutil.which("lpstat"):
-        return {}
-    out = {}
-    try:
-        for line in _run(["lpstat", "-v"]).stdout.decode("utf-8", "replace").splitlines():
-            m = re.match(r"^device for (\S+):\s*(\S+)", line)
-            if m:
-                out[m.group(1)] = m.group(2)
-    except Exception:
-        pass
-    return out
-
-
-def cups_printers():
-    if not cups_available():
-        return []
-    result, uris = {}, cups_device_uris()
-    try:
-        for line in _run(["lpstat", "-p"]).stdout.decode("utf-8", "replace").splitlines():
-            m = re.match(r"^printer\s+(\S+)\s+(.*)$", line)
-            if m:
-                rest = m.group(2).lower()
-                result[m.group(1)] = "Disabled" if "disabled" in rest else ("Printing" if "printing" in rest else "Available")
-        for name in _run(["lpstat", "-e"]).stdout.decode("utf-8", "replace").split():
-            result.setdefault(name, "Available")
-    except Exception as e:
-        log.warning("CUPS-Abfrage fehlgeschlagen: %s", e)
-    text = {"Available": "Bereit", "Disabled": "Deaktiviert", "Printing": "Druckt"}
-    return [{"name": n, "type": "system", "status": s, "status_text": text[s], "uri": uris.get(n, "")}
-            for n, s in sorted(result.items())]
-
-
-def cups_default():
-    if not cups_available():
-        return ""
-    try:
-        m = re.search(r"destination:\s*(\S+)", _run(["lpstat", "-d"]).stdout.decode("utf-8", "replace"))
-        return m.group(1) if m else ""
-    except Exception:
-        return ""
+#@plattform systemdrucker.py
 
 
 def raw_printers(cfg, check=True, zebra=False):
@@ -199,39 +155,4 @@ def get_raw(cfg, name):
 
 
 
-CUPSD_CONF = "/etc/cups/cupsd.conf"
-
-
-def cups_keeps_files(path=None):
-    """2.1.0: Bewahrt CUPS gedruckte Dokumente auf? (Standard: 1 Tag in /var/spool/cups) True/False, None = unbekannt."""
-    try:
-        with open(path or CUPSD_CONF, encoding="utf-8", errors="replace") as f:
-            text = f.read()
-    except OSError:
-        return None
-    m = None
-    for m in re.finditer(r"(?im)^\s*PreserveJobFiles\s+(\S+)", text):
-        pass
-    return not (m and m.group(1).lower() in ("no", "off", "false", "0"))
-
-
-def cups_stop_keeping_files(path=None):
-    """PreserveJobFiles No setzen (Verlauf ohne Inhalte bleibt). True = geändert."""
-    path = path or CUPSD_CONF
-    if cups_keeps_files(path) is not True:
-        return False
-    with open(path, encoding="utf-8", errors="replace") as f:
-        text = f.read()
-    text = re.sub(r"(?im)^\s*PreserveJobFiles\s+\S+.*$\n?", "", text)
-    text = text.rstrip("\n") + "\n# LinPrint 2.1.0: gedruckte Dokumente nicht aufbewahren (Patientendaten)\nPreserveJobFiles No\n"
-    tmp = path + ".linprint"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    try:
-        st = os.stat(path)
-        os.chmod(tmp, st.st_mode & 0o777)
-        os.chown(tmp, st.st_uid, st.st_gid)
-    except OSError:
-        pass
-    os.replace(tmp, path)
-    return True
+#@plattform cups_dateien.py

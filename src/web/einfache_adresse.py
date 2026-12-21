@@ -313,7 +313,7 @@ def serve(cfg, debug=False):
     threading.Thread(target=llmnr_serve, args=(cfg, stop), name="llmnr", daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    signal.signal(signal.SIGHUP, lambda *_: (cfg.reload_if_changed(), easy_apply(cfg)))
+#@plattform signale.py
 
     check_host = bind if bind not in ("::", "0.0.0.0", "") else "127.0.0.1"
     check_port = plan[0][2]

@@ -518,8 +518,7 @@ def add_raw_printer(cfg, name, conn="network", ip="", port="9100", device="", la
     if language not in ("zpl", "passthrough"):
         raise ValueError("Sprache muss zpl oder passthrough sein")
     if conn == "usb":
-        if not re.match(r"^/dev/usb/lp\d+$", device or ""):
-            raise ValueError("USB-Gerät muss /dev/usb/lpN sein")
+#@plattform usb_geraet.py
         if not usb_id:
             try:
                 info = usb_device_id(device)
