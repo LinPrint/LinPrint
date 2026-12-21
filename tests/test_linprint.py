@@ -1,3 +1,4 @@
+import re
 import struct
 import subprocess
 """Unit-Tests für LinPrint (ohne Hardware):  python3 -m unittest discover -s tests"""
@@ -1873,6 +1874,18 @@ class V210RollTests(unittest.TestCase):
         lp.set_printer_label(self.cfg, "Z", fit="fixed", fix="55,31,3,3", roll="57x32")
         lp.media_check(self.p(), {"width": 448, "length": 352})                      # nächstes Mal: ohne Klick
         self.assertEqual(self.p()["fix_mm"], "55,42,3,3")
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert fehlt")
+    def test_left_margin_max_3mm(self):
+        svg = (b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60">'
+               b'<rect x="10" y="10" width="20" height="20"/></svg>')                  # schmaler Inhalt
+        z = lp.svg_fixed_zpl(dict(self.p(), ip=""), svg)
+        m = re.search(rb"\^GFA,\d+,\d+,(\d+),", z)
+        bpr = int(m.group(1))
+        data = z[m.end():z.index(b"^FS", m.end())].decode()
+        rows = [data[i:i + bpr * 2] for i in range(0, len(data), bpr * 2)]
+        first = min(r.find(next(c for c in r if c != "0")) // 2 * 8 for r in rows if r.strip("0"))
+        self.assertLessEqual(first, round(3 * 203 / 25.4) + 8)                       # Inhalt beginnt spätestens bei 3 mm
 
     def test_bad_roll_rejected(self):
         with self.assertRaises(lp.PrintError):

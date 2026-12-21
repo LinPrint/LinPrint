@@ -209,14 +209,16 @@ def svg_fixed_zpl(p, svg, copies=1):
     if not first:
         return None
     bw, bh, bits = first          # tatsächlicher Inhalt (schwarze Punkte) ohne den Rand des Portals
-    bpr, ex, ey = (bw + 7) // 8, 0, 0
+    bpr, ex, ey, sx = (bw + 7) // 8, 0, 0, bw
     for y in range(bh):
         row = bits[y * bpr:(y + 1) * bpr]
         if any(row):
             ey = y + 1
             last = max(i for i, v in enumerate(row) if v)
             ex = max(ex, last * 8 + 8 - (row[last] & -row[last]).bit_length() + 1)
-    ex, ey = max(ex, 1), max(ey, 1)
+            first = next(i for i, v in enumerate(row) if v)
+            sx = min(sx, first * 8 + 8 - row[first].bit_length())   # 2.1.0: erster schwarzer Punkt links
+    ex, ey, sx = max(ex, 1), max(ey, 1), min(sx, max(ex, 1) - 1)
     # Ragt der tatsächliche Inhalt über das im Zebra gemessene Etikett hinaus (kleinere Rolle eingelegt)?
     if g and (L0 + min(W, ex) > g["width"] + d(0.5) or T0 + min(H, ey) > g["length"] + d(0.5)):
         adapt = True
@@ -231,15 +233,18 @@ def svg_fixed_zpl(p, svg, copies=1):
             k = max(1, int(info["module"] * s + 1e-6))
         s = k / info["module"]
     if adapt:   # Inhalt auf dem kleineren Etikett mittig
-        L0 += max(0.0, (W - ex * s / s0) / 2)
+        k = s / s0   # 2.1.0: sichtbarer Inhalt links höchstens 3 mm vom Rand – alles bleibt drauf
+        L0 = min(d(3), L0 + max(0.0, (W - (ex - sx) * k) / 2)) - sx * k
         T0 += max(0.0, (H - ey * s / s0) / 2)
         W, H = W + 2 * m - L0, H + 2 * m - T0
     elif _cfg_bool("label", "center"):   # 2.1.0: Portal-Etikett auf der eingelegten Rolle mittig
         roll = printer_roll(p)
         if roll:
             RW, RH = d(roll["w"]), d(roll["h"])
-            cw2, ch2 = ex * s / s0, ey * s / s0
-            L0, T0 = max(m, (RW - cw2) / 2), max(m, (RH - ch2) / 2)
+            k = s / s0
+            cw2, ch2 = ex * k, ey * k
+            # mittig nach dem sichtbaren Inhalt, links aber höchstens 3 mm Abstand
+            L0, T0 = min(d(3), max(m, (RW - (ex - sx) * k) / 2)) - sx * k, max(m, (RH - ch2) / 2)
             W, H = max(RW - L0, cw2), max(RH - T0, ch2)
     tx, ty = L0 - info["ox"] * s, T0 - info["oy"] * s
     if info["module"]:
