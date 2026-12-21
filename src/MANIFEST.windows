@@ -1,4 +1,6 @@
-# Reihenfolge der Teile von linprint.py – siehe tools/build.py
+# Reihenfolge der Teile der Windows-Datei – siehe tools/build.py
+# Gemeinsame Teile wie MANIFEST.linux; statt plattform/linux/ kommt plattform/windows/.
+# VORSCHAU: noch nicht lauffähig, wird nicht veröffentlicht (Windows ab 2.1.1).
 kopf.py
 core/hilfen.py
 core/konfiguration.py
@@ -21,14 +23,13 @@ core/pcs.py
 integrationen/rmm.py
 core/sicherheit.py
 core/ca.py
-plattform/linux/boot.py
+plattform/windows/platzhalter.py
 core/status.py
 web/ampel.py
 core/update.py
 core/uebersicht.py
 core/sicherung.py
 core/druckersuche.py
-plattform/linux/cups.py
 core/zertifikat.py
 core/diagnose.py
 web/http.py
@@ -44,11 +45,7 @@ cli/verwaltung.py
 cli/befehle.py
 core/praxis.py
 cli/ergaenzungen.py
-plattform/linux/cups_schalter.py
-plattform/linux/wartung.py
 cli/konsole.py
-plattform/linux/deb.py
-plattform/linux/netzwerk.py
 cli/netztools.py
 cli/berichte.py
 cli/zertifikat.py

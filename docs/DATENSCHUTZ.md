@@ -100,3 +100,12 @@ sondern nur Zustände, Zähler und Metadaten.
 - **Vollständig löschen:** `sudo apt purge linprint` bzw. `sudo linprint uninstall --purge` entfernt
   alle Daten vom Gerät. Bei einem Gerätewechsel vorher eine Sicherung erstellen, danach den Datenträger
   löschen.
+
+## Neu in 2.1.0
+
+- Druckinhalte werden für die Umwandlung (PDF/SVG/Bild → Zebra) nur im Arbeitsspeicher (`/dev/shm`) abgelegt und sofort gelöscht.
+- CUPS (Büro-/Dokumentdrucker) bewahrt gedruckte Dokumente standardmässig einen Tag auf. Die Diagnose warnt davor,
+  `sudo linprint repair` schaltet es ab (`PreserveJobFiles No`). Der CUPS-Auftragsname ist immer neutral.
+- „Nochmals drucken“: Inhalte werden pünktlich nach der eingestellten Zeit aus dem Arbeitsspeicher gelöscht.
+- Gelernte Rollenformate enthalten nur Masse (z. B. 57 × 44 mm), keine Inhalte.
+- Meldungen zum Befundportal nennen nur Feldnamen und Fehlertexte, nie Inhalte.

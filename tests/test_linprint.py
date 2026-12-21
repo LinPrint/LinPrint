@@ -1752,6 +1752,30 @@ class V210BuildTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+    def test_platforms_separated(self):
+        root = os.path.dirname(HERE)
+        if not os.path.isdir(os.path.join(root, "src")):
+            self.skipTest("kein src/")
+        sys.path.insert(0, os.path.join(root, "tools"))
+        import build
+        lin, win = build.parts("linux"), build.parts("windows")
+        self.assertFalse([p for p in lin if p.startswith("plattform/windows/")])
+        self.assertFalse([p for p in win if p.startswith("plattform/linux/")])
+        shared = [p for p in lin if not p.startswith("plattform/")]
+        self.assertEqual(shared, [p for p in win if not p.startswith("plattform/")])   # gemeinsamer Kern gleich
+        compile(build.build("windows"), "linprint-windows.py", "exec")
+
+    def test_compare_detects_unchanged(self):
+        root = os.path.dirname(HERE)
+        if not os.path.isdir(os.path.join(root, "src")):
+            self.skipTest("kein src/")
+        sys.path.insert(0, os.path.join(root, "tools"))
+        import build
+        same, msg = build.compare(build.build("linux"), "HEAD")
+        if same is None:
+            self.skipTest(msg)
+        self.assertIn("Linux", msg)
+
 class V210RenderTests(unittest.TestCase):
     """2.1.0: austauschbarer SVG-Renderer, JPG/GIF drucken."""
 

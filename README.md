@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.0.11.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.0.11.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.0.11.pdf)** · **[Release-Notizen 2.0.11](docs/RELEASE_NOTES_2.0.11.md)**
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.1.0.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.1.0.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.1.0.pdf)** · **[Release-Notizen 2.1.0](docs/RELEASE_NOTES_2.1.0.md)**
 
 🔒 [Datenschutz](docs/DATENSCHUTZ.md) · ⚖️ [Rechtliche Hinweise](docs/RECHTLICHES.md)
 
@@ -95,6 +95,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 <summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
+- [Neu in 2.1.0 (Vorabversion)](#neu-in-210-vorabversion)
 - [Neu in 2.0.11](#neu-in-2011)
 - [Neu in 2.0.10 – erste stabile Version](#neu-in-2010--erste-stabile-version)
 - [Vorschau: LinPrint für Windows](#vorschau-linprint-für-windows)
@@ -124,6 +125,17 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 </details>
 
 ---
+
+## Neu in 2.1.0 (Vorabversion)
+
+Vorabversion im Test-Kanal – Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.0.md).
+
+- **Neue Rolle selbst erkannt:** Rollenkatalog für ZD410/ZD411 (Standard 57 × 32 mm, 800262-125). Passt die gemessene Länge zu genau einer Rolle, übernimmt LinPrint das Format **ohne Klick**; unbekannte Rollen lernt es nach dem ersten „Übernehmen“
+- **Etikett mittig** auf der Rolle, links höchstens 3 mm Abstand
+- **JPG und GIF** drucken · SVG-Renderer austauschbar (Vorbereitung Windows)
+- **Datenschutz:** Umwandlung nur im Arbeitsspeicher, CUPS bewahrt keine Dokumente mehr auf, neutraler Auftragsname
+- **Warnung**, wenn Aufträge vom Befundportal mehrmals fehlschlagen oder in neuer Form ankommen
+- Code aufgeteilt in `src/` – Linux und Windows getrennt, ausgeliefert wird weiterhin eine Datei
 
 ## Neu in 2.0.11
 

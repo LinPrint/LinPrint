@@ -4,6 +4,11 @@
 
 # Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
 WHATS_NEW = {
+    "2.1.0": [
+        "Neue Rolle selbst erkannt: Rollen für ZD410/ZD411 (Standard 57 × 32 mm) werden ohne Klick übernommen, unbekannte gelernt",
+        "Etikett mittig auf der Rolle, links höchstens 3 mm Abstand · Bilder auch als JPG und GIF drucken",
+        "Datenschutz: Druckinhalte werden nur im Arbeitsspeicher umgewandelt, CUPS bewahrt keine Dokumente mehr auf · Warnung, wenn das Befundportal Fehler oder eine neue Form schickt",
+    ],
     "2.0.11": [
         "Neue Rolle erkannt: Vorschlag „Format übernehmen“ mit einem Klick (Glocke, Drucker, vereinfachte Ansicht)",
         "Bis dahin passt LinPrint jeden Auftrag selbst an die eingelegte Rolle an – auch PDF",

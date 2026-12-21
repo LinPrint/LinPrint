@@ -12,12 +12,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 2.1.0: Tags für den Vergleich mit dem letzten Release
       - name: Version prüfen
         run: |
           V=$(grep -m1 '^VERSION = ' linprint.py | cut -d'"' -f2)
           [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME passt nicht zu VERSION $V in linprint.py"; exit 1; }
       - name: Tests
         run: python3 tools/build.py --check && python3 -m unittest discover -s tests -v
+      - name: Linux-Datei mit letztem Release vergleichen
+        run: python3 tools/build.py --compare | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prüfsumme
         run: sha256sum linprint.py > linprint.py.sha256
       - name: Debian-Paket bauen

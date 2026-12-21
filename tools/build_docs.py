@@ -120,8 +120,8 @@ def praxis():
     h.append('<h2>4. Wenn ein Drucker nicht druckt</h2>'
              + table(["LinPrint zeigt", "Lösung"], [
                  ["Papier/Etiketten leer", "Klappe öffnen, neue Etikettenrolle einlegen (Etiketten zeigen nach oben, unter den Führungen durch), Klappe fest schliessen. "
-                  "LinPrint druckt danach von selbst weiter – kein „Fortsetzen“ nötig. Ist die neue Rolle kleiner oder grösser, passt LinPrint die Etiketten automatisch an "
-                  "und zeigt oben den Vorschlag „Übernehmen“ – ein Klick, fertig. "
+                  "LinPrint druckt danach von selbst weiter – kein „Fortsetzen“ nötig. Ist die neue Rolle kleiner oder grösser, erkennt LinPrint sie meist selbst und stellt das Format um "
+                  "(Meldung in der Glocke). Sonst erscheint oben „Übernehmen“ – ein Klick, fertig. "
                   "Sind die Etiketten trotzdem versetzt: „Kalibrieren“."],
                  ["Klappe offen", "Klappe des Druckers fest schliessen, bis sie einrastet."],
                  ["Farbband leer", "Neues Farbband einlegen (nur bei Druckern mit Farbband)."],
@@ -296,12 +296,18 @@ def it():
         ["Weboberfläche aus und keine Shell", "leere Datei linprint-web-an auf die Boot-Partition, neu starten"],
         ["Update lief nicht", c("linprint update --history") + " – automatisch zurückgerollt? Glocke beachten"],
         ["Uhrzeit falsch", c("timedatectl") + ", " + c("sudo timedatectl set-ntp true")]]))
-    h.append('<h2>13. Datenschutz</h2><p>Druckinhalte werden nie gespeichert; Metadaten (Zeit, Drucker, PC) im Audit-Log 365 Tage. '
+    h.append('<h2>13. Datenschutz</h2><p>Druckinhalte werden nie gespeichert und nur im Arbeitsspeicher umgewandelt (ab 2.1.0); Metadaten (Zeit, Drucker, PC) im Audit-Log 365 Tage. '
              'Nach aussen nur Update-Prüfung bei GitHub und – wenn eingerichtet – E-Mail/Webhook, Tickets und RMM-Meldungen ohne Inhalte. '
              'Diagnose-Export, Tickets und „Infos kopieren“ enthalten nie Druckinhalte. Greift der IT-Dienstleister per Fernwartung oder RMM '
              'auf das Gerät zu, ist er Auftragsbearbeiter der Praxis (Vertrag zur Auftragsbearbeitung, Berufsgeheimnis Art. 321 StGB). '
              'Details: <code>docs/DATENSCHUTZ.md</code>.</p>')
-    h.append('<h2 class="pb">14. Neu in 2.0.10 und 2.0.11</h2>' + table(["Thema", "Was LinPrint macht"], [
+    h.append('<h2 class="pb">14. Neu in 2.0.10 bis 2.1.0</h2>' + table(["Thema", "Was LinPrint macht"], [
+        ["Rollenkatalog (2.1.0)", "ZD410/ZD411: Standard 57 × 32 mm (800262-125, Format 55,31,3,3), dazu 57 × 25/19/38/51 und schmalere Rollen. "
+         "Passt die gemessene Länge zu genau einer Rolle, wird das Format ohne Klick übernommen (Info in der Glocke); bei gleicher Länge gewinnt die bisherige Breite. "
+         "Unbekannte Rollen werden nach „Übernehmen“ gelernt. Schalter: " + c("printers.roll_catalog") + ", " + c("label.center") + " (mittig, links max. 3 mm)."],
+        ["Datenschutz (2.1.0)", "Umwandlung nur im Arbeitsspeicher, CUPS-Auftragsname neutral, " + c("sudo linprint repair") + " setzt " + c("PreserveJobFiles No") +
+         ". Glocke warnt bei 3 Portal-Fehlern in Folge und bei neuen Feldern (nur Feldnamen)."],
+        ["Bilder und Renderer (2.1.0)", "JPG und GIF drucken; " + c("label.svg_renderer") + " = auto, rsvg, resvg oder cairosvg."],
         ["Rollenwechsel (Plug &amp; Play)", "Klappe auf → neue Rolle → Klappe zu: LinPrint erkennt das, setzt einen dadurch pausierten Zebra selbst fort und liest das Etikettenformat neu. "
          "Ein von Hand pausierter Drucker bleibt pausiert. Schalter: " + c("printers.auto_resume")],
         ["Kleinere Etiketten", "Ist die eingelegte Rolle kleiner als das feste Format, wird der Inhalt verkleinert und mittig gesetzt; Hinweis im Log. Schalter: " + c("printers.auto_media")],

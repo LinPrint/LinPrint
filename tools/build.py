@@ -1,28 +1,40 @@
 #!/usr/bin/env python3
-"""LinPrint aus den Quelldateien in src/ zu einer einzigen linprint.py zusammensetzen (ab 2.1.0).
+"""LinPrint aus den Quelldateien in src/ zu einer einzigen Datei zusammensetzen (ab 2.1.0).
 
 Warum eine Datei? Update über GitHub, Rollback, .deb und die Verteilung per RMM holen genau eine Datei
 (linprint.py + SHA256). So bleibt das für alle bestehenden Installationen gleich – entwickelt wird aber
 in übersichtlichen Teilen.
 
-    python3 tools/build.py            linprint.py neu schreiben
-    python3 tools/build.py --check    nur prüfen, ob linprint.py zu src/ passt (Tests, Release)
-    python3 tools/build.py --out X    an einen anderen Ort schreiben
+    python3 tools/build.py                       linprint.py (Linux) neu schreiben
+    python3 tools/build.py --check               nur prüfen, ob linprint.py zu src/ passt (Tests, Release)
+    python3 tools/build.py --compare             Linux-Datei mit dem letzten Release vergleichen (SHA-256)
+    python3 tools/build.py --platform windows    Windows-Datei nach dist/ bauen (Vorschau, ab 2.1.1)
+    python3 tools/build.py --out X               an einen anderen Ort schreiben
 
 Aufbau:
-    src/MANIFEST      Reihenfolge der Teile (eine Datei pro Zeile, # = Kommentar)
-    src/**.py         Python-Teile. Sie sind keine eigenständigen Module: sie werden der Reihe nach
-                      aneinandergehängt und teilen sich einen Namensraum (wie bisher in einer Datei).
-    #@include PFAD    eine Zeile genau so wird durch den Inhalt von src/PFAD ersetzt – z. B. die
-                      Weboberfläche (web/ui/app.html, .css, .js) oder der Boot-Helfer.
+    src/MANIFEST.linux    Reihenfolge der Teile für Linux (eine Datei pro Zeile, # = Kommentar)
+    src/MANIFEST.windows  dieselben gemeinsamen Teile, statt plattform/linux/ aber plattform/windows/
+    src/**.py             Python-Teile. Sie sind keine eigenständigen Module: sie werden der Reihe nach
+                          aneinandergehängt und teilen sich einen Namensraum (wie bisher in einer Datei).
+    #@include PFAD        eine Zeile genau so wird durch den Inhalt von src/PFAD ersetzt – z. B. die
+                          Weboberfläche (web/ui/app.html, .css, .js) oder der Boot-Helfer.
+
+Trennung Linux / Windows: Was nur in plattform/windows/ geändert wird, kann die Linux-Datei nicht verändern.
+--compare zeigt das mit der Prüfsumme: „Linux unverändert“ = Raspberry Pis brauchen kein Update.
 """
 import argparse
+import hashlib
 import os
+import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 INCLUDE = "#@include "
+PLATFORMS = ("linux", "windows")
+DEFAULT_OUT = {"linux": os.path.join(ROOT, "linprint.py"),
+               "windows": os.path.join(ROOT, "dist", "linprint-windows.py")}
 
 
 def read(rel):
@@ -30,12 +42,16 @@ def read(rel):
         return f.read()
 
 
-def parts():
+def parts(platform="linux"):
     out = []
-    for line in read("MANIFEST").splitlines():
+    for line in read(f"MANIFEST.{platform}").splitlines():
         line = line.strip()
         if line and not line.startswith("#"):
             out.append(line)
+    other = [p for p in PLATFORMS if p != platform]
+    wrong = [p for p in out if any(p.startswith(f"plattform/{o}/") for o in other)]
+    if wrong:   # Schutz: nie Code der anderen Plattform hineinbauen
+        raise SystemExit(f"MANIFEST.{platform} enthält Teile einer anderen Plattform: {', '.join(wrong)}")
     return out
 
 
@@ -52,30 +68,76 @@ def expand(text, seen=()):
     return "".join(res)
 
 
-def build():
-    return "".join(expand(read(p), (p,)) for p in parts())
+def build(platform="linux"):
+    return "".join(expand(read(p), (p,)) for p in parts(platform))
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def last_release(skip=None):
+    """Letzter Release-Tag (vX.Y.Z) im Repository ohne `skip` (die gerade gebaute Version) – None, wenn keiner da ist."""
+    try:
+        tags = subprocess.run(["git", "-C", ROOT, "tag", "--list", "v*", "--sort=-v:refname"],
+                              capture_output=True, text=True, check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    tags = [t for t in tags if t != skip]
+    return tags[0] if tags else None
+
+
+def compare(text, ref=None):
+    """Linux-Datei mit linprint.py aus einem Release vergleichen. Gibt (unverändert?, Text) zurück."""
+    m = re.search(r'^VERSION = "([^"]+)"', text, re.M)
+    ref = ref or last_release(skip=f"v{m.group(1)}" if m else None)
+    if not ref:
+        return None, "Kein Release-Tag gefunden – Vergleich nicht möglich"
+    try:
+        old = subprocess.run(["git", "-C", ROOT, "show", f"{ref}:linprint.py"], capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None, f"linprint.py aus {ref} nicht lesbar"
+    new_sha, old_sha = sha(text), hashlib.sha256(old).hexdigest()
+    if new_sha == old_sha:
+        return True, f"Linux unverändert seit {ref} (SHA-256 {new_sha[:16]}…) – Raspberry Pis brauchen kein Update"
+    return False, f"Linux geändert seit {ref}: {old_sha[:16]}… → {new_sha[:16]}…"
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--platform", choices=PLATFORMS, default="linux")
     ap.add_argument("--check", action="store_true", help="nur prüfen, nichts schreiben")
-    ap.add_argument("--out", default=os.path.join(ROOT, "linprint.py"))
+    ap.add_argument("--compare", nargs="?", const="", metavar="TAG",
+                    help="Linux-Datei mit einem Release vergleichen (ohne TAG: letztes Release)")
+    ap.add_argument("--out")
     a = ap.parse_args()
-    text = build()
+    out = a.out or DEFAULT_OUT[a.platform]
+    text = build(a.platform)
+    n = len(parts(a.platform))
+    if a.compare is not None:
+        if a.platform != "linux":
+            print("--compare gilt nur für die Linux-Datei", file=sys.stderr)
+            return 2
+        same, msg = compare(text, a.compare or None)
+        print(msg)
+        return 0
     if a.check:
         try:
-            with open(a.out, encoding="utf-8", newline="") as f:
+            with open(out, encoding="utf-8", newline="") as f:
                 cur = f.read()
         except OSError:
             cur = None
         if cur != text:
-            print(f"linprint.py passt nicht zu src/ – bitte 'python3 tools/build.py' ausführen", file=sys.stderr)
+            print(f"{os.path.basename(out)} passt nicht zu src/ – bitte 'python3 tools/build.py"
+                  f"{' --platform ' + a.platform if a.platform != 'linux' else ''}' ausführen", file=sys.stderr)
             return 1
-        print(f"linprint.py ist aktuell ({len(parts())} Teile, {text.count(chr(10))} Zeilen)")
+        print(f"{os.path.basename(out)} ist aktuell ({n} Teile, {text.count(chr(10))} Zeilen)")
         return 0
-    with open(a.out, "w", encoding="utf-8", newline="") as f:
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(text)
-    print(f"{a.out} geschrieben ({len(parts())} Teile, {text.count(chr(10))} Zeilen)")
+    note = " – VORSCHAU, noch nicht lauffähig" if a.platform == "windows" else ""
+    print(f"{out} geschrieben ({n} Teile, {text.count(chr(10))} Zeilen){note}")
     return 0
 
 

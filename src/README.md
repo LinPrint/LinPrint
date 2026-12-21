@@ -5,8 +5,10 @@ Der Code von LinPrint liegt hier aufgeteilt nach Themen. Ausgeliefert wird weite
 gleich bleiben.
 
 ```bash
-python3 tools/build.py          # linprint.py aus src/ neu bauen
-python3 tools/build.py --check  # prüfen, ob linprint.py zu src/ passt (läuft auch in den Tests)
+python3 tools/build.py                     # linprint.py (Linux) aus src/ neu bauen
+python3 tools/build.py --check             # prüfen, ob linprint.py zu src/ passt (läuft auch in den Tests)
+python3 tools/build.py --compare           # Linux-Datei mit dem letzten Release vergleichen (SHA-256)
+python3 tools/build.py --platform windows  # Windows-Datei nach dist/ (Vorschau, ab 2.1.1)
 ```
 
 **Wichtig:** Änderungen immer hier in `src/` machen und danach `tools/build.py` ausführen – nie direkt in
@@ -24,12 +26,25 @@ python3 tools/build.py --check  # prüfen, ob linprint.py zu src/ passt (läuft 
 | `web/ui/` | Weboberfläche als echte Dateien: `app.html`, `app.css`, `app.js` |
 | `cli/` | Shell-Befehle (`linprint …`) und Support-Konsole |
 | `plattform/linux/` | alles Linux-Spezifische: Boot-Helfer, CUPS, Wartung, Netzwerk, Debian-Paket |
+| `plattform/windows/` | Windows-Teil (ab 2.1.1: Dienst, Windows-Drucker, Installer) – jetzt noch Platzhalter |
 | `integrationen/` | NinjaOne, Action1, Checkmk, Uptime Kuma |
 
-Die Reihenfolge steht in `MANIFEST`. Die Teile sind keine eigenständigen Python-Module: sie werden der Reihe nach
-aneinandergehängt und teilen sich einen Namensraum – genau wie vorher in einer Datei. Eine Zeile
-`#@include PFAD` wird beim Bauen durch den Inhalt der Datei ersetzt (so stecken HTML, CSS und JavaScript
-der Weboberfläche weiterhin in `linprint.py`).
+Die Reihenfolge steht in `MANIFEST.linux` bzw. `MANIFEST.windows`. Die Teile sind keine eigenständigen
+Python-Module: sie werden der Reihe nach aneinandergehängt und teilen sich einen Namensraum – genau wie vorher
+in einer Datei. Eine Zeile `#@include PFAD` wird beim Bauen durch den Inhalt der Datei ersetzt (so stecken HTML,
+CSS und JavaScript der Weboberfläche weiterhin in `linprint.py`).
 
-`plattform/windows/` kommt mit der Windows-Version dazu: dann baut `tools/build.py` je eine Datei für Linux
-und Windows aus denselben gemeinsamen Teilen.
+## Linux und Windows getrennt halten
+
+| Fehler liegt in … | Korrektur in … | Wirkung |
+|---|---|---|
+| nur Windows (Dienst, Windows-Drucker, Installer) | `plattform/windows/` | Linux-Datei bleibt Byte für Byte gleich |
+| nur Linux (systemd, CUPS, .deb) | `plattform/linux/` | Windows-Datei bleibt gleich |
+| gemeinsamer Kern (Drucken, Rollen, Weboberfläche …) | `core/`, `render/`, `zebra/`, `web/` | gilt für beide – gewollt, der Fehler steckt in beiden |
+
+- `tools/build.py` baut nie Teile der anderen Plattform hinein (Schutz im Code, Test prüft es).
+- `tools/build.py --compare` zeigt mit der Prüfsumme, ob sich die Linux-Datei seit dem letzten Release geändert hat.
+  Der Release-Workflow schreibt das in die Zusammenfassung. „Linux unverändert“ = Raspberry Pis brauchen kein Update.
+- Im Zweifel gilt ein Windows-Fehler zuerst als Windows-Fehler; den Kern nur ändern, wenn er auch unter Linux
+  nachweisbar ist.
+- Release Notes: bei jedem Punkt Linux, Windows oder beide angeben.
