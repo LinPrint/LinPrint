@@ -323,14 +323,14 @@ def serve(cfg, debug=False):
     threading.Thread(target=QUEUE.run, args=(cfg, stop), name="queue", daemon=True).start()
 
     def background():
-        """Druckerstatus (30 s), Statistik speichern (60 s), Zebra-Zähler (30 Min.), Updates (12 Std.)."""
+        """Druckerstatus (30 s, mit Zebra-Rollenerkennung 5 s), Statistik speichern (60 s), Zebra-Zähler (30 Min.), Updates (12 Std.)."""
         last = {"status": 0, "flush": 0, "odo": 0, "update": time.time() - 12 * 3600 + 120}
         SERVICE_START[0] = time.time()
         REACH.load(cfg)
         while not stop.wait(5):
             now = time.time()
             try:
-                if now - last["status"] >= (5 if status_problem() else 30):
+                if now - last["status"] >= (5 if status_problem() or roll_watch(cfg) else 30):   # 2.1.1: Klappe sicher bemerken
                     _refresh_status(cfg)
                     last["status"] = now
                     REACH.printers(STATUS_CACHE["printers"])

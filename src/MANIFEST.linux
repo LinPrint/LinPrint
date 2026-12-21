@@ -21,7 +21,7 @@ core/pcs.py
 integrationen/rmm.py
 core/sicherheit.py
 core/ca.py
-plattform/linux/boot.py
+core/alarme.py
 core/status.py
 web/ampel.py
 core/update.py
@@ -45,7 +45,7 @@ cli/befehle.py
 core/praxis.py
 cli/ergaenzungen.py
 plattform/linux/cups_schalter.py
-plattform/linux/wartung.py
+cli/wartung.py
 cli/konsole.py
 plattform/linux/deb.py
 plattform/linux/netzwerk.py

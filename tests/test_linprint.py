@@ -2293,3 +2293,94 @@ class V208Tests(Base):
         sh = lp.maint_script_text()
         self.assertIn("check_space", sh); self.assertIn("500", sh); self.assertIn("Kein Update, kein Neustart", sh)
         self.assertLess(sh.index("check_space"), sh.index("$APT update"))
+
+
+class V211Tests(unittest.TestCase):
+    """2.1.1: Rollenwechsel sicher erkennen (Punkt 8), Linux/Windows über #@plattform getrennt (Punkte 1/2)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cfg = lp.Config(self.tmp)
+        self.cfg.save_manual_printers([{"name": "Z", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "zpl"}])
+        lp._LAST_PROBLEM.clear()
+        lp.ROLL_BUSY.clear()
+
+    def tearDown(self):
+        lp.ROLL_BUSY.clear()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_roll_watch_polls_fast_with_zebra(self):
+        self.assertTrue(lp.roll_watch(self.cfg))
+        self.cfg.set("printers", "roll_catalog", "false")
+        self.cfg.set("printers", "calibrate_on_roll", "false")
+        self.assertFalse(lp.roll_watch(self.cfg))
+        self.cfg.set("printers", "roll_catalog", "true")
+        self.cfg.save_manual_printers([{"name": "P", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "passthrough"}])
+        self.assertFalse(lp.roll_watch(self.cfg))        # kein Zebra → wie bisher 30 s
+
+    def test_job_waits_while_roll_is_measured(self):
+        old = lp.ROLL_WAIT
+        lp.ROLL_WAIT = 0.3
+        try:
+            lp.ROLL_BUSY["Z"] = threading.Event()
+            t = time.time(); lp.roll_wait("Z")
+            self.assertGreaterEqual(time.time() - t, 0.25)  # wartet (höchstens ROLL_WAIT)
+            lp.ROLL_BUSY["Z"].set()
+            t = time.time(); lp.roll_wait("Z"); lp.roll_wait("unbekannt")
+            self.assertLess(time.time() - t, 0.1)            # gemessen → sofort weiter
+        finally:
+            lp.ROLL_WAIT = old
+
+    def test_head_open_close_calibrates_and_measures(self):
+        calls, geoms = [], []
+        orig = (lp.zebra_action, lp.label_geometry, lp.time.sleep)
+        lp.zebra_action = lambda p, a: calls.append(a)
+        lp.label_geometry = lambda p, max_age=600: geoms.append(max_age) or {"width": 448, "length": 400}
+        lp.time.sleep = lambda s: None
+        lp._HEAD_CLOSE["Z"] = "feed"                       # Zebra misst beim Schliessen nicht selbst
+        try:
+            lp.roll_change_check(self.cfg, [{"name": "Z", "status": "Warning", "status_text": "Druckkopf offen"}])
+            lp.roll_change_check(self.cfg, [{"name": "Z", "status": "Available", "status_text": "Bereit"}])
+            self.assertIn("Z", lp.ROLL_BUSY)
+            self.assertTrue(lp.ROLL_BUSY["Z"].wait(3))       # nach dem Messen wieder frei
+            self.assertEqual(calls, ["calibrate"])
+            self.assertEqual(geoms, [0, 0])                  # frisch gemessen (zweimal, grosse Etiketten)
+        finally:
+            lp.zebra_action, lp.label_geometry, lp.time.sleep = orig
+            lp._HEAD_CLOSE.pop("Z", None)
+
+    def test_measure_error_releases_jobs(self):
+        orig = (lp.label_geometry, lp.time.sleep)
+        lp.time.sleep = lambda s: None
+
+        def boom(p, max_age=600):
+            raise lp.PrintError("nicht erreichbar")
+        lp.label_geometry = boom
+        self.cfg.set("printers", "calibrate_on_roll", "false")
+        try:
+            lp.ROLL_BUSY["Z"] = threading.Event()
+            lp.after_roll(self.cfg, self.cfg.manual_printers()[0])
+            self.assertTrue(lp.ROLL_BUSY["Z"].is_set())      # Fehler → Aufträge nicht blockiert
+        finally:
+            lp.label_geometry, lp.time.sleep = orig
+
+    def test_platform_parts(self):
+        spec_b = importlib.util.spec_from_file_location("lpbuild", os.path.join(HERE, "..", "tools", "build.py"))
+        b = importlib.util.module_from_spec(spec_b); spec_b.loader.exec_module(b)
+        lin, win = b.build("linux"), b.build("windows")
+        self.assertEqual(lin, read(os.path.join(HERE, "..", "linprint.py")))
+        self.assertIn("/dev/usb/lp", lin); self.assertNotIn("winspool", lin)
+        self.assertIn("winspool.drv", win); self.assertNotIn('glob.glob("/dev/usb/lp*")', win)
+        self.assertNotIn("signal.SIGHUP", win)           # gibt es unter Windows nicht
+        self.assertIn('DEFAULT_ROOT = os.path.join(_PROGRAMDATA, "LinPrint")', win)
+        src = os.path.join(HERE, "..", "src")
+        for d, _, files in os.walk(src):
+            for n in files:
+                if not n.endswith(".py"):
+                    continue
+                for ln in read(os.path.join(d, n)).splitlines():
+                    if ln.startswith("#@plattform "):
+                        rel = ln.split(" ", 1)[1].strip()
+                        for plat in ("linux", "windows"):
+                            self.assertTrue(os.path.exists(os.path.join(src, "plattform", plat, rel)), f"{plat}/{rel} fehlt")
+        compile(win, "linprint-windows.py", "exec")

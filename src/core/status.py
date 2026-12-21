@@ -10,6 +10,25 @@ _STATUS_REFRESH = threading.Lock()
 
 _ROLL_PROBLEMS = ("Druckkopf offen", "Papier leer")
 _LAST_PROBLEM = {}   # Drucker → letzter Störungstext (für den Rollenwechsel)
+ROLL_BUSY = {}       # 2.1.1: Drucker → Event; nicht gesetzt = Rolle wird gerade gemessen, Aufträge warten
+ROLL_WAIT = 25       # Sekunden, die ein Auftrag höchstens auf das Messen wartet
+
+
+def roll_watch(cfg):
+    """2.1.1: Zebra mit Rollen-Erkennung eingerichtet? Dann fragt der Hintergrund alle 5 s nach, damit das Öffnen
+    der Klappe (Rollenwechsel) sicher bemerkt wird – vorher alle 30 s, ein schneller Wechsel ging unter."""
+    if not (cfg.getbool("printers", "roll_catalog") or cfg.getbool("printers", "calibrate_on_roll")):
+        return False
+    return any((p.get("language") or "zpl") == "zpl" for p in cfg.manual_printers())
+
+
+def roll_wait(name):
+    """2.1.1: Läuft nach einem Rollenwechsel gerade Kalibrieren/Messen? Dann kurz warten – sonst ginge der
+    Auftrag noch mit dem alten (z. B. kleinen) Format an den Drucker."""
+    ev = ROLL_BUSY.get(name)
+    if ev is not None and not ev.is_set():
+        log.info("%s: Auftrag wartet, bis die neue Rolle gemessen ist", name)
+        ev.wait(ROLL_WAIT)
 
 
 def roll_change_check(cfg, printers):
@@ -34,6 +53,7 @@ def roll_change_check(cfg, printers):
                 log.info("%s: nach dem Rollenwechsel automatisch fortgesetzt", name)
             except (PrintError, OSError) as ex:
                 log.warning("%s: automatisches Fortsetzen fehlgeschlagen: %s", name, ex)
+        ROLL_BUSY[name] = threading.Event()   # 2.1.1: Aufträge warten, bis gemessen ist
         threading.Thread(target=after_roll, args=(cfg, raw[name]), daemon=True).start()
 
 
@@ -41,9 +61,11 @@ _HEAD_CLOSE = {}   # Drucker → ezpl.head_close_action (einmal gelesen)
 
 
 def after_roll(cfg, p):
-    """2.0.11: nach dem Rollenwechsel die Etikettenlänge messen lassen – misst der Zebra beim Schliessen der Klappe
-    nicht selbst (ezpl.head_close_action = feed/no motion), kalibriert LinPrint einmal (~JC, 1–3 Etiketten Vorschub).
-    Danach Format lesen → Vorschlag bzw. automatische Anpassung."""
+    """Nach dem Rollenwechsel (Klappe war offen) die Etikettenlänge messen und das Format prüfen.
+    2.1.1: immer messen, bevor wieder gedruckt wird – misst der Zebra beim Schliessen der Klappe nicht selbst
+    (ezpl.head_close_action = feed/no motion), kalibriert LinPrint (~JC, 1–3 Etiketten Vorschub). Ohne das meldet der
+    Zebra die Länge aus dem letzten Auftrag (^LL) – eine grössere Rolle nach einer kleinen fiel so nicht auf.
+    Danach Format lesen → automatisch übernehmen bzw. Vorschlag. Aufträge warten so lange (roll_wait)."""
     name = p["name"]
     try:
         if cfg.getbool("printers", "calibrate_on_roll"):
@@ -54,13 +76,24 @@ def after_roll(cfg, p):
             if _HEAD_CLOSE[name] not in ("calibrate", "length", "short cal", "short_cal"):
                 zebra_action(p, "calibrate")
                 log.info("%s: nach dem Rollenwechsel kalibriert (Klappe zu misst bei diesem Drucker nicht selbst)", name)
-                time.sleep(6)
             else:
-                time.sleep(2)
+                log.info("%s: Zebra misst die Rolle beim Schliessen der Klappe selbst (%s)", name, _HEAD_CLOSE[name])
+            time.sleep(6)
         _LABEL_GEOM.pop(name, None)
-        label_geometry(p, max_age=0)
+        geom = label_geometry(p, max_age=0)
+        if geom and cfg.getbool("printers", "calibrate_on_roll"):
+            time.sleep(2)              # grosse Etiketten: Kalibrieren kann länger dauern → zweite Messung zählt
+            _LABEL_GEOM.pop(name, None)
+            geom2 = label_geometry(p, max_age=0)
+            geom = geom2 or geom
+        if geom:
+            log.info("%s: Rolle gemessen – %g mm lang", name, _half(geom["length"] * 25.4 / int(p.get("dpi") or 203)))
     except (PrintError, OSError) as e:
         log.warning("%s: Format nach dem Rollenwechsel nicht lesbar: %s", name, e)
+    finally:
+        ev = ROLL_BUSY.get(name)
+        if ev is not None:
+            ev.set()
 
 
 def _refresh_status(cfg):

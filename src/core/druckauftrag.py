@@ -28,6 +28,7 @@ def count_unit(cfg, printer, kind):
 
 def _deliver(cfg, printer, data, kind, copies, title):
     """Auftrag an den Drucker senden. Gibt (Meldung, Anzahl Etiketten/Seiten) zurück."""
+    roll_wait(printer)   # 2.1.1: nach einem Rollenwechsel erst messen, dann mit dem neuen Format drucken
     manual = {p["name"]: p for p in cfg.manual_printers()}
     if printer in manual:
         p = manual[printer]
