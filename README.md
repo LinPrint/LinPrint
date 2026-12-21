@@ -95,7 +95,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 <summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
-- [Neu in 2.1.0 (Vorabversion)](#neu-in-210-vorabversion)
+- [Neu in 2.1.0](#neu-in-210-vorabversion)
 - [Neu in 2.0.11](#neu-in-2011)
 - [Neu in 2.0.10 – erste stabile Version](#neu-in-2010--erste-stabile-version)
 - [Vorschau: LinPrint für Windows](#vorschau-linprint-für-windows)
