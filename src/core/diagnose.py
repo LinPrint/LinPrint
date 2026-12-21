@@ -191,6 +191,10 @@ def doctor(cfg):
             for p in cups_printers():
                 if p["status"] == "Disabled":
                     add("warn", f"Büro-Drucker {p['name']}", "angehalten → sudo cupsenable " + p["name"])
+            keep = cups_keeps_files()   # 2.1.0: Dokumente (Befunde) nicht 1 Tag im CUPS-Spool liegen lassen
+            if keep is not None:
+                add("warn" if keep else "ok", "CUPS bewahrt Dokumente auf",
+                    "ja, bis 1 Tag → sudo linprint repair" if keep else "nein (PreserveJobFiles No)")
             grp = cups_admin_group()
             if grp and service_ids():
                 try:

@@ -82,6 +82,11 @@ class ReprintStore:
             it = self.items.get(jid)
             return dict(it) if it else None
 
+    def expire(self):
+        """2.1.0: abgelaufene Inhalte sofort aus dem Arbeitsspeicher – auch wenn niemand druckt oder die Seite offen hat."""
+        with self.lock:
+            self._trim()
+
     def ids(self):
         with self.lock:
             self._trim()

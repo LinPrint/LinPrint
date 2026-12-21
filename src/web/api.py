@@ -41,8 +41,10 @@ class ApiHandler(BaseHandler):
             jobs = portal_documents(self.cfg, payload, self.client_ip,
                                     str(payload.get("user") or self.headers.get("X-User") or "")[:60] if isinstance(payload, dict) else None)
             st = "queued" if any(j["status"] == "queued" for j in jobs) else jobs[-1]["status"]
+            portal_watch(True)
             return self.send_json({"success": True, "status": st, "jobs": jobs, "job": jobs[-1]})
         except (PrintError, ValueError, json.JSONDecodeError, binascii.Error) as e:
+            portal_watch(False, e)
             return self.send_json({"success": False, "status": "error", "error": str(e), "message": str(e)}, 400)
         except Exception as e:
             log.exception("Unerwarteter Fehler")
@@ -254,6 +256,36 @@ class ApiHandler(BaseHandler):
             self.send_json({"success": False, "status": "error", "error": str(e)}, 500)
 
 
+PORTAL_WATCH = {"fails": 0, "warned": False, "keys": set(), "last_error": ""}
+PORTAL_FAIL_LIMIT = 3
+
+
+def portal_watch(ok, error="", keys=()):   # ok: True/False = Auftrag gelungen/gescheitert, None = nur Felder
+    """2.1.0: Druckaufträge vom Portal beobachten. Mehrere Fehler in Folge oder neue, unbekannte Felder → Meldung in
+    der Glocke (und Benachrichtigung über die Glocke hinaus nicht). Gespeichert werden nur Feldnamen und Fehlertext."""
+    w = PORTAL_WATCH
+    new = sorted(set(keys) - w["keys"])
+    if new:
+        w["keys"] |= set(new)
+        log.warning("Befundportal schickt neue Felder: %s", ", ".join(new[:20]))
+        NOTICES.add("Befundportal schickt Aufträge in neuer Form",
+                    f"Neue Felder: {', '.join(new[:10])} – bitte einen Testdruck aus dem Portal prüfen", level="warn")
+    if ok is None:   # nur Felder geprüft
+        return
+    if ok:
+        if w["warned"]:
+            NOTICES.add("Befundportal druckt wieder", "Aufträge kommen wieder an")
+        w.update(fails=0, warned=False, last_error="")
+        return
+    w["fails"] += 1
+    w["last_error"] = str(error)[:200]
+    if w["fails"] >= PORTAL_FAIL_LIMIT and not w["warned"]:
+        w["warned"] = True
+        log.warning("Befundportal: %d Aufträge in Folge fehlgeschlagen (%s)", w["fails"], w["last_error"])
+        NOTICES.add("Druckaufträge vom Befundportal schlagen fehl",
+                    f"{w['fails']} in Folge – zuletzt: {w['last_error']}", link="log-card", level="bad")
+
+
 PORTAL_PRINT_FUNCS = {"print", "printdocuments", "printdocument", "printsticker", "printstickers", "printlabel", "printlabels"}
 PORTAL_DATA_KEYS = ("data", "content", "base64", "file", "image", "svg", "png", "pdf", "document")
 PORTAL_ZPL_KEYS = ("zpl", "ZPL", "rawZpl", "zplData", "raw")
@@ -308,6 +340,7 @@ def portal_documents(cfg, payload, client_ip=None, client_user=None):
     unknown = sorted({k for d in docs if isinstance(d, dict) for k in d} - PORTAL_KNOWN)
     if unknown:   # nie ein Fehler – nur für den Mitschnitt/Log (Feldnamen, nie Inhalte)
         log.debug("Portal: unbekannte Felder ignoriert: %s", ", ".join(unknown[:20]))
+        portal_watch(None, keys=[str(k)[:40] for k in unknown[:20]])   # 2.1.0: neue Form melden (nur Feldnamen)
     printer = payload.get("printer") or payload.get("printerName") or None
     image = cfg.getbool("printers", "portal_image")
     jobs = []

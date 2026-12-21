@@ -63,7 +63,7 @@ def png_to_svg(png):
 
 
 def svg_to_pdf(svg_bytes):
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="linprint-", dir=content_tmpdir()) as tmp:
         src, dst = os.path.join(tmp, "in.svg"), os.path.join(tmp, "out.pdf")
         with open(src, "wb") as f:
             f.write(svg_bytes)
@@ -160,7 +160,7 @@ def bitmap_to_zpl(w, h, bits, copies=1):
 def pdf_to_zpl(pdf, dpi=203, copies=1):
     if not shutil.which("pdftoppm"):
         raise PrintError("PDF an ZPL-Drucker benötigt 'poppler-utils' (pdftoppm)")
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="linprint-", dir=content_tmpdir()) as tmp:
         src = os.path.join(tmp, "in.pdf")
         with open(src, "wb") as f:
             f.write(pdf)
@@ -187,7 +187,7 @@ def pdf_fit_zpl(p, pdf, copies=1):
     if not lab or not lab[1] or not shutil.which("pdftoppm"):
         return None
     W, L, dpi = lab
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="linprint-", dir=content_tmpdir()) as tmp:
         src = os.path.join(tmp, "in.pdf")
         with open(src, "wb") as f:
             f.write(pdf)

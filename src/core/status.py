@@ -76,6 +76,10 @@ def _refresh_status(cfg):
         STATUS_CACHE.update(printers=printers, time=time.time())
     finally:
         _STATUS_REFRESH.release()
+        try:
+            REPRINT.expire()   # 2.1.0: „Nochmals drucken“ nur so lange wie eingestellt
+        except Exception:
+            pass
 
 
 def status_problem():

@@ -429,6 +429,12 @@ def cmd_repair(cfg, args):
         install_boot_helper(cfg)
     except Exception:
         pass
+    try:   # 2.1.0: CUPS soll gedruckte Dokumente nicht aufbewahren
+        if cups_stop_keeping_files():
+            _run(["systemctl", "try-restart", "cups"], timeout=30)
+            ok("CUPS bewahrt gedruckte Dokumente nicht mehr auf (PreserveJobFiles No)")
+    except Exception as e:
+        log.warning("CUPS-Einstellung PreserveJobFiles nicht geändert: %s", e)
     ok("Helfer eingerichtet – CUPS lässt sich jetzt im Browser installieren und deinstallieren")
 
 

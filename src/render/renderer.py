@@ -38,6 +38,13 @@ def svg_available():
     return svg_renderer() is not None
 
 
+def content_tmpdir():
+    """2.1.0: Ordner für die kurze Umwandlung von Druckinhalten – im Arbeitsspeicher (/dev/shm), damit nichts auf
+    SD-Karte/SSD landet. Fehlt er (Windows, Container), gilt der normale Temp-Ordner; gelöscht wird so oder so sofort."""
+    d = "/dev/shm"
+    return d if os.path.isdir(d) and os.access(d, os.W_OK | os.X_OK) else None
+
+
 def svg_png(svg, dpi=96, zoom=1.0):
     """SVG (Bytes oder Text) als PNG bei `dpi`, vergrössert um `zoom` (px-Angaben: 96 px = 1 Zoll → für 203 dpi
     zoom = 203/96). None, wenn kein Renderer da ist oder es scheitert."""
@@ -51,7 +58,7 @@ def svg_png(svg, dpi=96, zoom=1.0):
             return None
     if name not in ("rsvg", "resvg"):
         return None
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="linprint-", dir=content_tmpdir()) as tmp:
         src, dst = os.path.join(tmp, "in.svg"), os.path.join(tmp, "out.png")
         with open(src, "wb") as f:
             f.write(data)

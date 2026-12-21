@@ -1,3 +1,5 @@
+import logging
+import inspect
 import re
 import struct
 import subprocess
@@ -1890,6 +1892,83 @@ class V210RollTests(unittest.TestCase):
     def test_bad_roll_rejected(self):
         with self.assertRaises(lp.PrintError):
             lp.set_printer_label(self.cfg, "Z", roll="5x3")
+
+
+class V210PrivacyTests(unittest.TestCase):
+    """2.1.0: Druckinhalte und Namen aus dem Portal landen nirgends (Log, Aufträge, Diagnose, Ticket, Glocke)."""
+
+    MARK = "Muster Hans"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = lp.Config(self.tmp.name)
+        self.cfg.set("queue", "enabled", "false")
+        self.cfg.save_manual_printers([{"name": "Z", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "zpl", "dpi": 203}])
+        self.cfg.set("printers", "label", "Z")
+        lp.NOTICES.infos = []
+        lp.PORTAL_WATCH.update(fails=0, warned=False, keys=set(), last_error="")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_no_content_anywhere(self):
+        root = logging.getLogger()
+        old = root.level
+        root.setLevel(logging.DEBUG)
+        try:
+            with self.assertLogs(level="DEBUG") as cm:
+                logging.getLogger().debug("start")
+                try:
+                    lp.portal_documents(self.cfg, {"printer": "Z", "documents": [
+                        {"type": "label", "zpl": f"^XA^FO20,20^FD{self.MARK} 01.02.1960^FS^XZ", "jobName": f"{self.MARK} Etikett",
+                         "patientNeu": self.MARK}]}, "127.0.0.1", "mpa")
+                except lp.PrintError:
+                    pass
+        finally:
+            root.setLevel(old)
+        places = {"log": "\n".join(cm.output), "jobs": repr(list(lp.JOBS)), "notices": repr(lp.NOTICES.infos),
+                  "diagnose": repr(lp.diagnose_report(self.cfg)),
+                  "ticket": repr(lp.build_ticket(self.cfg, {"subject": "x", "text": "y", "with_info": 1, "with_doctor": 1, "with_errors": 1}))}
+        for where, text in places.items():
+            self.assertNotIn(self.MARK, text, where)
+        self.assertIn("patientNeu", places["notices"])          # neues Feld gemeldet – nur der Name, nie der Wert
+
+    def test_cups_title_neutral(self):
+        src = inspect.getsource(lp._deliver)
+        self.assertIn('"-t", f"linprint-{kind}"', src)
+
+    def test_cups_keep_files(self):
+        conf = os.path.join(self.tmp.name, "cupsd.conf")
+        with open(conf, "w") as f:
+            f.write("LogLevel warn\nMaxLogSize 0\n")
+        self.assertTrue(lp.cups_keeps_files(conf))              # CUPS-Standard: 1 Tag
+        self.assertTrue(lp.cups_stop_keeping_files(conf))
+        self.assertFalse(lp.cups_keeps_files(conf))
+        self.assertFalse(lp.cups_stop_keeping_files(conf))      # nur einmal
+        self.assertIn("LogLevel warn", open(conf).read())
+        self.assertIsNone(lp.cups_keeps_files(conf + ".fehlt"))
+
+    def test_reprint_expires_without_access(self):
+        store = lp.ReprintStore()
+        store.put(self.cfg, {"id": "a", "printer": "Z"}, b"^XA^XZ", "zpl", 1, "")
+        store.items["a"]["until"] = time.time() - 1
+        store.expire()
+        self.assertEqual(len(store.items), 0)
+
+    def test_tmpdir_in_ram(self):
+        d = lp.content_tmpdir()
+        self.assertIn(d, ("/dev/shm", None))
+
+    def test_portal_failures_warned_once_and_cleared(self):
+        for _ in range(5):
+            lp.portal_watch(False, "Drucker 'X' ist nicht eingerichtet")
+        bad = [n for n in lp.NOTICES.infos if n["level"] == "bad"]
+        self.assertEqual(len(bad), 1)
+        lp.portal_watch(True)
+        self.assertTrue(any("wieder" in n["title"] for n in lp.NOTICES.infos))
+        lp.portal_watch(True, keys=["neu1"])
+        lp.portal_watch(True, keys=["neu1"])
+        self.assertEqual(sum("neuer Form" in n["title"] for n in lp.NOTICES.infos), 1)
 
 
 if __name__ == "__main__":

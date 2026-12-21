@@ -1692,6 +1692,44 @@ def get_raw(cfg, name):
     raise ValueError(f"Drucker '{name}' ist kein direkt verbundener (RAW/USB) Drucker")
 
 
+
+
+CUPSD_CONF = "/etc/cups/cupsd.conf"
+
+
+def cups_keeps_files(path=None):
+    """2.1.0: Bewahrt CUPS gedruckte Dokumente auf? (Standard: 1 Tag in /var/spool/cups) True/False, None = unbekannt."""
+    try:
+        with open(path or CUPSD_CONF, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = None
+    for m in re.finditer(r"(?im)^\s*PreserveJobFiles\s+(\S+)", text):
+        pass
+    return not (m and m.group(1).lower() in ("no", "off", "false", "0"))
+
+
+def cups_stop_keeping_files(path=None):
+    """PreserveJobFiles No setzen (Verlauf ohne Inhalte bleibt). True = geändert."""
+    path = path or CUPSD_CONF
+    if cups_keeps_files(path) is not True:
+        return False
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    text = re.sub(r"(?im)^\s*PreserveJobFiles\s+\S+.*$\n?", "", text)
+    text = text.rstrip("\n") + "\n# LinPrint 2.1.0: gedruckte Dokumente nicht aufbewahren (Patientendaten)\nPreserveJobFiles No\n"
+    tmp = path + ".linprint"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    try:
+        st = os.stat(path)
+        os.chmod(tmp, st.st_mode & 0o777)
+        os.chown(tmp, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    return True
 # ==========================================================================
 # 2.1.0: SVG-Renderer austauschbar – rsvg-convert (Linux, Standard), resvg (Windows: eine .exe ohne
 # Abhängigkeiten), CairoSVG (Python, nur Notlösung). Einstellung label.svg_renderer = auto|rsvg|resvg|cairosvg
@@ -1732,6 +1770,13 @@ def svg_available():
     return svg_renderer() is not None
 
 
+def content_tmpdir():
+    """2.1.0: Ordner für die kurze Umwandlung von Druckinhalten – im Arbeitsspeicher (/dev/shm), damit nichts auf
+    SD-Karte/SSD landet. Fehlt er (Windows, Container), gilt der normale Temp-Ordner; gelöscht wird so oder so sofort."""
+    d = "/dev/shm"
+    return d if os.path.isdir(d) and os.access(d, os.W_OK | os.X_OK) else None
+
+
 def svg_png(svg, dpi=96, zoom=1.0):
     """SVG (Bytes oder Text) als PNG bei `dpi`, vergrössert um `zoom` (px-Angaben: 96 px = 1 Zoll → für 203 dpi
     zoom = 203/96). None, wenn kein Renderer da ist oder es scheitert."""
@@ -1745,7 +1790,7 @@ def svg_png(svg, dpi=96, zoom=1.0):
             return None
     if name not in ("rsvg", "resvg"):
         return None
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="linprint-", dir=content_tmpdir()) as tmp:
         src, dst = os.path.join(tmp, "in.svg"), os.path.join(tmp, "out.png")
         with open(src, "wb") as f:
             f.write(data)
@@ -1838,7 +1883,7 @@ def png_to_svg(png):
 
 
 def svg_to_pdf(svg_bytes):
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="linprint-", dir=content_tmpdir()) as tmp:
         src, dst = os.path.join(tmp, "in.svg"), os.path.join(tmp, "out.pdf")
         with open(src, "wb") as f:
             f.write(svg_bytes)
@@ -1935,7 +1980,7 @@ def bitmap_to_zpl(w, h, bits, copies=1):
 def pdf_to_zpl(pdf, dpi=203, copies=1):
     if not shutil.which("pdftoppm"):
         raise PrintError("PDF an ZPL-Drucker benötigt 'poppler-utils' (pdftoppm)")
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="linprint-", dir=content_tmpdir()) as tmp:
         src = os.path.join(tmp, "in.pdf")
         with open(src, "wb") as f:
             f.write(pdf)
@@ -1962,7 +2007,7 @@ def pdf_fit_zpl(p, pdf, copies=1):
     if not lab or not lab[1] or not shutil.which("pdftoppm"):
         return None
     W, L, dpi = lab
-    with tempfile.TemporaryDirectory(prefix="linprint-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="linprint-", dir=content_tmpdir()) as tmp:
         src = os.path.join(tmp, "in.pdf")
         with open(src, "wb") as f:
             f.write(pdf)
@@ -2767,7 +2812,8 @@ def _deliver(cfg, printer, data, kind, copies, title):
     if not cfg.getbool("cups", "enabled"):
         raise PrintError(f"'{printer}' ist ein Büro-/Dokumentdrucker, diese sind ausgeschaltet (Funktionen → Büro-/Dokumentdrucker)")
     payload = svg_to_pdf(data) if kind == "svg" else data
-    cmd = ["lp", "-d", printer, "-n", str(copies), "-t", (title or f"linprint-{kind}")[:120]]
+    # 2.1.0: neutraler Auftragsname – der Name aus dem Portal kann Patientendaten enthalten, CUPS führt einen Verlauf
+    cmd = ["lp", "-d", printer, "-n", str(copies), "-t", f"linprint-{kind}"]
     if kind in ("zpl", "raw"):
         cmd += ["-o", "raw"]
     r = _run(cmd + ["-"], timeout=60, input_bytes=payload)
@@ -3773,6 +3819,11 @@ class ReprintStore:
             self._trim()
             it = self.items.get(jid)
             return dict(it) if it else None
+
+    def expire(self):
+        """2.1.0: abgelaufene Inhalte sofort aus dem Arbeitsspeicher – auch wenn niemand druckt oder die Seite offen hat."""
+        with self.lock:
+            self._trim()
 
     def ids(self):
         with self.lock:
@@ -5455,6 +5506,10 @@ def _refresh_status(cfg):
         STATUS_CACHE.update(printers=printers, time=time.time())
     finally:
         _STATUS_REFRESH.release()
+        try:
+            REPRINT.expire()   # 2.1.0: „Nochmals drucken“ nur so lange wie eingestellt
+        except Exception:
+            pass
 
 
 def status_problem():
@@ -7362,6 +7417,10 @@ def doctor(cfg):
             for p in cups_printers():
                 if p["status"] == "Disabled":
                     add("warn", f"Büro-Drucker {p['name']}", "angehalten → sudo cupsenable " + p["name"])
+            keep = cups_keeps_files()   # 2.1.0: Dokumente (Befunde) nicht 1 Tag im CUPS-Spool liegen lassen
+            if keep is not None:
+                add("warn" if keep else "ok", "CUPS bewahrt Dokumente auf",
+                    "ja, bis 1 Tag → sudo linprint repair" if keep else "nein (PreserveJobFiles No)")
             grp = cups_admin_group()
             if grp and service_ids():
                 try:
@@ -7734,8 +7793,10 @@ class ApiHandler(BaseHandler):
             jobs = portal_documents(self.cfg, payload, self.client_ip,
                                     str(payload.get("user") or self.headers.get("X-User") or "")[:60] if isinstance(payload, dict) else None)
             st = "queued" if any(j["status"] == "queued" for j in jobs) else jobs[-1]["status"]
+            portal_watch(True)
             return self.send_json({"success": True, "status": st, "jobs": jobs, "job": jobs[-1]})
         except (PrintError, ValueError, json.JSONDecodeError, binascii.Error) as e:
+            portal_watch(False, e)
             return self.send_json({"success": False, "status": "error", "error": str(e), "message": str(e)}, 400)
         except Exception as e:
             log.exception("Unerwarteter Fehler")
@@ -7947,6 +8008,36 @@ class ApiHandler(BaseHandler):
             self.send_json({"success": False, "status": "error", "error": str(e)}, 500)
 
 
+PORTAL_WATCH = {"fails": 0, "warned": False, "keys": set(), "last_error": ""}
+PORTAL_FAIL_LIMIT = 3
+
+
+def portal_watch(ok, error="", keys=()):   # ok: True/False = Auftrag gelungen/gescheitert, None = nur Felder
+    """2.1.0: Druckaufträge vom Portal beobachten. Mehrere Fehler in Folge oder neue, unbekannte Felder → Meldung in
+    der Glocke (und Benachrichtigung über die Glocke hinaus nicht). Gespeichert werden nur Feldnamen und Fehlertext."""
+    w = PORTAL_WATCH
+    new = sorted(set(keys) - w["keys"])
+    if new:
+        w["keys"] |= set(new)
+        log.warning("Befundportal schickt neue Felder: %s", ", ".join(new[:20]))
+        NOTICES.add("Befundportal schickt Aufträge in neuer Form",
+                    f"Neue Felder: {', '.join(new[:10])} – bitte einen Testdruck aus dem Portal prüfen", level="warn")
+    if ok is None:   # nur Felder geprüft
+        return
+    if ok:
+        if w["warned"]:
+            NOTICES.add("Befundportal druckt wieder", "Aufträge kommen wieder an")
+        w.update(fails=0, warned=False, last_error="")
+        return
+    w["fails"] += 1
+    w["last_error"] = str(error)[:200]
+    if w["fails"] >= PORTAL_FAIL_LIMIT and not w["warned"]:
+        w["warned"] = True
+        log.warning("Befundportal: %d Aufträge in Folge fehlgeschlagen (%s)", w["fails"], w["last_error"])
+        NOTICES.add("Druckaufträge vom Befundportal schlagen fehl",
+                    f"{w['fails']} in Folge – zuletzt: {w['last_error']}", link="log-card", level="bad")
+
+
 PORTAL_PRINT_FUNCS = {"print", "printdocuments", "printdocument", "printsticker", "printstickers", "printlabel", "printlabels"}
 PORTAL_DATA_KEYS = ("data", "content", "base64", "file", "image", "svg", "png", "pdf", "document")
 PORTAL_ZPL_KEYS = ("zpl", "ZPL", "rawZpl", "zplData", "raw")
@@ -8001,6 +8092,7 @@ def portal_documents(cfg, payload, client_ip=None, client_user=None):
     unknown = sorted({k for d in docs if isinstance(d, dict) for k in d} - PORTAL_KNOWN)
     if unknown:   # nie ein Fehler – nur für den Mitschnitt/Log (Feldnamen, nie Inhalte)
         log.debug("Portal: unbekannte Felder ignoriert: %s", ", ".join(unknown[:20]))
+        portal_watch(None, keys=[str(k)[:40] for k in unknown[:20]])   # 2.1.0: neue Form melden (nur Feldnamen)
     printer = payload.get("printer") or payload.get("printerName") or None
     image = cfg.getbool("printers", "portal_image")
     jobs = []
@@ -15759,6 +15851,12 @@ def cmd_repair(cfg, args):
         install_boot_helper(cfg)
     except Exception:
         pass
+    try:   # 2.1.0: CUPS soll gedruckte Dokumente nicht aufbewahren
+        if cups_stop_keeping_files():
+            _run(["systemctl", "try-restart", "cups"], timeout=30)
+            ok("CUPS bewahrt gedruckte Dokumente nicht mehr auf (PreserveJobFiles No)")
+    except Exception as e:
+        log.warning("CUPS-Einstellung PreserveJobFiles nicht geändert: %s", e)
     ok("Helfer eingerichtet – CUPS lässt sich jetzt im Browser installieren und deinstallieren")
 
 
