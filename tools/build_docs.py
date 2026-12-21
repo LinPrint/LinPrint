@@ -301,7 +301,12 @@ def it():
              'Diagnose-Export, Tickets und „Infos kopieren“ enthalten nie Druckinhalte. Greift der IT-Dienstleister per Fernwartung oder RMM '
              'auf das Gerät zu, ist er Auftragsbearbeiter der Praxis (Vertrag zur Auftragsbearbeitung, Berufsgeheimnis Art. 321 StGB). '
              'Details: <code>docs/DATENSCHUTZ.md</code>.</p>')
-    h.append('<h2 class="pb">14. Neu in 2.0.10 bis 2.1.0</h2>' + table(["Thema", "Was LinPrint macht"], [
+    h.append('<h2 class="pb">14. Neu in 2.0.10 bis 2.1.1</h2>' + table(["Thema", "Was LinPrint macht"], [
+        ["Rollenwechsel sicher (2.1.1)", "Mit Zebra und Rollen-Erkennung fragt LinPrint alle 5 s nach – jedes Öffnen der Klappe fällt auf. "
+         "Nach dem Schliessen kalibriert LinPrint (falls der Zebra nicht selbst misst), liest die Länge und stellt das Format um, "
+         "auch von einer kleinen auf eine grosse Rolle. Aufträge warten so lange (max. 25 s). Schalter: " + c("printers.calibrate_on_roll")],
+        ["Update (2.1.1)", "Weboberfläche → Update zeigt „Was ist neu“ der installierten Version. Ist ein Release bis auf die Nummer gleich "
+         "(Prüfsumme " + c("linprint.py.codesha256") + "), wird kein Update angeboten. Release-Notizen nennen pro Punkt Linux, Windows oder beide."],
         ["Rollenkatalog (2.1.0)", "ZD410/ZD411: Standard 57 × 32 mm (800262-125, Format 55,31,3,3), dazu 57 × 25/19/38/51 und schmalere Rollen. "
          "Passt die gemessene Länge zu genau einer Rolle, wird das Format ohne Klick übernommen (Info in der Glocke); bei gleicher Länge gewinnt die bisherige Breite. "
          "Unbekannte Rollen werden nach „Übernehmen“ gelernt. Schalter: " + c("printers.roll_catalog") + ", " + c("label.center") + " (mittig, links max. 3 mm)."],

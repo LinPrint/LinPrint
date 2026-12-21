@@ -1998,7 +1998,7 @@ class V210PrivacyTests(unittest.TestCase):
 class V210ChannelTests(unittest.TestCase):
     """2.1.0: stabiler Kanal zeigt nur stabile Versionen (plus die installierte), Test-Kanal alle."""
 
-    RELS = [{"tag": "2.1.1", "prerelease": True}, {"tag": "2.0.11", "prerelease": False},
+    RELS = [{"tag": "2.1.9", "prerelease": True}, {"tag": "2.0.11", "prerelease": False},
             {"tag": "2.0.9", "prerelease": True}, {"tag": "2.0.8", "prerelease": False}]
 
     def setUp(self):
@@ -2384,3 +2384,57 @@ class V211Tests(unittest.TestCase):
                         for plat in ("linux", "windows"):
                             self.assertTrue(os.path.exists(os.path.join(src, "plattform", plat, rel)), f"{plat}/{rel} fehlt")
         compile(win, "linprint-windows.py", "exec")
+
+
+class V211UpdateTests(unittest.TestCase):
+    """2.1.1: kein Update bei gleicher Datei (Punkt 5), Plattform in den Release Notes (6), Was ist neu installiert (7)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cfg = lp.Config(self.tmp)
+        self.cfg.set("update", "repo", "LinPrint/LinPrint")
+        self.orig = lp._http_get
+
+    def tearDown(self):
+        lp._http_get = self.orig
+        lp.RELEASES_CACHE.update(t=0, list=[])
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _fake(self, codesha):
+        rel = {"tag_name": "v9.9.9", "body": "x", "html_url": "h", "prerelease": False,
+               "assets": [{"name": "linprint.py", "browser_download_url": "u/linprint.py"},
+                          {"name": "linprint.py.codesha256", "browser_download_url": "u/codesha"}]}
+
+        def get(url, limit=0, accept=""):
+            return (codesha + "  linprint.py\n").encode() if url == "u/codesha" else json.dumps(rel).encode()
+        lp._http_get = get
+
+    def test_code_sha_ignores_version_line(self):
+        a = b'#!x\nVERSION = "2.1.0"\nprint(1)\n'
+        self.assertEqual(lp.code_sha(a), lp.code_sha(a.replace(b"2.1.0", b"2.1.1")))
+        self.assertNotEqual(lp.code_sha(a), lp.code_sha(a.replace(b"print(1)", b"print(2)")))
+        spec_b = importlib.util.spec_from_file_location("lpbuild2", os.path.join(HERE, "..", "tools", "build.py"))
+        b = importlib.util.module_from_spec(spec_b); spec_b.loader.exec_module(b)
+        self.assertEqual(b.code_sha(b.build("linux")), lp.code_sha(open(lp.__file__, "rb").read()))
+
+    def test_same_file_no_update(self):
+        self._fake(lp.own_code_sha())
+        u = lp.check_update(self.cfg)
+        self.assertFalse(u["available"]); self.assertTrue(u["same_code"]); self.assertIn("nur neue Nummer", u["info"])
+        self._fake("0" * 64)
+        u = lp.check_update(self.cfg)
+        self.assertTrue(u["available"]); self.assertFalse(u["same_code"])
+
+    def test_installed_whats_new(self):
+        d = lp.installed_notes(self.cfg)
+        self.assertEqual(d["current_whats_new"], lp.WHATS_NEW[lp.VERSION])
+        self.assertTrue(d["current_url"].endswith(f"/releases/tag/v{lp.VERSION}"))
+        lp.RELEASES_CACHE.update(t=time.time(), list=[{"tag": lp.VERSION, "notes": "## Neu"}])
+        self.assertEqual(lp.installed_notes(self.cfg)["current_notes"], "## Neu")
+        self.assertIn("updCurrent(u)", lp.APP_JS if hasattr(lp, "APP_JS") else read(os.path.join(HERE, "..", "src", "web", "ui", "app.js")))
+
+    def test_release_notes_name_platform(self):
+        notes = read(os.path.join(HERE, "..", "docs", f"RELEASE_NOTES_{lp.VERSION}.md"))
+        for ln in notes.splitlines():
+            if ln.startswith("- ") and not ln.startswith("- Installer"):
+                self.assertRegex(ln, r"^- \*\*\[(Linux|Windows|beide)\]\*\*", ln)

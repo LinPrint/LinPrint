@@ -23,7 +23,11 @@ jobs:
       - name: Linux-Datei mit letztem Release vergleichen
         run: python3 tools/build.py --compare | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prüfsumme
-        run: sha256sum linprint.py > linprint.py.sha256
+        run: |
+          sha256sum linprint.py > linprint.py.sha256
+          # 2.1.1: Prüfsumme ohne Versionszeile – gleich wie die installierte = kein Update angeboten
+          python3 tools/build.py --code-sha > linprint.py.codesha256
+          cat linprint.py.codesha256
       - name: Debian-Paket bauen
         run: |
           bash packaging/build-deb.sh dist
@@ -34,12 +38,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 linprint_*_all.deb linprint_*_all.deb.sha256 --clobber
+            gh release upload "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 linprint.py.codesha256 linprint_*_all.deb linprint_*_all.deb.sha256 --clobber
           else
             NOTES="docs/RELEASE_NOTES_${GITHUB_REF_NAME#v}.md"
             if [ -f "$NOTES" ]; then
-              gh release create "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 linprint_*_all.deb linprint_*_all.deb.sha256 --title "LinPrint $GITHUB_REF_NAME" --notes-file "$NOTES"
+              gh release create "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 linprint.py.codesha256 linprint_*_all.deb linprint_*_all.deb.sha256 --title "LinPrint $GITHUB_REF_NAME" --notes-file "$NOTES"
             else
-              gh release create "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 linprint_*_all.deb linprint_*_all.deb.sha256 --title "LinPrint $GITHUB_REF_NAME" --generate-notes
+              gh release create "$GITHUB_REF_NAME" linprint.py linprint.py.sha256 linprint.py.codesha256 linprint_*_all.deb linprint_*_all.deb.sha256 --title "LinPrint $GITHUB_REF_NAME" --generate-notes
             fi
           fi

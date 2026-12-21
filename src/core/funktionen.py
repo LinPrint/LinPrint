@@ -4,6 +4,11 @@
 
 # Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
 WHATS_NEW = {
+    "2.1.1": [
+        "Rollenwechsel sicher erkannt: auch ein schneller Wechsel (Klappe auf – zu) fällt auf; nach dem Schliessen misst LinPrint die Rolle, bevor wieder gedruckt wird – auch von klein auf gross",
+        "Update: „Was ist neu“ auch für die installierte Version · kein Update, wenn nur die Nummer neu ist",
+        "Vorbereitung Windows-Version (Dienst, Windows-Drucker, USB-Zebra) – am Pi ändert sich dadurch nichts",
+    ],
     "2.1.0": [
         "Neue Rolle selbst erkannt: Rollen für ZD410/ZD411 (Standard 57 × 32 mm) werden ohne Klick übernommen, unbekannte gelernt",
         "Etikett mittig auf der Rolle, links höchstens 3 mm Abstand · Bilder auch als JPG und GIF drucken",

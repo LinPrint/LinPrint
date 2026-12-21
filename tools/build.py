@@ -9,6 +9,7 @@ in übersichtlichen Teilen.
     python3 tools/build.py --check               nur prüfen, ob linprint.py zu src/ passt (Tests, Release)
     python3 tools/build.py --compare             Linux-Datei mit dem letzten Release vergleichen (SHA-256)
     python3 tools/build.py --platform windows    Windows-Datei nach dist/ bauen (Vorschau, ab 2.1.1)
+    python3 tools/build.py --code-sha            Prüfsumme ohne Versionszeile (2.1.1, für den Updater)
     python3 tools/build.py --out X               an einen anderen Ort schreiben
 
 Aufbau:
@@ -92,6 +93,14 @@ def sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def code_sha(data):
+    """2.1.1: Prüfsumme ohne die Zeile VERSION = "…" (gleich wie code_sha() in LinPrint). Gleich = nur die Nummer
+    ist neu – der Updater bietet dann kein Update an (Asset linprint.py.codesha256 im Release)."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return hashlib.sha256(re.sub(rb'(?m)^VERSION = "[^"\n]*"\r?\n', b"", data)).hexdigest()
+
+
 def last_release(skip=None):
     """Letzter Release-Tag (vX.Y.Z) im Repository ohne `skip` (die gerade gebaute Version) – None, wenn keiner da ist."""
     try:
@@ -113,10 +122,11 @@ def compare(text, ref=None):
         old = subprocess.run(["git", "-C", ROOT, "show", f"{ref}:linprint.py"], capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None, f"linprint.py aus {ref} nicht lesbar"
-    new_sha, old_sha = sha(text), hashlib.sha256(old).hexdigest()
+    new_sha, old_sha = code_sha(text), code_sha(old)
     if new_sha == old_sha:
-        return True, f"Linux unverändert seit {ref} (SHA-256 {new_sha[:16]}…) – Raspberry Pis brauchen kein Update"
-    return False, f"Linux geändert seit {ref}: {old_sha[:16]}… → {new_sha[:16]}…"
+        return True, (f"Linux unverändert seit {ref} (Code-SHA-256 {new_sha[:16]}…, nur die Versionsnummer zählt nicht)"
+                      " – Raspberry Pis bekommen kein Update angeboten")
+    return False, f"Linux geändert seit {ref}: {old_sha[:16]}… → {new_sha[:16]}… (Code-SHA-256 ohne Versionszeile)"
 
 
 def main():
@@ -125,6 +135,8 @@ def main():
     ap.add_argument("--check", action="store_true", help="nur prüfen, nichts schreiben")
     ap.add_argument("--compare", nargs="?", const="", metavar="TAG",
                     help="Linux-Datei mit einem Release vergleichen (ohne TAG: letztes Release)")
+    ap.add_argument("--code-sha", action="store_true",
+                    help="Code-Prüfsumme (ohne Versionszeile) der gebauten Datei ausgeben – für linprint.py.codesha256")
     ap.add_argument("--out")
     a = ap.parse_args()
     out = a.out or DEFAULT_OUT[a.platform]
@@ -136,6 +148,9 @@ def main():
             return 2
         same, msg = compare(text, a.compare or None)
         print(msg)
+        return 0
+    if a.code_sha:
+        print(f"{code_sha(text)}  {os.path.basename(out)}")
         return 0
     if a.check:
         try:

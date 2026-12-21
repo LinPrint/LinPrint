@@ -1053,10 +1053,16 @@ async function renderUpdate(check){const e=$("upd");if(check)e.innerHTML='<p cla
    ${u.prerelease?` <span class="tag">Vorabversion</span>`:""}</span></div>
   ${u.error?`<div class="alert bad" style="margin-top:10px">${esc(u.error)}</div>`:""}${u.info?`<div class="alert ok" style="margin-top:10px">${esc(u.info)}</div>`:""}
   ${u.available?`<div class="alert" style="margin-top:10px">Version ${esc(u.latest)} ist verfügbar.</div>${u.notes?`<h4>Änderungen</h4><div class="notes">${mdLite(u.notes)}</div>`:""}
-   <div style="margin-top:10px"><button class="pri" id="upd-btn" onclick="doUpdate()">Jetzt aktualisieren</button></div>`:(u.latest&&!u.error?`<div class="alert ok" style="margin-top:10px">LinPrint ist aktuell.</div>`:"")}
+   <div style="margin-top:10px"><button class="pri" id="upd-btn" onclick="doUpdate()">Jetzt aktualisieren</button></div>`:(u.latest&&!u.error&&!u.info?`<div class="alert ok" style="margin-top:10px">LinPrint ist aktuell.</div>`:"")}
+  ${updCurrent(u)}
   <div class="vpick" id="vpick"><h4>Bestimmte Version installieren</h4>
    <p class="hint">Zum Beispiel zuerst auf eine Zwischenversion statt direkt auf die neueste – oder zurück auf eine ältere Version.</p>
    <div class="btns"><button onclick="loadVersions()" id="v-load">Verfügbare Versionen anzeigen</button></div><div id="v-list"></div></div>${updHist(u)}`;return u}
+/* 2.1.1 (Punkt 7): „Was ist neu“ auch für die installierte Version – nicht nur, wenn ein Update ansteht */
+function updCurrent(u){const w=u.current_whats_new||[];if(!w.length&&!u.current_notes)return"";
+ return `<details class="upd-cur" style="margin-top:12px"${u.available?"":" open"}><summary><b>${esc(T("Was ist neu in {0}").replace("{0}",u.current))}</b> <span class="small">(${esc(T("installiert"))})</span></summary>
+  ${w.length?`<ul>${w.map(x=>`<li>${esc(T(x))}</li>`).join("")}</ul>`:""}
+  ${u.current_notes?`<div class="notes">${mdLite(u.current_notes)}</div>`:(u.current_url?`<p class="small"><a href="${esc(u.current_url)}" target="_blank" rel="noopener">${esc(T("Alle Änderungen auf GitHub"))} ↗</a></p>`:"")}</details>`}
 function updHist(u){const h=u.history||[],b=u.backups||[];if(!h.length&&!b.length)return"";
  const sy={ok:'<span class="st ok">✓</span>',rollback:'<span class="st warn">↺</span>',failed:'<span class="st bad">✗</span>'};
  const via={web:"über Weboberfläche",shell:"über Shell",deb:"über Debian-Paket",rollback:"Rollback","auto-rollback":"automatisches Rollback"};

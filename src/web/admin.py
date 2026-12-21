@@ -267,7 +267,7 @@ class WebHandler(BaseHandler):
                 check_update(self.cfg)
             return self.send_json({**UPDATE, "current": VERSION, "repo": self.cfg.get("update", "repo"),
                                    "history": update_history(self.cfg)[-30:][::-1], "backups": list_update_backups(self.cfg),
-                                   "risk": queue_risk(self.cfg)})
+                                   "risk": queue_risk(self.cfg), **installed_notes(self.cfg, q.get("check"))})
         if path == "/ui/api/zebra":
             try:
                 return self.send_json(zebra_details(get_raw(self.cfg, q.get("name", ""))))

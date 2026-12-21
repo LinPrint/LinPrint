@@ -104,6 +104,8 @@ T = [
     ("Testmodus", "Test mode", "Mode test", "Modalità test"),
     ("{0} wartend", "{0} waiting", "{0} en attente", "{0} in attesa"),
     ("Update {0} verfügbar", "Update {0} available", "Mise à jour {0} disponible", "Aggiornamento {0} disponibile"),
+    ("Was ist neu in {0}", "What's new in {0}", "Nouveautés de {0}", "Novità in {0}"),   # 2.1.1
+    ("Alle Änderungen auf GitHub", "All changes on GitHub", "Toutes les modifications sur GitHub", "Tutte le modifiche su GitHub"),
     ("Konto", "Account", "Compte", "Account"),
     ("Abmelden", "Log out", "Se déconnecter", "Esci"),
     ("◐ Auto", "◐ Auto", "◐ Auto", "◐ Auto"),

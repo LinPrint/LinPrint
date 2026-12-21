@@ -26,6 +26,35 @@ def _http_get(url, limit=10 * 1024 * 1024, accept="*/*"):
     return data
 
 
+CODE_SHA_ASSET = "linprint.py.codesha256"   # 2.1.1: Prüfsumme ohne Versionszeile (vom Release-Workflow)
+
+
+def code_sha(data):
+    """2.1.1: Prüfsumme des Programms ohne die Zeile VERSION = "…" – gleich = gleiche Datei, nur neue Nummer."""
+    return hashlib.sha256(re.sub(rb'(?m)^VERSION = "[^"\n]*"\r?\n', b"", data)).hexdigest()
+
+
+def own_code_sha():
+    try:
+        with open(SCRIPT_PATH, "rb") as f:
+            return code_sha(f.read())
+    except OSError:
+        return ""
+
+
+def same_code(url):
+    """Ist die Datei eines Releases bis auf die Versionsnummer gleich wie die installierte? None = unbekannt."""
+    if not url:
+        return None
+    try:
+        remote = _http_get(url, limit=4096).decode("ascii", "replace").split()[0].lower()
+    except Exception as e:
+        log.debug("Code-Prüfsumme nicht lesbar: %s", e)
+        return None
+    mine = own_code_sha()
+    return (remote == mine) if (re.fullmatch(r"[0-9a-f]{64}", remote) and mine) else None
+
+
 def _deb_assets(assets):
     deb = next((n for n in assets if re.fullmatch(r"linprint_[0-9][\w.~+-]*_all\.deb", n or "")), "")
     return {"deb_url": assets.get(deb, "") if deb else "", "deb_sha_url": assets.get(deb + ".sha256", "") if deb else ""}
@@ -104,7 +133,12 @@ def check_update(cfg):
                   notes=(rel.get("body") or "")[:4000], url=assets.get("linprint.py", ""),
                   sha_url=assets.get("linprint.py.sha256", ""), html=rel.get("html_url", ""),
                   available=_vtuple(tag) > _vtuple(VERSION) and bool(assets.get("linprint.py")),
-                  error="" if assets.get("linprint.py") else "Das Release enthält keine linprint.py")
+                  error="" if assets.get("linprint.py") else "Das Release enthält keine linprint.py", same_code=False)
+    # 2.1.1 (Punkt 5): nur die Nummer neu, die Datei gleich (z. B. ein Release nur für Windows) → kein Update anbieten
+    if UPDATE["available"] and same_code(assets.get(CODE_SHA_ASSET, "")):
+        UPDATE.update(available=False, same_code=True,
+                      info=f"Version {tag} enthält für dieses Gerät nichts Neues (gleiche Datei wie {VERSION}, nur neue Nummer) – kein Update nötig.")
+        log.info("Version %s ist bis auf die Nummer gleich wie %s – kein Update angeboten", tag, VERSION)
     if UPDATE["available"]:
         log.info("Update verfügbar: %s → %s", VERSION, tag)
     return UPDATE
@@ -124,6 +158,24 @@ def apply_update(cfg, report=None, user=""):
 
 
 RELEASES_CACHE = {"t": 0, "list": []}
+
+
+def installed_notes(cfg, refresh=False):
+    """2.1.1 (Punkt 7): „Was ist neu“ der installierten Version – auch wenn kein Update ansteht.
+    Kurzliste aus dem Programm (WHATS_NEW), dazu die Release Notes von GitHub, sobald die Versionsliste
+    geladen ist (10 Min. zwischengespeichert, „Jetzt prüfen“ lädt neu)."""
+    notes, url = "", ""
+    if cfg.get("update", "repo", "").strip() and (refresh or RELEASES_CACHE["list"]):
+        try:
+            rel = next((r for r in releases_cached(cfg, max_age=0 if refresh else 600) if r["tag"] == VERSION), None)
+            if rel:
+                notes = rel.get("notes", "")
+        except Exception as e:
+            log.debug("Release Notes %s nicht lesbar: %s", VERSION, e)
+    repo = cfg.get("update", "repo", "").strip().strip("/")
+    if repo:
+        url = f"https://github.com/{repo}/releases/tag/v{VERSION}"
+    return {"current_whats_new": WHATS_NEW.get(VERSION, []), "current_notes": notes, "current_url": url}
 
 
 def releases_for_channel(cfg, rels):
