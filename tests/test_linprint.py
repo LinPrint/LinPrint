@@ -1525,10 +1525,15 @@ class V209Tests(unittest.TestCase):
             self.skipTest("rsvg-convert fehlt")
         p = {"name": "t", "dpi": "203", "label_fit": "fixed", "fix_mm": "55,31,3,3"}
         a, b = lp.svg_fixed_zpl(p, portal(55, 31, 3, 3)), lp.svg_fixed_zpl(p, portal(60, 31, 6, 9))
-        self.assertIn(b"^PW464^LL272", a)   # 58 × 34 mm bei 203 dpi
+        self.assertIn(b"^PW456^LL256", a)   # 2.1.0: mittig auf der Rolle 57 × 32 mm bei 203 dpi
         self.assertEqual(a, b)              # falsche Portal-Einstellung → gleiches Etikett
         for bad in ((60, 21, 6, 3), (40, 20, 0, 0), (57, 32, 2, 3)):   # auch zu kleine Fläche im Portal
             self.assertEqual(lp.svg_fixed_zpl(p, portal(*bad)), a, bad)
+        lp.DEFAULTS["label"]["center"] = "false"   # Schalter aus → wie 2.0.11 (Rand 3/3, 58 × 34 mm)
+        try:
+            self.assertIn(b"^PW464^LL272", lp.svg_fixed_zpl(p, portal(55, 31, 3, 3)))
+        finally:
+            lp.DEFAULTS["label"]["center"] = "true"
 
     def test_port80_relay_testwidth(self):
         import errno as en
@@ -1695,7 +1700,8 @@ class V2011MediaTests(unittest.TestCase):
         p = {"name": "Z", "language": "zpl", "dpi": 203, "label_fit": "fixed", "fix_mm": "55,31,3,3"}
         m = lp.media_check(p, {"width": 400, "length": 200})          # 50 × 25 mm
         self.assertTrue(m and m["smaller"])
-        self.assertEqual(m["fix"], "47,22,3,3")                       # Breite auf Druckbreite begrenzt
+        self.assertEqual(m["fix"], "55,24,2.5,2.5")                   # 2.1.0: Katalog 57 × 25 (bisherige Breite)
+        self.assertEqual(len(m["choices"]), 6)                         # alle Rollen mit 25 mm Länge zur Auswahl
         self.assertIn("Z", lp.MEDIA_SUGGEST)
         self.assertIsNone(lp.media_check(p, {"width": 400, "length": 266}))   # ZD410 wie bei Adrian: 50 × 33 mm → kein Vorschlag
         self.assertNotIn("Z", lp.MEDIA_SUGGEST)
@@ -1704,7 +1710,7 @@ class V2011MediaTests(unittest.TestCase):
         p = {"name": "L", "language": "zpl", "dpi": 203, "label_fit": "fixed", "fix_mm": "55,31,3,3"}
         m = lp.media_check(p, {"width": 448, "length": 400})          # 56 × 50 mm
         self.assertTrue(m and not m["smaller"])
-        self.assertEqual(m["fix"], "53,47,3,3")
+        self.assertEqual(m["fix"], "55,50,3,3")                       # 2.1.0: Katalog 57 × 51
 
     def test_suggestion_keeps_min_area(self):
         self.assertEqual(lp.media_suggestion((55, 31, 3, 3), 12, 11), (12.0, 11.0, 0.0, 0.0))
@@ -1797,6 +1803,82 @@ class V210RenderTests(unittest.TestCase):
             lp.svg_renderer, lp.shutil.which = old, orig_which
 
 
+class V210RollTests(unittest.TestCase):
+    """2.1.0: Rollenkatalog ZD410/ZD411, selbst erkennen, lernen."""
+
+    def setUp(self):
+        lp.MEDIA_SUGGEST.clear()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = lp.Config(self.tmp.name)
+        self.cfg.save_manual_printers([{"name": "Z", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "zpl",
+                                        "dpi": 203, "label_fit": "fixed", "fix_mm": "55,31,3,3"}])
+        self.old, lp.SERVE_CFG[0] = lp.SERVE_CFG[0], self.cfg
+        lp.NOTICES.infos = []
+
+    def tearDown(self):
+        lp.SERVE_CFG[0] = self.old
+        self.tmp.cleanup()
+
+    def p(self):
+        return self.cfg.manual_printers()[0]
+
+    def test_catalog(self):
+        cat = {(r["w"], r["h"]): r for r in lp.roll_catalog(self.cfg)}
+        self.assertEqual(cat[(57, 32)]["fix"], "55,31,3,3")
+        self.assertEqual(cat[(57, 32)]["part"], "800262-125")
+        for k in ((57, 25), (57, 19), (57, 38), (57, 51), (25, 25)):
+            self.assertIn(k, cat)
+        for r in cat.values():
+            lp.parse_label_fix(r["fix"])   # gültig
+        self.assertEqual(lp.printer_roll(self.p(), self.cfg), {"w": 57, "h": 32})
+
+    def test_standard_roll_no_suggestion(self):
+        self.assertIsNone(lp.media_check(self.p(), {"width": 400, "length": 266}))   # 33 mm gemessen
+        self.assertIsNone(lp.media_check(self.p(), {"width": 448, "length": 256}))   # 32 mm
+
+    def test_unique_roll_applied_without_click(self):
+        p = self.p()
+        self.assertIsNone(lp.media_check(p, {"width": 448, "length": 304}))          # 38 mm → nur 57 × 38
+        self.assertEqual(p["fix_mm"], "55,37,3,3")
+        saved = self.p()
+        self.assertEqual((saved["fix_mm"], saved["roll_mm"]), ("55,37,3,3", "57x38"))
+        self.assertTrue(any("57 × 38" in n["title"] for n in lp.NOTICES.infos))
+        self.assertIsNone(lp.media_check(saved, {"width": 448, "length": 304}))      # danach: passt
+
+    def test_previous_width_wins(self):
+        p = self.p()
+        lp.media_check(p, {"width": 448, "length": 200})                             # 25 mm: 6 Rollen, bisher 57
+        self.assertEqual(self.p()["roll_mm"], "57x25")
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix="49,24,2.5,2.5", roll="51x25")
+        p = self.p()
+        lp.media_check(p, {"width": 448, "length": 256})                             # 32 mm: 57 × 32 oder 51 × 32
+        self.assertEqual(self.p()["roll_mm"], "51x32")
+
+    def test_ambiguous_without_previous_width_suggests(self):
+        self.cfg.save_manual_printers([dict(self.p(), fix_mm="45,30,3,3", roll_mm="")])
+        p = self.p()
+        p.pop("roll_mm", None)
+        m = lp.media_check(p, {"width": 448, "length": 200})                         # 25 mm, bisher ca. 47 mm breit
+        self.assertTrue(m and len(m["choices"]) == 6)
+        self.assertEqual(self.p()["fix_mm"], "45,30,3,3")                            # nichts geändert
+
+    def test_unknown_roll_learned(self):
+        self.cfg.set("printers", "roll_catalog", "false")                           # nur Vorschlag
+        p = self.p()
+        m = lp.media_check(p, {"width": 448, "length": 352})                         # 44 mm – nicht im Katalog
+        self.assertTrue(m and not m["choices"])
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix="55,42,3,3", roll="57x44")
+        self.assertIn("57x44=55,42,3,3", self.cfg.get("label", "learned_rolls"))
+        self.cfg.set("printers", "roll_catalog", "true")
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix="55,31,3,3", roll="57x32")
+        lp.media_check(self.p(), {"width": 448, "length": 352})                      # nächstes Mal: ohne Klick
+        self.assertEqual(self.p()["fix_mm"], "55,42,3,3")
+
+    def test_bad_roll_rejected(self):
+        with self.assertRaises(lp.PrintError):
+            lp.set_printer_label(self.cfg, "Z", roll="5x3")
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -1870,7 +1952,7 @@ class V205bTests(Base):
     def test_set_printer_label_and_address(self):
         self.cfg.save_manual_printers([{"name": "Z", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "zpl", "dpi": 203}])
         r = lp.set_printer_label(self.cfg, "Z", "55", "warn", "0.7", "-1")
-        self.assertEqual(r, {"label_w_mm": "55", "label_fit": "warn", "shift_x_mm": "0.5", "shift_y_mm": "-1", "fix_mm": ""})
+        self.assertEqual(r, {"label_w_mm": "55", "label_fit": "warn", "shift_x_mm": "0.5", "shift_y_mm": "-1", "fix_mm": "", "roll_mm": ""})
         with self.assertRaises(lp.PrintError):
             lp.set_printer_label(self.cfg, "Z", "500")
         with self.assertRaises(lp.PrintError):   # niemand antwortet → nicht speichern

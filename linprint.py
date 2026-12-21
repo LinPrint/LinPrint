@@ -236,7 +236,7 @@ def is_raspberry_pi():
 DEFAULTS = {
     "logging": {"level": "INFO", "retention_days": "7", "capture_until": "0"},
     "printers": {"document": "", "label": "", "unknown_fallback": "true", "status_check": "false", "portal_image": "false",
-                 "auto_resume": "true", "auto_media": "true",    # 2.0.9: Rollenwechsel ohne Eingriff (Plug & Play)
+                 "auto_resume": "true", "auto_media": "true", "roll_catalog": "true",    # 2.0.9: Rollenwechsel ohne Eingriff (Plug & Play)
                  "calibrate_on_roll": "true"},                    # 2.0.11: Etikettenlänge nach dem Rollenwechsel messen
     "jobs": {"reprint_minutes": "10"},
     "alerts": {"webhook_url": "", "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": "587",
@@ -251,7 +251,7 @@ DEFAULTS = {
     "queue": {"enabled": "false", "max_age_minutes": "5", "retry_seconds": "10", "hold_on_problem": "false"},
     # 2.0.7: Wartungsfenster – Systemupdate und Neustart (standardmässig aus)
     "maintenance": {"mode": "off", "updates": "security", "interval": "weekly", "weekday": "sun", "monthday": "1", "time": "02:00"},
-    "label": {"default_fix": "55,31,3,3", "svg_renderer": "auto"},   # 2.0.9 (Punkt 103): festes Format für neu hinzugefügte Zebra
+    "label": {"default_fix": "55,31,3,3", "svg_renderer": "auto", "center": "true", "learned_rolls": ""},   # 2.0.9 (Punkt 103): festes Format für neu hinzugefügte Zebra
     "update": {"repo": "LinPrint/LinPrint", "check": "true", "channel": "stable"},
     "stats": {"head_warn_km": "0"},
     "diagnose": {"targets": ""},
@@ -364,6 +364,9 @@ CONFIG_DOCS = {
     "printers.portal_image": ("Etiketten vom Befundportal als Bild drucken statt der mitgeschickten ZPL (true/false)", "bool", False),
     "printers.auto_resume": ("Nach dem Rollenwechsel einen dadurch pausierten Zebra automatisch fortsetzen (true/false)", "bool", False),
     "printers.calibrate_on_roll": ("Nach dem Rollenwechsel einmal kalibrieren, wenn der Zebra beim Schliessen der Klappe nicht selbst misst (true/false)", "bool", False),
+    "printers.roll_catalog": ("Neue Rolle aus dem Katalog (ZD410/ZD411, Standard 57 × 32 mm) eindeutig erkannt → Format ohne Klick übernehmen (true/false)", "bool", False),
+    "label.center": ("Portal-Etikett auf der eingelegten Rolle mittig setzen (true/false)", "bool", False),
+    "label.learned_rolls": ("Selbst gelernte Rollenformate (BreitexLänge=Format;…) – nur Masse", "str", False),
     "printers.auto_media": ("Festes Format bei kleinerer eingelegter Rolle automatisch verkleinern und mittig setzen (true/false)", "bool", False),
     "general.api_hint_done": ("Hinweis „Druck-API im Befundportal eintragen“ in der Glocke ausblenden (true/false)", "bool", False),
     "printers.status_check": ("Zebra-Status vor jedem Druck prüfen und im Auftrag vermerken (Papier leer, Deckel offen …)", "bool", False),
@@ -2072,9 +2075,98 @@ def media_suggestion(fx, w_mm, h_mm):
     return (_half(min(fx[0], w_mm - left)), _half(h_mm - top), left, top)
 
 
+# 2.1.0: Rollenkatalog ZD410/ZD411 (Druckbreite 56 mm bzw. 54 mm bei 300 dpi). Standard: Zebra Z-Select 2000D
+# 57 × 32 mm, Art.-Nr. 800262-125. Dazu je zwei Formate kürzer und länger sowie gängige schmalere Rollen.
+ROLL_CATALOG = (
+    {"w": 57, "h": 32, "part": "800262-125", "std": True, "fix": "55,31,3,3"},
+    {"w": 57, "h": 25}, {"w": 57, "h": 19},
+    {"w": 57, "h": 38}, {"w": 57, "h": 51},
+    {"w": 51, "h": 25}, {"w": 51, "h": 32}, {"w": 50, "h": 25}, {"w": 50, "h": 30},
+    {"w": 38, "h": 25}, {"w": 32, "h": 25}, {"w": 25, "h": 25},
+)
+ROLL_TOL = 1.5   # mm – so genau misst der Zebra die Länge
+
+
+def roll_fix(w, h):
+    """Festes Format (Breite, Höhe, Rand links, Rand oben) zu einer Rolle – wie beim Standard 57 × 32 → 55,31,3,3."""
+    m = 3 if h >= 30 else (2.5 if h >= 24 else 2)
+    return ",".join(f"{v:g}" for v in (max(10, w - 2), max(10, h - 1), m, m))
+
+
+def _roll_key(w, h):
+    return f"{w:g}x{h:g}"
+
+
+def learned_rolls(cfg=None):
+    """Selbst gelernte Formate (bei „Übernehmen“ gespeichert): [{w, h, fix, learned}] – nur Masse, keine Inhalte."""
+    cfg = cfg or SERVE_CFG[0]
+    out = []
+    for part in str((cfg.get("label", "learned_rolls", "") if cfg else "") or "").split(";"):
+        try:
+            k, fix = part.split("=", 1)
+            w, h = (float(x) for x in k.lower().split("x"))
+            out.append({"w": w, "h": h, "fix": parse_label_fix(fix), "learned": True})
+        except (ValueError, PrintError):
+            continue
+    return out
+
+
+def roll_catalog(cfg=None):
+    """Katalog + gelernte Formate; gelernte ersetzen gleiche Masse aus dem Katalog."""
+    learned = learned_rolls(cfg)
+    have = {(r["w"], r["h"]) for r in learned}
+    base = [dict(r, fix=r.get("fix") or roll_fix(r["w"], r["h"])) for r in ROLL_CATALOG if (r["w"], r["h"]) not in have]
+    return base + learned
+
+
+def learn_roll(cfg, w, h, fix):
+    """Übernommenes Format merken (höchstens 20). Gleiche Masse werden überschrieben."""
+    if not cfg or not w or not h or not fix:
+        return
+    key = _roll_key(_half(float(w)), _half(float(h)))
+    items = [x for x in str(cfg.get("label", "learned_rolls", "") or "").split(";") if x and not x.lower().startswith(key + "=")]
+    items = (items + [f"{key}={fix}"])[-20:]
+    cfg.set("label", "learned_rolls", ";".join(items))
+    cfg.save()
+
+
+def printer_roll(p, cfg=None):
+    """Welche Rolle ist laut LinPrint eingelegt? Aus „roll_mm“ oder – wenn das feste Format einem Katalogformat
+    entspricht – aus dem Katalog. None = unbekannt."""
+    try:
+        w, h = (float(x) for x in str(p.get("roll_mm") or "").lower().split("x"))
+        return {"w": w, "h": h}
+    except ValueError:
+        pass
+    fix = str(p.get("fix_mm") or "")
+    return next(({"w": r["w"], "h": r["h"]} for r in roll_catalog(cfg) if fix and r["fix"] == fix), None)
+
+
+def _apply_roll(p, roll, measured):
+    """Eindeutig erkannte Rolle ohne Klick übernehmen (Info in der Glocke). True = übernommen."""
+    cfg = SERVE_CFG[0]
+    if not cfg or not cfg.getbool("printers", "roll_catalog"):
+        return False
+    name = p.get("name", "")
+    try:
+        set_printer_label(cfg, name, fit="fixed", fix=roll["fix"], roll=_roll_key(roll["w"], roll["h"]))
+    except Exception as e:
+        log.warning("%s: Rolle %s nicht übernommen: %s", name, _roll_key(roll["w"], roll["h"]), e)
+        return False
+    p.update(fix_mm=roll["fix"], label_fit="fixed", roll_mm=_roll_key(roll["w"], roll["h"]))   # gilt schon für diesen Auftrag
+    what = f"{roll['w']:g} × {roll['h']:g} mm" + (f" ({roll['part']})" if roll.get("part") else "")
+    log.info("%s: neue Rolle erkannt (gemessen %g mm lang) → %s, Format %s", name, measured, what, roll["fix"])
+    try:
+        NOTICES.add(f"Neue Rolle bei {name}: {what}", f"Format {roll['fix']} automatisch übernommen", link="raw-card")
+    except Exception:
+        pass
+    return True
+
+
 def media_check(p, geom):
-    """Gemessenes Etikett mit dem festen Format vergleichen. Abweichung > 1,5 mm → Vorschlag (Glocke, Drucker,
-    vereinfachte Ansicht). Die Länge misst der Zebra selbst; die Breite kennt er nur aus seiner Einstellung."""
+    """Gemessenes Etikett mit dem festen Format vergleichen. Abweichung > 1,5 mm → Rolle im Katalog suchen (2.1.0):
+    eindeutig → ohne Klick übernehmen; mehrere oder unbekannt → Vorschlag (Glocke, Drucker, vereinfachte Ansicht).
+    Die Länge misst der Zebra selbst; die Breite kennt er nur aus seiner Einstellung."""
     name, fx = p.get("name", ""), label_fix(p)
     if not fx or (p.get("language") or "zpl") != "zpl":
         MEDIA_SUGGEST.pop(name, None)
@@ -2082,22 +2174,30 @@ def media_check(p, geom):
     dpi = int(p.get("dpi") or 203)
     w_mm, h_mm = _half(geom["width"] * 25.4 / dpi), _half(geom["length"] * 25.4 / dpi)
     need_w, need_h = fx[0] + fx[2], fx[1] + fx[3]
-    if abs(h_mm - need_h) <= 1.5:
+    cur = printer_roll(p)
+    if abs(h_mm - need_h) <= ROLL_TOL or (cur and abs(h_mm - cur["h"]) <= ROLL_TOL):
         # Auslöser ist nur die Länge: die misst der Zebra zuverlässig. Die „Breite“ ist bloss seine Einstellung
         # (ezpl.print_width) – sonst gäbe es bei vielen Druckern dauernd Vorschläge, obwohl alles passt.
         MEDIA_SUGGEST.pop(name, None)       # passt (wieder) – Vorschlag weg
         return None
-    sug = media_suggestion(fx, w_mm, h_mm)
+    hits = sorted((r for r in roll_catalog() if abs(r["h"] - h_mm) <= ROLL_TOL), key=lambda r: abs(r["h"] - h_mm))
+    prev_w = cur["w"] if cur else min(ROLL_WIDTHS, key=lambda x: abs(x - (fx[0] + 2)))
+    same_w = [r for r in hits if abs(r["w"] - prev_w) <= 1]
+    pick = hits[0] if len(hits) == 1 else (same_w[0] if len(same_w) == 1 else None)   # bisherige Breite gewinnt
+    if pick and _apply_roll(p, pick, h_mm):
+        MEDIA_SUGGEST.pop(name, None)
+        return None
+    sug = pick["fix"] if pick else (same_w or hits)[0]["fix"] if hits else ",".join(f"{v:g}" for v in media_suggestion(fx, w_mm, h_mm))
     old = MEDIA_SUGGEST.get(name)
-    MEDIA_SUGGEST[name] = {"w": w_mm, "h": h_mm, "fix": ",".join(f"{v:g}" for v in sug),
+    MEDIA_SUGGEST[name] = {"w": w_mm, "h": h_mm, "fix": sug,
                            "current": ",".join(f"{v:g}" for v in fx), "time": time.strftime("%Y-%m-%d %H:%M"),
-                           "smaller": h_mm < need_h - 1.5}
+                           "smaller": h_mm < need_h - ROLL_TOL,
+                           "choices": [{"roll": _roll_key(r["w"], r["h"]), "fix": r["fix"], "part": r.get("part", ""),
+                                        "learned": bool(r.get("learned"))} for r in hits]}
     if not old or old.get("fix") != MEDIA_SUGGEST[name]["fix"]:
-        log.info("%s: Etikett gemessen %g × %g mm, eingestellt %g × %g mm (Rand %g/%g) → Vorschlag %s",
-                 name, w_mm, h_mm, fx[0], fx[1], fx[2], fx[3], MEDIA_SUGGEST[name]["fix"])
+        log.info("%s: Etikett gemessen %g × %g mm, eingestellt %g × %g mm (Rand %g/%g) → Vorschlag %s (%d im Katalog)",
+                 name, w_mm, h_mm, fx[0], fx[1], fx[2], fx[3], MEDIA_SUGGEST[name]["fix"], len(hits))
     return MEDIA_SUGGEST[name]
-
-
 # --------------------------------------------------------------------------
 # 2.0.5: Etikettengrösse – Vorlage des Portals mit dem Etikett im Drucker vergleichen,
 # bei Abweichung mittig setzen und nötigenfalls verkleinern (Barcode-Striche auf ganze Punkte)
@@ -2334,6 +2434,13 @@ def svg_fixed_zpl(p, svg, copies=1):
         L0 += max(0.0, (W - ex * s / s0) / 2)
         T0 += max(0.0, (H - ey * s / s0) / 2)
         W, H = W + 2 * m - L0, H + 2 * m - T0
+    elif _cfg_bool("label", "center"):   # 2.1.0: Portal-Etikett auf der eingelegten Rolle mittig
+        roll = printer_roll(p)
+        if roll:
+            RW, RH = d(roll["w"]), d(roll["h"])
+            cw2, ch2 = ex * s / s0, ey * s / s0
+            L0, T0 = max(m, (RW - cw2) / 2), max(m, (RH - ch2) / 2)
+            W, H = max(RW - L0, cw2), max(RH - T0, ch2)
     tx, ty = L0 - info["ox"] * s, T0 - info["oy"] * s
     if info["module"]:
         tx += round(info["mx"] * s + tx) - (info["mx"] * s + tx)
@@ -2428,7 +2535,7 @@ def zpl_shift(zpl, p):
     return re.sub(rb"\^XA", b"^XA^LH%d,%d" % (max(0, dx), max(0, dy)), zpl)
 
 
-def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=None, fix=None):
+def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=None, fix=None, roll=None):
     """Etikettenbreite (mm), Anpassung (auto|warn|off|fixed), Feinabgleich (mm) und festes Format eines Zebra speichern."""
     printers = cfg.manual_printers()
     p = next((x for x in printers if x["name"] == name), None)
@@ -2446,6 +2553,21 @@ def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=Non
     if fix is not None:
         p["fix_mm"] = parse_label_fix(fix)
         p.pop("fix_confirm", None)   # Werte bestätigt → Erinnerung weg
+        sug = MEDIA_SUGGEST.get(name)
+        if roll is None and not sug:
+            p.pop("roll_mm", None)   # Format von Hand geändert – eingelegte Rolle unbekannt
+    if roll is not None:
+        try:
+            rw, rh = (_half(float(str(x).replace(",", "."))) for x in str(roll).lower().split("x"))
+        except ValueError:
+            rw = rh = 0
+        if roll and not (10 <= rw <= 120 and 10 <= rh <= 300):
+            raise PrintError("Rolle: Breite x Länge in mm – z. B. 57x32")
+        p["roll_mm"] = f"{rw:g}x{rh:g}" if roll else ""
+        sug = MEDIA_SUGGEST.get(name)
+        if roll and fix and sug and not any(c["roll"] == p["roll_mm"] and c["fix"] == p["fix_mm"] and not c["learned"]
+                                            for c in sug.get("choices", [])):
+            learn_roll(cfg, rw, rh, p["fix_mm"])   # 2.1.0: übernommenes Format für die nächste Rolle merken
     if p.get("label_fit") == "fixed" and not label_fix(p):
         raise PrintError("Festes Format: Breite, Höhe und Rand eintragen – z. B. 55,31,3,3")
     for key, v in (("shift_x_mm", shift_x), ("shift_y_mm", shift_y)):
@@ -2460,7 +2582,7 @@ def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=Non
     _LABEL_GEOM.pop(name, None)
     LABEL_WARN.pop(name, None)
     MEDIA_SUGGEST.pop(name, None)   # 2.0.11: Format übernommen bzw. geändert
-    return {k: p.get(k, "") for k in ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm")}
+    return {k: p.get(k, "") for k in ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm", "roll_mm")}
 
 
 def set_printer_address(cfg, name, ip, port=None):
@@ -6767,7 +6889,7 @@ def add_raw_printer(cfg, name, conn="network", ip="", port="9100", device="", la
     if model:
         entry["model"] = model
     old = next((p for p in cfg.manual_printers() if p["name"] == name), None)
-    keep = ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm", "fix_confirm")
+    keep = ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm", "fix_confirm", "roll_mm")
     if old and any(old.get(k) for k in keep):   # gleicher Drucker neu eingerichtet: Etiketteneinstellungen behalten
         entry.update({k: old[k] for k in keep if old.get(k)})
     elif language == "zpl":   # 2.0.9 (Punkt 103): festes Format von Anfang an führend, bis zur Bestätigung erinnern
@@ -8540,7 +8662,7 @@ class WebHandler(BaseHandler):
                 "praxis": load_praxis(self.cfg), "web_mode": web_mode(self.cfg), "packaged": is_packaged(),
                 "label_warn": LABEL_WARN, "mail_support": self.cfg.get("status", "support_email", ""),
                 "ticket_email": self.cfg.get("ticket", "email", ""),
-                "label_cfg": {x["name"]: {k: x.get(k, "") for k in ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm")}
+                "label_cfg": {x["name"]: {k: x.get(k, "") for k in ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm", "roll_mm")}
                               for x in self.cfg.manual_printers() if x.get("language", "zpl") == "zpl"},
                 "label_unset": label_unset(self.cfg),
                 "easy": easy_info(self.cfg), "portal_domains": self.cfg.get("status", "portal_domains", ""),
@@ -8640,7 +8762,8 @@ class WebHandler(BaseHandler):
             result.update(set_printer_address(self.cfg, data.get("name"), data.get("ip"), data.get("port")))
         elif path == "/ui/api/printers/label":
             result["label"] = set_printer_label(self.cfg, data.get("name"), data.get("width"), data.get("fit"),
-                                                data.get("shift_x"), data.get("shift_y"), data.get("fix"))
+                                                data.get("shift_x"), data.get("shift_y"), data.get("fix"),
+                                                roll=data.get("roll"))
         elif path == "/ui/api/printers/rename":
             result.update(rename_printer(self.cfg, data.get("name"), data.get("new"), user))
         elif path == "/ui/api/printers/delete":
@@ -11695,14 +11818,17 @@ function ntToggle(o){const e=$("nt");e.classList.toggle("open",o===undefined?!e.
 function ntGo(id,printer){ntToggle(false);if(String(id).startsWith("labfmt:"))return lbfDlg(id.slice(7));if(printer)return goPrinter(printer);pgShow(id,true)}
 /* 2.0.9 (Punkt 102): Etikettenformat festlegen – Fenster nach dem Hinzufügen eines Zebra bzw. bei der ersten Anmeldung */
 /* 2.0.11: neue Rolle erkannt – Vorschlag mit einem Klick übernehmen, „Anpassen …“ öffnet das Format vorausgefüllt */
-function mediaBtns(n){const m=(S.media_suggest||{})[n];if(!m)return"";const f=m.fix.split(",");
+function mediaBtns(n){const m=(S.media_suggest||{})[n];if(!m)return"";const f=m.fix.split(","),C=m.choices||[];
+ /* 2.1.0: mehrere Rollen im Katalog mit gleicher Länge → je ein Knopf (Rollenmass) */
+ if(C.length>1)return C.map((c,i)=>`<button class="small${i?"":" pri"}" onclick='mediaTake(${J(n)},${i})'>${esc(c.roll.replace("x"," × "))} mm${c.part?" · "+esc(c.part):""}</button>`).join(" ")+` <button class="small" onclick='mediaDlg(${J(n)})'>${esc(T("Anpassen …"))}</button>`;
  return `<button class="small pri" onclick='mediaTake(${J(n)})'>${esc(T("Übernehmen"))}: ${esc(f[0])} × ${esc(f[1])} mm</button> <button class="small" onclick='mediaDlg(${J(n)})'>${esc(T("Anpassen …"))}</button>`}
 function mediaBanner(){const L=Object.entries((S&&S.media_suggest)||{});
  const h=L.map(([n,m])=>`<div class="alert warn msug-i"><b>${esc(T("Neue Rolle bei {0}").replace("{0}",n))}: ${esc(T("ca. {0} mm").replace("{0}",m.w+" × "+m.h))}</b>
   <span class="small">${esc(T("Eingestellt: {0} mm. LinPrint passt die Etiketten bis dahin selbst an.").replace("{0}",m.current.split(",").slice(0,2).join(" × ")))}</span>
   <div class="btns">${mediaBtns(n)}</div></div>`).join("");["msug-s","msug-r"].forEach(id=>{const e=$(id);if(e&&e._h!==h){e._h=h;e.innerHTML=h}})}
-function mediaTake(n){const m=(S.media_suggest||{})[n];if(!m)return;
- api("/ui/api/printers/label",{name:n,fit:"fixed",fix:m.fix}).then(()=>{toast("✓ "+T("Etikettenformat festgelegt")+": "+n+" ("+m.fix+")");load()}).catch(e=>toast(e.message,false))}
+function mediaTake(n,i){const m=(S.media_suggest||{})[n];if(!m)return;const c=(m.choices||[])[i||0],fix=c?c.fix:m.fix,
+ roll=c?c.roll:(Math.max(10,Math.round(+m.fix.split(",")[0]+2))+"x"+m.h);   /* unbekannte Rolle → wird gelernt */
+ api("/ui/api/printers/label",{name:n,fit:"fixed",fix,roll}).then(()=>{toast("✓ "+T("Etikettenformat festgelegt")+": "+n+" ("+fix+")");load()}).catch(e=>toast(e.message,false))}
 function mediaDlg(n){const m=(S.media_suggest||{})[n];lbfDlg(n,m?m.fix:null,m)}
 function lbfDlg(name,pre,media){const v=(pre||((S.label_cfg||{})[name]||{}).fix_mm||"55,31,3,3").split(",");
  const d=cfOpen(`<h3>${esc(T("Etikettenformat festlegen"))}: ${esc(name)}</h3><div class="bd">
@@ -11713,7 +11839,8 @@ function lbfDlg(name,pre,media){const v=(pre||((S.label_cfg||{})[name]||{}).fix_
   <div class="ft"><button onclick="$('cf-dlg').close()">${esc(T("Später"))}</button><button class="pri" id="lbf-go">${esc(T("Festlegen"))}</button></div>`);
  const rw=$("lbf-rw");if(rw)rw.onchange=()=>{const ins=d.querySelectorAll(".four input");ins[0].value=Math.max(10,+rw.value-(+ins[2].value||0))};
  $("lbf-go").onclick=async()=>{const fix=[...d.querySelectorAll(".four input")].map(i=>i.value||"0").join(",");
-  try{await api("/ui/api/printers/label",{name,fit:"fixed",fix});d.close();toast(T("Etikettenformat festgelegt")+": "+name+" ("+fix+")");await load()}catch(e){toast(e.message,false)}}}
+  const rw=$("lbf-rw"),roll=media&&rw?rw.value+"x"+media.h:undefined;
+  try{await api("/ui/api/printers/label",{name,fit:"fixed",fix,roll});d.close();toast(T("Etikettenformat festgelegt")+": "+name+" ("+fix+")");await load()}catch(e){toast(e.message,false)}}}
 let LBF_T=0;
 function lbfAuto(){if(!S||!S.label_unset||!S.label_unset.length||document.body.classList.contains("simple"))return;
  if(document.querySelector("dialog[open]")){clearTimeout(LBF_T);LBF_T=setTimeout(lbfAuto,3000);return}   /* anderes Fenster offen → später */
@@ -12222,6 +12349,10 @@ FEATURES = [
      "Nach dem Schliessen der Klappe automatisch weiterdrucken – kein „Fortsetzen“ nötig", "bool"),
     ("auto_media", "printers", "auto_media", "Drucken", "Kleinere Etiketten automatisch anpassen",
      "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen", "bool"),
+    ("roll_catalog", "printers", "roll_catalog", "Drucken", "Neue Rolle selbst erkennen",
+     "Rolle aus dem Katalog (Standard 57 × 32 mm) eindeutig erkannt: Format ohne Klick übernehmen", "bool"),
+    ("label_center", "label", "center", "Drucken", "Etikett mittig setzen",
+     "Portal-Etikett auf der eingelegten Rolle zentrieren", "bool"),
     ("calibrate_on_roll", "printers", "calibrate_on_roll", "Drucken", "Etikettenlänge nach dem Rollenwechsel messen",
      "Misst der Zebra beim Schliessen der Klappe nicht selbst, kalibriert LinPrint einmal (1–3 Etiketten Vorschub)", "bool"),
     ("hold", "queue", "hold_on_problem", "Drucken", "Aufträge bei Papier leer / Deckel offen zurückhalten",

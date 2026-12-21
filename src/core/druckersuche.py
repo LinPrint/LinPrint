@@ -548,7 +548,7 @@ def add_raw_printer(cfg, name, conn="network", ip="", port="9100", device="", la
     if model:
         entry["model"] = model
     old = next((p for p in cfg.manual_printers() if p["name"] == name), None)
-    keep = ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm", "fix_confirm")
+    keep = ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm", "fix_confirm", "roll_mm")
     if old and any(old.get(k) for k in keep):   # gleicher Drucker neu eingerichtet: Etiketteneinstellungen behalten
         entry.update({k: old[k] for k in keep if old.get(k)})
     elif language == "zpl":   # 2.0.9 (Punkt 103): festes Format von Anfang an führend, bis zur Bestätigung erinnern

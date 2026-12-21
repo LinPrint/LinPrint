@@ -1592,14 +1592,17 @@ function ntToggle(o){const e=$("nt");e.classList.toggle("open",o===undefined?!e.
 function ntGo(id,printer){ntToggle(false);if(String(id).startsWith("labfmt:"))return lbfDlg(id.slice(7));if(printer)return goPrinter(printer);pgShow(id,true)}
 /* 2.0.9 (Punkt 102): Etikettenformat festlegen – Fenster nach dem Hinzufügen eines Zebra bzw. bei der ersten Anmeldung */
 /* 2.0.11: neue Rolle erkannt – Vorschlag mit einem Klick übernehmen, „Anpassen …“ öffnet das Format vorausgefüllt */
-function mediaBtns(n){const m=(S.media_suggest||{})[n];if(!m)return"";const f=m.fix.split(",");
+function mediaBtns(n){const m=(S.media_suggest||{})[n];if(!m)return"";const f=m.fix.split(","),C=m.choices||[];
+ /* 2.1.0: mehrere Rollen im Katalog mit gleicher Länge → je ein Knopf (Rollenmass) */
+ if(C.length>1)return C.map((c,i)=>`<button class="small${i?"":" pri"}" onclick='mediaTake(${J(n)},${i})'>${esc(c.roll.replace("x"," × "))} mm${c.part?" · "+esc(c.part):""}</button>`).join(" ")+` <button class="small" onclick='mediaDlg(${J(n)})'>${esc(T("Anpassen …"))}</button>`;
  return `<button class="small pri" onclick='mediaTake(${J(n)})'>${esc(T("Übernehmen"))}: ${esc(f[0])} × ${esc(f[1])} mm</button> <button class="small" onclick='mediaDlg(${J(n)})'>${esc(T("Anpassen …"))}</button>`}
 function mediaBanner(){const L=Object.entries((S&&S.media_suggest)||{});
  const h=L.map(([n,m])=>`<div class="alert warn msug-i"><b>${esc(T("Neue Rolle bei {0}").replace("{0}",n))}: ${esc(T("ca. {0} mm").replace("{0}",m.w+" × "+m.h))}</b>
   <span class="small">${esc(T("Eingestellt: {0} mm. LinPrint passt die Etiketten bis dahin selbst an.").replace("{0}",m.current.split(",").slice(0,2).join(" × ")))}</span>
   <div class="btns">${mediaBtns(n)}</div></div>`).join("");["msug-s","msug-r"].forEach(id=>{const e=$(id);if(e&&e._h!==h){e._h=h;e.innerHTML=h}})}
-function mediaTake(n){const m=(S.media_suggest||{})[n];if(!m)return;
- api("/ui/api/printers/label",{name:n,fit:"fixed",fix:m.fix}).then(()=>{toast("✓ "+T("Etikettenformat festgelegt")+": "+n+" ("+m.fix+")");load()}).catch(e=>toast(e.message,false))}
+function mediaTake(n,i){const m=(S.media_suggest||{})[n];if(!m)return;const c=(m.choices||[])[i||0],fix=c?c.fix:m.fix,
+ roll=c?c.roll:(Math.max(10,Math.round(+m.fix.split(",")[0]+2))+"x"+m.h);   /* unbekannte Rolle → wird gelernt */
+ api("/ui/api/printers/label",{name:n,fit:"fixed",fix,roll}).then(()=>{toast("✓ "+T("Etikettenformat festgelegt")+": "+n+" ("+fix+")");load()}).catch(e=>toast(e.message,false))}
 function mediaDlg(n){const m=(S.media_suggest||{})[n];lbfDlg(n,m?m.fix:null,m)}
 function lbfDlg(name,pre,media){const v=(pre||((S.label_cfg||{})[name]||{}).fix_mm||"55,31,3,3").split(",");
  const d=cfOpen(`<h3>${esc(T("Etikettenformat festlegen"))}: ${esc(name)}</h3><div class="bd">
@@ -1610,7 +1613,8 @@ function lbfDlg(name,pre,media){const v=(pre||((S.label_cfg||{})[name]||{}).fix_
   <div class="ft"><button onclick="$('cf-dlg').close()">${esc(T("Später"))}</button><button class="pri" id="lbf-go">${esc(T("Festlegen"))}</button></div>`);
  const rw=$("lbf-rw");if(rw)rw.onchange=()=>{const ins=d.querySelectorAll(".four input");ins[0].value=Math.max(10,+rw.value-(+ins[2].value||0))};
  $("lbf-go").onclick=async()=>{const fix=[...d.querySelectorAll(".four input")].map(i=>i.value||"0").join(",");
-  try{await api("/ui/api/printers/label",{name,fit:"fixed",fix});d.close();toast(T("Etikettenformat festgelegt")+": "+name+" ("+fix+")");await load()}catch(e){toast(e.message,false)}}}
+  const rw=$("lbf-rw"),roll=media&&rw?rw.value+"x"+media.h:undefined;
+  try{await api("/ui/api/printers/label",{name,fit:"fixed",fix,roll});d.close();toast(T("Etikettenformat festgelegt")+": "+name+" ("+fix+")");await load()}catch(e){toast(e.message,false)}}}
 let LBF_T=0;
 function lbfAuto(){if(!S||!S.label_unset||!S.label_unset.length||document.body.classList.contains("simple"))return;
  if(document.querySelector("dialog[open]")){clearTimeout(LBF_T);LBF_T=setTimeout(lbfAuto,3000);return}   /* anderes Fenster offen → später */

@@ -5,7 +5,7 @@
 DEFAULTS = {
     "logging": {"level": "INFO", "retention_days": "7", "capture_until": "0"},
     "printers": {"document": "", "label": "", "unknown_fallback": "true", "status_check": "false", "portal_image": "false",
-                 "auto_resume": "true", "auto_media": "true",    # 2.0.9: Rollenwechsel ohne Eingriff (Plug & Play)
+                 "auto_resume": "true", "auto_media": "true", "roll_catalog": "true",    # 2.0.9: Rollenwechsel ohne Eingriff (Plug & Play)
                  "calibrate_on_roll": "true"},                    # 2.0.11: Etikettenlänge nach dem Rollenwechsel messen
     "jobs": {"reprint_minutes": "10"},
     "alerts": {"webhook_url": "", "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": "587",
@@ -20,7 +20,7 @@ DEFAULTS = {
     "queue": {"enabled": "false", "max_age_minutes": "5", "retry_seconds": "10", "hold_on_problem": "false"},
     # 2.0.7: Wartungsfenster – Systemupdate und Neustart (standardmässig aus)
     "maintenance": {"mode": "off", "updates": "security", "interval": "weekly", "weekday": "sun", "monthday": "1", "time": "02:00"},
-    "label": {"default_fix": "55,31,3,3", "svg_renderer": "auto"},   # 2.0.9 (Punkt 103): festes Format für neu hinzugefügte Zebra
+    "label": {"default_fix": "55,31,3,3", "svg_renderer": "auto", "center": "true", "learned_rolls": ""},   # 2.0.9 (Punkt 103): festes Format für neu hinzugefügte Zebra
     "update": {"repo": "LinPrint/LinPrint", "check": "true", "channel": "stable"},
     "stats": {"head_warn_km": "0"},
     "diagnose": {"targets": ""},
@@ -133,6 +133,9 @@ CONFIG_DOCS = {
     "printers.portal_image": ("Etiketten vom Befundportal als Bild drucken statt der mitgeschickten ZPL (true/false)", "bool", False),
     "printers.auto_resume": ("Nach dem Rollenwechsel einen dadurch pausierten Zebra automatisch fortsetzen (true/false)", "bool", False),
     "printers.calibrate_on_roll": ("Nach dem Rollenwechsel einmal kalibrieren, wenn der Zebra beim Schliessen der Klappe nicht selbst misst (true/false)", "bool", False),
+    "printers.roll_catalog": ("Neue Rolle aus dem Katalog (ZD410/ZD411, Standard 57 × 32 mm) eindeutig erkannt → Format ohne Klick übernehmen (true/false)", "bool", False),
+    "label.center": ("Portal-Etikett auf der eingelegten Rolle mittig setzen (true/false)", "bool", False),
+    "label.learned_rolls": ("Selbst gelernte Rollenformate (BreitexLänge=Format;…) – nur Masse", "str", False),
     "printers.auto_media": ("Festes Format bei kleinerer eingelegter Rolle automatisch verkleinern und mittig setzen (true/false)", "bool", False),
     "general.api_hint_done": ("Hinweis „Druck-API im Befundportal eintragen“ in der Glocke ausblenden (true/false)", "bool", False),
     "printers.status_check": ("Zebra-Status vor jedem Druck prüfen und im Auftrag vermerken (Papier leer, Deckel offen …)", "bool", False),

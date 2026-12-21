@@ -605,7 +605,7 @@ class WebHandler(BaseHandler):
                 "praxis": load_praxis(self.cfg), "web_mode": web_mode(self.cfg), "packaged": is_packaged(),
                 "label_warn": LABEL_WARN, "mail_support": self.cfg.get("status", "support_email", ""),
                 "ticket_email": self.cfg.get("ticket", "email", ""),
-                "label_cfg": {x["name"]: {k: x.get(k, "") for k in ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm")}
+                "label_cfg": {x["name"]: {k: x.get(k, "") for k in ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm", "roll_mm")}
                               for x in self.cfg.manual_printers() if x.get("language", "zpl") == "zpl"},
                 "label_unset": label_unset(self.cfg),
                 "easy": easy_info(self.cfg), "portal_domains": self.cfg.get("status", "portal_domains", ""),
@@ -705,7 +705,8 @@ class WebHandler(BaseHandler):
             result.update(set_printer_address(self.cfg, data.get("name"), data.get("ip"), data.get("port")))
         elif path == "/ui/api/printers/label":
             result["label"] = set_printer_label(self.cfg, data.get("name"), data.get("width"), data.get("fit"),
-                                                data.get("shift_x"), data.get("shift_y"), data.get("fix"))
+                                                data.get("shift_x"), data.get("shift_y"), data.get("fix"),
+                                                roll=data.get("roll"))
         elif path == "/ui/api/printers/rename":
             result.update(rename_printer(self.cfg, data.get("name"), data.get("new"), user))
         elif path == "/ui/api/printers/delete":

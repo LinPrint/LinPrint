@@ -234,6 +234,13 @@ def svg_fixed_zpl(p, svg, copies=1):
         L0 += max(0.0, (W - ex * s / s0) / 2)
         T0 += max(0.0, (H - ey * s / s0) / 2)
         W, H = W + 2 * m - L0, H + 2 * m - T0
+    elif _cfg_bool("label", "center"):   # 2.1.0: Portal-Etikett auf der eingelegten Rolle mittig
+        roll = printer_roll(p)
+        if roll:
+            RW, RH = d(roll["w"]), d(roll["h"])
+            cw2, ch2 = ex * s / s0, ey * s / s0
+            L0, T0 = max(m, (RW - cw2) / 2), max(m, (RH - ch2) / 2)
+            W, H = max(RW - L0, cw2), max(RH - T0, ch2)
     tx, ty = L0 - info["ox"] * s, T0 - info["oy"] * s
     if info["module"]:
         tx += round(info["mx"] * s + tx) - (info["mx"] * s + tx)
@@ -328,7 +335,7 @@ def zpl_shift(zpl, p):
     return re.sub(rb"\^XA", b"^XA^LH%d,%d" % (max(0, dx), max(0, dy)), zpl)
 
 
-def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=None, fix=None):
+def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=None, fix=None, roll=None):
     """Etikettenbreite (mm), Anpassung (auto|warn|off|fixed), Feinabgleich (mm) und festes Format eines Zebra speichern."""
     printers = cfg.manual_printers()
     p = next((x for x in printers if x["name"] == name), None)
@@ -346,6 +353,21 @@ def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=Non
     if fix is not None:
         p["fix_mm"] = parse_label_fix(fix)
         p.pop("fix_confirm", None)   # Werte bestätigt → Erinnerung weg
+        sug = MEDIA_SUGGEST.get(name)
+        if roll is None and not sug:
+            p.pop("roll_mm", None)   # Format von Hand geändert – eingelegte Rolle unbekannt
+    if roll is not None:
+        try:
+            rw, rh = (_half(float(str(x).replace(",", "."))) for x in str(roll).lower().split("x"))
+        except ValueError:
+            rw = rh = 0
+        if roll and not (10 <= rw <= 120 and 10 <= rh <= 300):
+            raise PrintError("Rolle: Breite x Länge in mm – z. B. 57x32")
+        p["roll_mm"] = f"{rw:g}x{rh:g}" if roll else ""
+        sug = MEDIA_SUGGEST.get(name)
+        if roll and fix and sug and not any(c["roll"] == p["roll_mm"] and c["fix"] == p["fix_mm"] and not c["learned"]
+                                            for c in sug.get("choices", [])):
+            learn_roll(cfg, rw, rh, p["fix_mm"])   # 2.1.0: übernommenes Format für die nächste Rolle merken
     if p.get("label_fit") == "fixed" and not label_fix(p):
         raise PrintError("Festes Format: Breite, Höhe und Rand eintragen – z. B. 55,31,3,3")
     for key, v in (("shift_x_mm", shift_x), ("shift_y_mm", shift_y)):
@@ -360,7 +382,7 @@ def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=Non
     _LABEL_GEOM.pop(name, None)
     LABEL_WARN.pop(name, None)
     MEDIA_SUGGEST.pop(name, None)   # 2.0.11: Format übernommen bzw. geändert
-    return {k: p.get(k, "") for k in ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm")}
+    return {k: p.get(k, "") for k in ("label_w_mm", "label_fit", "shift_x_mm", "shift_y_mm", "fix_mm", "roll_mm")}
 
 
 def set_printer_address(cfg, name, ip, port=None):
