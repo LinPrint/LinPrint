@@ -1731,6 +1731,17 @@ class V2011MediaTests(unittest.TestCase):
             lp.printer_label_dots = orig
 
 
+class V210BuildTests(unittest.TestCase):
+    """2.1.0: Code liegt in src/, linprint.py wird daraus gebaut – beides muss übereinstimmen."""
+
+    def test_linprint_py_matches_src(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if not os.path.isdir(os.path.join(root, "src")):
+            self.skipTest("kein src/ (z. B. installierte Kopie)")
+        r = subprocess.run([sys.executable, os.path.join(root, "tools", "build.py"), "--check"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
 

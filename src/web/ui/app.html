@@ -1,0 +1,365 @@
+</style></head><body>
+<header><h1><a href="#g0" id="b-home" title="Zur Übersicht" aria-label="Zur Übersicht" onclick="return goHome(event)">{{brand}}</a></h1><span class="chip" id="svc-chip">…</span><span class="chip q" id="q-chip" style="display:none"></span>
+ <button class="chip upd" id="upd-chip" style="display:none" onclick="openUpdate()"></button>
+ <div class="right"><button class="hb" id="b-con" title="LinPrint-Konsole" onclick="conToggle()" style="display:none">&gt;_</button>
+  <button class="hb" id="b-dbg" title="Debugging-Notizen" onclick="dbgToggle()" style="display:none"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9a4 4 0 018 0v5a4 4 0 01-8 0z"/><path d="M12 9v9M4 13h4M16 13h4M5 7l3 2M19 7l-3 2M5 19l3-2M19 19l-3-2M10 5l-1-2M14 5l1-2"/></svg></button>
+  <button class="hb" id="b-bell" title="Meldungen" onclick="ntToggle()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="n" id="nt-n" hidden></span><span class="d" id="nt-d" hidden></span></button>
+  <span class="seg"><span class="sw2" id="b-mode"><button data-m="simple">Vereinfacht</button><button data-m="advanced">Erweitert</button></span></span>
+  <details class="menu um" id="u-menu"><summary title="Konto, Sprache, Darstellung"><i data-ic="user"></i><span id="u-name">Menü</span><i data-ic="chev"></i></summary>
+   <div class="pop">
+    <button id="b-acc" onclick="closeMenus();openAccount()"><i data-ic="key"></i><span>Konto &amp; Passwort</span></button>
+    <button id="b-2fa" onclick="closeMenus();tfaDlg()"><i data-ic="shield"></i><span>Zwei-Faktor-Anmeldung</span><span class="tag" id="b-2fa-t"></span></button>
+    <label class="mi"><i data-ic="globe"></i><span>Sprache</span><select id="b-lang" onchange="setLang(this.value)"></select></label>
+    <label class="mi"><i data-ic="sun"></i><span>Darstellung</span><select id="b-theme" onchange="setTheme(this.value)"></select></label>
+    <button id="b-about" onclick="closeMenus();aboutOpen()"><i data-ic="info"></i><span>Über LinPrint</span></button>
+    <hr><button id="b-out" onclick="location='/logout'"><i data-ic="logout"></i><span>Abmelden</span></button>
+    <div class="ucopy" id="u-copy"></div>
+   </div></details></div></header>
+<nav id="side" aria-label="Navigation"></nav>
+<main>
+ <section class="card adv" id="ov-card"><h2>Übersicht</h2><p class="hint">Alle eingerichteten Drucker auf einen Blick – Klick auf eine Kachel öffnet den Drucker.</p><div id="ov" class="ovg"></div></section>
+ <div id="ov4" class="adv"></div><section class="card adv" id="reach-card" hidden></section>
+<div class="grid2 adv" id="top-grid">
+  <section class="card"><h2 data-t="defaults">Standarddrucker</h2>
+   <div class="row" style="align-items:flex-end">
+    <label style="flex:1 1 200px"><span data-t="labelprinter">Etikettendrucker (ZPL/SVG)</span><select id="d-label"></select></label>
+    <label style="flex:1 1 200px"><span data-t="docprinter">Dokumentdrucker (PDF)</span><select id="d-doc"></select></label>
+    <button class="pri" onclick="saveDefaults()" data-t="save">Speichern</button>
+   </div><p class="hint" id="d-doc-h" style="margin:8px 0 0"></p></section>
+  <section class="card"><h2 data-t="service">Dienst</h2><div class="kv" id="svc"></div></section>
+ </div>
+ <section class="card" id="q-card" style="display:none"><h2><span>Warteschlange</span><span class="badge warn" id="q-count"></span><span class="sp"></span>
+  <button onclick='qAct({action:"retry"})'>Alle jetzt senden</button><button class="del" onclick='cfAsk("Warteschlange leeren","Alle wartenden Aufträge werden gelöscht und nicht gedruckt.","Alle löschen",true).then(o=>o&&qAct({action:"clear"}))'>Alle löschen</button></h2>
+  <p class="hint" id="q-hint"></p><div id="queue"></div></section>
+ <section class="card simple-only" id="simple-card"><h2><span id="simple-title">Übersicht</span><span class="sp"></span><a class="small" id="st-link" href="/status" target="_blank" rel="noopener">Statusseite <i data-ic="ext"></i></a><button onclick="load()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+  <div id="sum"></div><div class="msug" id="msug-s"></div><div id="simple"></div><div id="simple-search"></div></section>
+ <section class="card simple-only" id="simple-setup" style="display:none"><h2>Einrichtung</h2>
+  <p class="hint">Das Wichtigste für eine Praxis mit einem Etikettendrucker. Alles Weitere unter „Erweitert“ (oben rechts).</p>
+  <div class="setup" id="setup-btns"></div></section>
+ <section class="card simple-only" id="recent-card"><h2>Letzte Drucke</h2><div id="recent"></div></section>
+ <section class="card adv" id="raw-card"><h2><span data-t="raw">Zebra- und Etikettendrucker</span><span class="sp"></span><button onclick="load()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2><div class="msug" id="msug-r"></div><div id="raw"></div></section>
+ <section class="card adv" id="search-card"><h2 data-t="search">Drucker suchen</h2>
+  <div class="row">
+   <label><span data-t="subnets">Netzwerk(e)</span><input id="s-net" size="30" placeholder="automatisch"></label>
+   <button class="pri" id="s-btn" onclick="startSearch()" data-t="scan">Suchen (Netzwerk + USB)</button>
+   <span style="width:10px"></span>
+   <label><span data-t="probe">Einzelne IP prüfen</span><input id="s-ip" size="16" placeholder="192.168.1.50"></label>
+   <button onclick="probe()" data-t="check">Prüfen</button>
+   <button onclick="openAdd({})" data-t="manualadd">Manuell hinzufügen…</button>
+  </div>
+  <div class="bar" id="s-bar" style="display:none"><div></div></div>
+  <div id="s-res"></div>
+ </section>
+ <section class="card adv" id="pv-card"><h2>Etikett prüfen &amp; drucken</h2>
+  <p class="hint">SVG oder PNG (z.B. eine Vorlage aus dem Befundportal) wählen: Die Vorschau zeigt genau das Bild, das an den Zebra geht – in dessen Auflösung und so auf das Etikett gesetzt, wie es gedruckt würde, ohne Papier zu verbrauchen. PDF-Dokumente gehen nie an den Zebra.</p>
+  <div class="row" style="margin-top:10px"><label>Datei (SVG/PNG)<input type="file" id="pv-file" accept=".svg,.png,image/svg+xml,image/png"></label>
+   <label>Drucker<select id="pv-printer"></select></label><button onclick="previewFile()">Vorschau</button><button class="pri" onclick="printFile()">Drucken</button></div>
+  <div id="pv-out"></div></section>
+ <section class="card adv" id="sys-card"><h2 data-t="system">Büro-/Dokumentdrucker (CUPS)</h2><div id="sys"></div></section>
+ <section class="card adv" id="st-card"><h2><span>Arbeitsplätze</span><span class="sp"></span><button onclick="openStation({})">Arbeitsplatz hinzufügen…</button></h2>
+  <p class="hint">Jeder PC druckt auf „seinen“ Drucker – erkannt an der IP-Adresse. Gilt, wenn das Befundportal keinen oder einen unbekannten Drucker schickt;
+   mit „immer“ auch dann, wenn ein anderer Drucker angefragt wird. Dein PC: <code id="my-ip"></code></p>
+  <div id="stations"></div>
+  <h4 style="margin-top:14px">Zuletzt gesehene PCs</h4><div id="clients"></div>
+  <div class="fx" style="margin-top:10px"><div class="tx"><b>Unbekannter Druckername → Arbeitsplatz-/Standarddrucker</b><span>Statt einer Fehlermeldung wird auf den Drucker des Arbeitsplatzes bzw. den Standarddrucker gedruckt.</span></div>
+   <button class="sw" id="fallback" role="switch" onclick='swAsk("fallback","Unbekannter Druckername → Standarddrucker",S.unknown_fallback,v=>api("/ui/api/stations/fallback",{on:v}))'><span class="lb">Aus</span><span class="tr"></span></button></div></section>
+ <section class="card adv" id="pc-card"><h2><span>PCs</span><span class="sp"></span><input id="pc-q" placeholder="Suchen: Name, IP, MAC" oninput="pcRender()" style="width:220px;margin:0;font-size:13px;font-weight:400;padding:6px 30px 6px 9px">
+  <button onclick="loadPcs()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+  <p class="hint">Jeder PC, der druckt, erscheint hier – erkannt an MAC-Adresse, Rechnername oder URL-ID, auch wenn sich die IP ändert. Ein zugeordneter Arbeitsplatz folgt dem PC. Nur Metadaten, keine Inhalte.</p>
+  <div id="pcs"><p class="empty">…</p></div></section>
+ <section class="card adv" id="stats-card"><h2><span>Statistik</span><span class="btns"><button class="sv pri" data-v="printer">Drucker</button><button class="sv" data-v="client">Arbeitsplätze / PCs</button></span>
+  <span class="sp"></span><span class="small" id="st-since"></span><button class="small" onclick="statsReset()">Zurücksetzen…</button><button onclick="loadStats()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+  <div id="st-sum" class="stsum"></div>
+  <div class="row" id="st-filter" style="display:none;margin-bottom:10px"><label>Drucker<select id="st-printer" onchange="loadStats()"></select></label>
+   <label>Zeitraum<select id="st-days" onchange="loadStats()"><option value="1">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="365">1 Jahr</option><option value="0">Gesamt</option></select></label>
+   <label>Suchen<input id="st-q" placeholder="IP, Name, Browser, Benutzer" oninput="renderStats()"></label></div>
+  <div id="stats"><p class="empty">–</p></div><div id="st-act"></div></section>
+ <section class="card adv" id="net-card"><h2><span>Netzwerk</span><span class="sp"></span><button onclick="loadNet()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+  <div id="net-now"><p class="empty">…</p></div>
+  <h3 class="sub" style="margin-top:16px">Adresse dieses LinPrint-Geräts ändern</h3>
+  <p class="hint">Nach dem Übernehmen ist LinPrint unter der neuen Adresse erreichbar. Dort innerhalb von 2 Minuten „Bestätigen“ klicken – sonst kehrt das Gerät automatisch zur alten Einstellung zurück. Am besten die IP zusätzlich im Router reservieren.</p>
+  <div class="form" style="padding:0;max-height:none">
+   <div class="seg"><label><input type="radio" name="nmode" value="static" checked onchange="netMode()"> Feste IP</label><label><input type="radio" name="nmode" value="dhcp" onchange="netMode()"> Automatisch (DHCP)</label></div>
+   <div id="net-static"><div class="two"><label>IP-Adresse / Präfix<input id="net-ip" placeholder="192.168.1.50/24"></label><label>Gateway<input id="net-gw" placeholder="192.168.1.1"></label></div>
+    <div class="two"><label>DNS (durch Komma getrennt)<input id="net-dns" placeholder="192.168.1.1, 1.1.1.1"></label><label>Hostname (optional)<input id="net-host" placeholder="linprint-empfang"></label></div></div>
+   <div><button class="pri" onclick="netAsk()">Übernehmen …</button></div></div>
+  <p class="small" style="margin-top:12px">Ohne Bildschirm: Datei <code>linprint-netz.txt</code> auf die Boot-Partition legen (Vorlage: <code>linprint net template</code>). Shell: <code>sudo linprint net set ip 192.168.1.50/24 --gateway 192.168.1.1</code></p>
+  <h3 class="sub" style="margin-top:18px">Ports</h3>
+  <p class="hint">Auf welchen Ports LinPrint lauscht. <b>Druck-API nur ändern, wenn der neue Port auch im Befundportal bzw. auf den Arbeitsplätzen eingetragen wird</b> – sonst wird nicht mehr gedruckt. Shell: <code>sudo linprint port</code></p>
+  <div id="ports"></div></section>
+ <section class="card adv" id="ca-card"><h2>Zertifikat verteilen</h2><div id="ca"><p class="empty">…</p></div></section>
+ <section class="card adv" id="tls-card"><h2><span>HTTPS-Zertifikat &amp; Browser</span><span class="sp"></span><a class="small" href="/linprint.crt">Zertifikat herunterladen</a><button onclick="loadStats()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+  <p class="hint">Welche PCs/Browser dem LinPrint-Zertifikat vertrauen (seit Dienststart). „Warnung weggeklickt“ oder „abgelehnt“: Zertifikat auf dem PC importieren – Anleitung in der Konsole: <code>linprint cert</code></p>
+  <div id="tls"></div>
+  <h3 class="sub">Firefox an den Arbeitsplätzen</h3>
+  <p class="hint">Neuere Firefox-Versionen blockieren standardmässig, dass eine Webseite (das Befundportal) Geräte im lokalen Netz anspricht – dann kommt in LinPrint nichts an und der Mitschnitt bleibt leer. Zusätzlich vertraut Firefox unter Linux dem LinPrint-Zertifikat nicht automatisch („URL ungültig“).</p>
+  <div class="form" style="padding:0;max-height:none"><label>Adressen des Befundportals (mit Komma)<input id="ff-dom" placeholder="www.portal.example.ch,portal.example.ch" autocomplete="off" spellcheck="false" oninput="this.dataset.dirty=1"></label>
+  <div class="acts"><button onclick="ffSave()">Speichern …</button><a class="btn" href="/ui/api/firefox/policies" download>policies.json herunterladen</a><a class="btn" href="/linprint.crt" download>linprint.crt herunterladen</a></div>
+  <div id="ff-cmd"></div>
+  <details class="small" style="margin-top:8px"><summary>So einrichten (pro Arbeitsplatz)</summary>
+   <p>Schnell, ohne Datei: in Firefox about:config öffnen, network.lna.skip-domains auf die Adressen des Portals setzen und Firefox neu starten – oder beim ersten Druck „Erlauben“ und „Für diese Website nicht mehr fragen“ wählen.</p>
+   <p>Dauerhaft (empfohlen): policies.json unter Linux nach /etc/firefox/policies/ kopieren, unter Windows in den Firefox-Ordner „distribution“. Unter Linux zusätzlich linprint.crt nach /usr/lib/mozilla/certificates/ kopieren. Firefox neu starten, Kontrolle unter about:policies.</p>
+  </details></div></section>
+ <section class="card adv" id="jobs-card"><h2 data-t="jobs">Letzte Druckaufträge</h2><div id="jobs"></div></section>
+ <div class="grid2 adv">
+  <section class="card adv" id="sc-card"><h2><span>Sicherheitscheck</span><span class="sp"></span><button onclick="loadSec()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+   <div class="fx" style="margin:0 0 12px"><div class="tx"><b>Gehärteter Modus</b><span>Nur HTTPS, Web-Konsole aus, keine Aktionen ohne Login, Druck-API nur aus dem Praxisnetz.</span></div>
+    <button class="sw" id="sc-hard" role="switch" onclick="hardAsk()"><span class="lb">Aus</span><span class="tr"></span></button></div>
+   <div id="sc"><p class="empty">…</p></div></section>
+  <section class="card adv" id="maint-card"><h2><span>Wartung: Update &amp; Neustart</span><span class="sp"></span><button onclick="loadMaint()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
+   <p class="hint">Hält das Gerät aktuell: Sicherung, Systemupdate und Neustart zu einer ruhigen Zeit. Kein Neustart, solange gedruckt wird. LinPrint selbst wird dabei nicht aktualisiert.</p>
+   <div id="maint-os" class="small" style="margin-bottom:10px"></div>
+   <div class="form" style="padding:0;max-height:none">
+    <label>Was soll passieren?<select id="mt-mode"><option value="off">Aus</option><option value="update_reboot">Systemupdate und Neustart (empfohlen)</option><option value="reboot">Nur Neustart</option></select></label>
+    <div class="two"><label>Updates<select id="mt-updates"><option value="security">Nur Sicherheitsupdates (empfohlen)</option><option value="all">Alle Updates</option></select></label>
+     <label>Rhythmus<select id="mt-interval"><option value="weekly">Wöchentlich</option><option value="daily">Täglich</option><option value="monthly">Monatlich</option></select></label></div>
+    <div class="two"><label id="mt-wd-l">Wochentag<select id="mt-weekday"><option value="mon">Montag</option><option value="tue">Dienstag</option><option value="wed">Mittwoch</option><option value="thu">Donnerstag</option><option value="fri">Freitag</option><option value="sat">Samstag</option><option value="sun">Sonntag</option></select></label>
+     <label id="mt-md-l">Tag im Monat<input id="mt-monthday" type="number" min="1" max="28"></label>
+     <label>Uhrzeit<input id="mt-time" type="time"></label></div>
+    <div class="btns"><button class="pri" onclick="maintSave()">Speichern …</button></div>
+    <div id="maint-next"></div>
+    <h3 class="sub">Jetzt ausführen</h3>
+    <div class="btns"><button onclick="maintCheck()">Nur nach Updates suchen</button><button class="del" onclick="maintRun('update_reboot')" id="mt-run-u">Update und Neustart jetzt durchführen …</button><button onclick="maintRun('reboot')">Nur neu starten …</button></div>
+    <div id="maint-check" style="margin-top:8px"></div>
+    <div id="maint-last" style="margin-top:8px"></div>
+   </div></section>
+  <section class="card adv" id="rmm-card"><h2>Überwachung (RMM)</h2>
+   <p class="hint">Standard aus. Es werden nur Zähler und Zustände gemeldet – nie Druckinhalte.</p>
+   <div id="fx-rmm"></div><div id="rmm"></div>
+   <div class="form two" style="margin-top:10px;padding:0"><label>Uptime Kuma: Push-URL (optional)<input id="rmm-kuma_push_url" placeholder="https://kuma.example.ch/api/push/…"></label>
+    <label>NinjaOne: benutzerdefiniertes Feld<input id="rmm-ninja_field" placeholder="linprintStatus"></label></div>
+   <div class="btns" style="margin-top:12px"><button onclick="rmmSave()">Speichern …</button></div></section>
+  <section class="card" id="sec-card"><h2>Sicherheit</h2>
+   <p class="hint">Zugriff auf dieses Gerät. Änderungen werden gesammelt und gemeinsam bestätigt.</p><div id="fx-sec"></div><div id="tfa-sec"></div></section>
+  <section class="card" id="mail-card"><h2>E-Mail<span class="sp"></span></h2>
+   <p class="hint">Über diesen Server verschickt LinPrint alle E-Mails: Benachrichtigungen, Support-Tickets und Debugging-Infos.</p>
+   <div class="form" style="padding:0;max-height:none;margin-top:8px">
+    <div class="two"><label>SMTP-Server<input id="al-smtp_host" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="smtp.beispiel.ch"></label><label>Port (587 STARTTLS, 465 SSL)<input id="al-smtp_port" type="number"></label></div>
+    <div class="two"><label>SMTP-Benutzer<input id="al-smtp_user" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label><label>SMTP-Passwort<input id="al-smtp_password" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label></div>
+    <div class="two"><label>Absender<input id="al-email_from" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="linprint@praxis.ch"></label>
+     <label style="flex-direction:row;align-items:center;gap:8px;margin-top:18px"><input type="checkbox" id="al-smtp_starttls" style="width:auto"> STARTTLS (bei Port 587)</label></div>
+    <div><button class="pri" onclick="alertSave('E-Mail-Einstellungen speichern')">Speichern …</button></div>
+    <h3 class="sub">Test-E-Mail</h3>
+    <div class="inl" style="max-width:560px"><input id="mt-to" type="email" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="an@beispiel.ch"><button onclick="mailTest()">Test-E-Mail senden …</button></div>
+    <div id="mt-st" style="margin-top:8px"></div>
+    <h3 class="sub">Empfangsdienst (ohne SMTP)</h3>
+    <p class="hint" style="margin:0 0 6px">Nur für Debugging-Infos: LinPrint schickt sie per HTTPS an einen eigenen Empfangsdienst (z.B. Google Apps Script), der sie als E-Mail weiterleitet. Anleitung: docs/relay-google-apps-script.md</p>
+    <div class="two"><label>Adresse (https://…)<input id="rl-url" oninput="this.dataset.dirty=1" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="https://script.google.com/macros/s/…/exec"></label><label>Token<input id="rl-tok" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label></div>
+    <div class="inl"><button class="pri" onclick="relaySave()">Speichern …</button><button onclick="relayTest()">Test senden</button><button id="rl-off" onclick="relayOff()">Ausschalten …</button><span id="rl-st" class="small"></span></div>
+    <h3 class="sub">Wofür wird die E-Mail genutzt?</h3><div class="kv" id="mail-use"></div>
+   </div></section>
+  <section class="card" id="al-card"><h2>Benachrichtigungen<span class="sp"></span><button onclick="alertTest()">Test senden</button></h2>
+   <p class="hint">Meldung an den IT-Support, wenn ein Drucker länger gestört ist, Aufträge verworfen wurden oder das Gerät neu gestartet hat. Ohne Patientendaten.</p>
+   <div class="form" style="padding:0;max-height:none;margin-top:8px">
+    <label>Webhook (Teams, Slack, Discord, ntfy …)<input id="al-webhook_url" placeholder="https://ntfy.sh/meine-praxis-drucker"></label>
+    <label>E-Mail an (mehrere mit Komma)<input id="al-email_to" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="support@example.ch"></label>
+    <p class="hint" id="al-mailhint" style="margin:0"></p>
+    <div class="two"><label>Melden nach (Minuten)<input id="al-after_minutes" type="number" min="1"></label>
+     <label style="flex-direction:row;align-items:center;gap:8px;margin-top:18px"><input type="checkbox" id="al-on_start" style="width:auto"> Meldung bei Neustart</label></div>
+    <div><button class="pri" onclick="alertSave()">Speichern</button></div><div id="al-last"></div>
+   </div></section>
+ </div>
+ <div class="grid2 adv">
+  <section class="card" id="bk-card"><h2>Sicherung</h2>
+   <p class="hint">Einstellungen, Drucker, Arbeitsplätze, Statistik und HTTPS-Zertifikat als eine Datei – für Hardwaretausch oder ein neues Gerät. Druckinhalte sind nie enthalten.</p>
+   <div class="row" style="margin-top:10px"><label>Passwort (optional, verschlüsselt die Datei)<input id="bk-pw" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label>
+    <button class="pri" onclick="backup()">Sicherung herunterladen</button></div>
+   <h4 style="margin-top:14px">Wiederherstellen</h4>
+   <div class="row"><label>Sicherungsdatei<input id="rs-file" type="file" accept=".gz,.enc,.tar.gz"></label>
+    <label>Passwort<input id="rs-pw" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label><button class="del" onclick="restore()">Wiederherstellen</button></div></section>
+  <section class="card" id="upd-card"><h2>Update<span class="sp"></span><button onclick="checkUpdate()">Jetzt prüfen</button></h2><div id="upd"></div></section>
+ </div>
+ <section class="card adv" id="tk-card"><h2>Support-Ticket</h2>
+  <p class="hint">Für den IT-Support: Ticket per E-Mail an <b id="tk-to">–</b>. Praxis-Stammdaten und Gerät werden automatisch ergänzt. <b>Keine Patientendaten eintragen.</b></p>
+  <div class="form" style="padding:0;max-height:none">
+   <div class="two"><label>Betreff<input id="tk-subject" maxlength="120" placeholder="z.B. Etikettendrucker Empfang druckt nicht"></label>
+    <label>Dringlichkeit<select id="tk-urgency"><option value="normal">Normal</option><option value="hoch">Hoch – stört den Praxisbetrieb</option><option value="dringend">Dringend – Drucken geht nicht</option></select></label></div>
+   <label>Was ist passiert?<textarea id="tk-text" rows="5" maxlength="4000" placeholder="Seit wann, welcher Drucker/PC, was wurde schon versucht?"></textarea></label>
+   <div class="two"><label>Rückruf an<input id="tk-callback" maxlength="160"></label><label>Erfasst von<input id="tk-author" maxlength="80" placeholder="Name des Supporters"></label></div>
+   <label class="chk"><input type="checkbox" id="tk-info" checked> Geräte-Infos anhängen (Version, Netzwerk, Zertifikat)</label>
+   <label class="chk"><input type="checkbox" id="tk-doctor" checked> Diagnose anhängen</label>
+   <label class="chk"><input type="checkbox" id="tk-errors" checked> Letzte Druckfehler anhängen (nur Zeit, Drucker, Fehler)</label>
+   <div class="btns"><button class="pri" onclick="tkSend()">Vorschau &amp; senden …</button><button onclick="tkMail()">Im E-Mail-Programm öffnen</button></div></div>
+  <h3 class="sub">Ticket-Empfänger</h3><p class="hint">Eigene Adresse nur für Tickets – unabhängig von Benachrichtigungen und Debugging. Leer = Support-E-Mail aus „Betreut von“.</p>
+  <div class="form" style="padding:0;max-height:none;max-width:640px"><label>E-Mail für Tickets<input id="tk-email" type="email" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder=""></label>
+   <div class="btns"><button class="pri" onclick="tkSaveTo()">Speichern …</button><button onclick="tkTest()">Test-Ticket senden …</button></div></div>
+  <div id="tk-st" style="margin-top:8px"></div></section>
+ <section class="card adv" id="px-card"><h2><span>Praxis</span></h2>
+  <p class="hint">Stammdaten der Praxis für den IT-Support und für Support-Tickets. Der Praxisname erscheint auch neben dem Logo und auf der Statusseite. Keine Patientendaten.</p>
+  <div class="form px" style="padding:0;max-height:none">
+   <div class="two"><label>Praxisname<input id="px-name" maxlength="60" placeholder="z.B. Praxis am See"></label>
+    <label>Ansprechperson<input id="px-contact" maxlength="120" placeholder="z.B. Frau Muster (MPA)"></label></div>
+   <label>Strasse und Nr.<input id="px-street" maxlength="120" placeholder="z.B. Seestrasse 12" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other"></label>
+   <div class="pxloc"><label>PLZ<input id="px-zip" maxlength="5" inputmode="numeric" pattern="[0-9]*" placeholder="8000" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other"></label>
+    <label>Ort<input id="px-city" maxlength="120" placeholder="Zürich" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other"></label></div>
+   <div class="two"><label>Telefon<input id="px-phone" maxlength="120" inputmode="tel" placeholder="044 123 45 67"></label>
+    <label>E-Mail<input id="px-email" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" maxlength="120" type="email" placeholder="info@praxis.ch"></label></div>
+   <label>Website<input id="px-website" maxlength="120" inputmode="url" autocomplete="off" data-lpignore="true" data-form-type="other" placeholder="https://praxis.ch"></label>
+   <div class="two"><label>Kunden-/Vertragsnummer beim IT-Support<input id="px-customer_no" maxlength="120"></label>
+    <label>GLPI-Entität / Standort<span class="pair"><input id="px-glpi_entity" maxlength="120" placeholder="Entität"><input id="px-glpi_location" maxlength="120" placeholder="Standort"></span></label></div>
+   <label>Externer IT-Dienstleister der Praxis (nur zur Info)<input id="px-external_it" maxlength="120" placeholder="z.B. Muster Informatik AG, 044 123 45 67"><span class="small">Für PCs, Netzwerk und Internet der Praxis. LinPrint-Support, Fernwartung und Info verweisen immer auf Ihr IT-Büro (Statusseite → Support).</span></label>
+  </div>
+  <h3 class="sub"><span>Ärztinnen und Ärzte</span><span class="sp"></span><button onclick="pxAdd()">+ Hinzufügen</button></h3>
+  <div id="px-docs"></div>
+  <div class="savebar"><button class="pri" onclick="savePraxis()">Speichern …</button></div></section>
+ <section class="card adv" id="doc-card"><h2><span data-t="diag">Diagnose</span><span class="sp"></span><button onclick="loadDoctor()" data-t="run">Prüfen</button>
+  <button onclick="location='/ui/api/doctor/export'" title="Diagnose als Textdatei für den Support – ohne Druckinhalte und Passwörter"><i data-ic="download"></i> Exportieren</button></h2><div id="doc"><p class="empty">–</p></div></section>
+ <section class="card adv" id="audit-card"><h2><span>Logs</span><span class="sp"></span>
+  <span class="btns"><button class="af pri" data-c="">Alle</button><button class="af" data-c="print">Drucker</button><button class="af" data-c="admin">Admin</button><button class="af" data-c="auth">Anmeldungen</button></span>
+  <button onclick="loadAudit()" title="Aktualisieren"><i data-ic="refresh"></i></button>
+  <button onclick="location='/ui/api/audit/export'+(AUD?'?category='+AUD:'')" title="Als CSV-Datei exportieren (Excel)"><i data-ic="download"></i> Exportieren</button></h2>
+  <p class="hint">Druckaufträge und Admin-Änderungen – nur Metadaten, nie Druckinhalte oder Passwörter. Zeile anklicken für alle Details.</p>
+  <div id="audit" class="logbox"></div><div class="logmore" id="audit-more"></div></section>
+ <section class="card adv" id="log-card"><h2>Systemlog <span class="sp"></span><button onclick="loadLogs()" data-t="reload">Neu laden</button>
+  <button onclick="location='/ui/api/logs/export'" title="Ganzes Systemlog als Datei herunterladen"><i data-ic="download"></i> Exportieren</button></h2>
+  <pre id="logs"></pre><div class="logmore" id="logs-more"></div></section>
+ <section class="card adv" id="fx-card"><h2>Funktionen</h2><p class="hint">Was auf diesem Gerät aktiv ist. Änderungen werden gesammelt und gemeinsam bestätigt.</p><div id="fx-cupsp"></div><div id="fx"></div></section>
+ <section class="card adv" id="spg-card"><h2>Statusseite</h2>
+  <h3 class="sub">Anzeige</h3>
+  <div class="fx"><div class="tx"><b>Statusseite ohne Login</b><span>Startseite für Tablet oder Bildschirm am Empfang – zeigt nur Druckername und Zustand.</span></div>
+   <button class="sw" id="pz-status" role="switch" onclick="brandAsk('status_page')"><span class="lb">Aus</span><span class="tr"></span></button></div>
+  <div class="fx"><div class="tx"><b>Testetikett und „Fortsetzen“ erlauben</b><span>Diese zwei Knöpfe funktionieren dann auf der Statusseite ohne Anmeldung.</span></div>
+   <button class="sw" id="pz-act" role="switch" onclick="brandAsk('status_actions')"><span class="lb">Aus</span><span class="tr"></span></button></div>
+  <div class="fx"><div class="tx"><b>Hinweis auf der Statusseite anzeigen</b><span>Der Hinweistext (unten) erscheint oben auf der Statusseite – bis zum Enddatum.</span></div>
+   <button class="sw" id="sp-notice_enabled" role="switch" aria-checked="false" onclick="spgNt()"><span class="lb">Aus</span><span class="tr"></span></button></div>
+  <div class="fx"><div class="tx"><b>Entwickler unten auf der Statusseite anzeigen</b><span>„LinPrint · by Adrian Meier“ in der Fusszeile.</span></div>
+   <button class="sw" id="sp-show_author" role="switch" aria-checked="false" onclick="spgAuthor()"><span class="lb">Aus</span><span class="tr"></span></button></div>
+  <h3 class="sub">Einfache Adresse</h3>
+  <p class="hint">Für MPA und Ärzte: Statusseite unter einem kurzen Namen, z.B. http://drucker – ohne IP, Port und Anmeldung.</p>
+  <div class="form" style="padding:0;max-height:none"><div class="two"><label>Name im Netz<input id="ez-name" maxlength="15" placeholder="drucker" autocomplete="off" spellcheck="false" oninput="this.dataset.dirty=1"></label>
+   <div class="fx" style="border:0;padding:18px 0 0"><div class="tx"><b>Ohne Port (Port 80)</b><span>http://name zeigt direkt die Statusseite – sonst nichts.</span></div>
+   <button class="sw" id="ez-80" role="switch" aria-checked="false" onclick="this.dataset.dirty=1;ezSw(this,!this.classList.contains('is-on'))"><span class="lb">Aus</span><span class="tr"></span></button></div></div>
+  <label class="chk" style="margin-top:8px"><input type="checkbox" id="ez-llmnr" onchange="this.dataset.dirty=1"> Name selbst im Netz melden (LLMNR, für Windows-PCs ohne DNS-Eintrag)</label>
+  <p class="hint" style="margin:2px 0 6px 26px">Nur einschalten, wenn kein DNS-Eintrag möglich ist: Sicherheitssoftware (z.B. SentinelOne, Defender for Identity) kann LLMNR-Antworten als Angriff melden.</p>
+  <div id="ez-info" class="small"></div>
+  <div class="acts" style="margin-top:10px"><button class="pri" onclick="ezSave()">Speichern …</button><a class="btn" href="/ui/api/statuspage/shortcut" download>Verknüpfung „Drucker-Status“ herunterladen</a></div></div>
+  <h3 class="sub">Logo &amp; Name</h3>
+  <div class="pers"><div class="logo-prev" id="pz-prev"></div>
+   <div class="form" style="padding:0;max-height:none">
+    <label>Name der Praxis (optional, erscheint neben dem Logo)<input id="pz-name" maxlength="60" placeholder="z.B. Praxis Dr. Muster"></label>
+    <label>Eigenes Logo (optional: PNG, JPG, WebP oder SVG)<input id="pz-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg" onchange="pzPick(this)"><span class="small" id="pz-fh">Grosse Fotos werden automatisch verkleinert.</span></label>
+    <div class="acts"><button class="pri" onclick="saveBrand()">Speichern</button><button class="del" id="pz-rm" onclick="saveBrand(true)">Eigenes Logo entfernen</button></div>
+    <p class="hint"><span>Die Statusseite zeigt nur Druckername und Zustand – keine Druckinhalte, IP-Adressen oder Einstellungen. Ideal für ein Tablet oder einen Bildschirm am Empfang.</span><br><a id="pz-link" href="/status" target="_blank" rel="noopener">/status</a></p>
+   </div></div>
+  <h3 class="sub">Hinweis</h3>
+  <div class="form" style="padding:0;max-height:none">
+  <label>Mustertext<select id="sp-tpl" onchange="spgTpl(this)"><option value="">– Mustertext einfügen –</option></select></label>
+  <label>Hinweistext<span class="xw"><textarea id="sp-notice_text" rows="2" maxlength="300" placeholder="z.B. Wartung am 20.12. von 12–13 Uhr"></textarea></span></label>
+  <div class="two"><label>Anzeigen ab (leer = sofort)<span class="pair"><input id="sp-notice_from-d" type="date"><input id="sp-notice_from-t" type="time"></span></label>
+   <label>Anzeigen bis (leer = ohne Ende)<span class="pair"><input id="sp-notice_until-d" type="date"><input id="sp-notice_until-t" type="time" placeholder="23:59"></span></label></div>
+  <input type="hidden" id="sp-notice_from"><input type="hidden" id="sp-notice_until"><div id="sp-nphase" class="small"></div></div>
+  <div style="margin-top:12px"><button class="pri" onclick="spgSave()">Speichern …</button></div></div></section>
+ <section class="card adv" id="spv-card"><h2>Vorschau<span class="sp"></span><a class="btn" href="/status" target="_blank" rel="noopener">Öffnen</a><button class="small" title="Kopieren" onclick="copyTxt(location.origin+'/status',this)">Adresse kopieren</button></h2>
+  <p class="hint">So sieht die Praxis die Statusseite (ohne Anmeldung). Nach dem Speichern aktualisieren.</p>
+  <iframe id="spv-frame" title="Statusseite" style="width:100%;height:560px;border:1px solid var(--line);border-radius:8px;background:var(--bg)" loading="lazy"></iframe></section>
+ <section class="card adv" id="sup-card"><h2>Betreut von</h2><div><p class="hint">Ihr IT-Büro, das LinPrint betreut – erscheint unter Info („Betreut von“) mit dem Fernwartungs-Link. Den externen IT-Dienstleister der Praxis unter Praxis eintragen. Für alle Geräte gleich: per RMM mit <code>sudo linprint config set status.support_phone …</code> verteilen.</p>
+  <div class="form" style="padding:0;max-height:none"><div class="two"><label>Name des Supports<input id="sp-support_name" placeholder="IT-Support Muster AG"></label><label>Telefon<input id="sp-support_phone" placeholder="044 123 45 67"></label></div>
+  <div class="two"><label>E-Mail<input id="sp-support_email"></label><label>Erreichbarkeit<input id="sp-support_hours" placeholder="Mo–Fr 8–17 Uhr"></label></div>
+  <div class="two"><label>Text Fernwartungs-Knopf<input id="sp-remote_label" placeholder="Fernwartung starten"></label><label>Fernwartungs-Link<input id="sp-remote_url" placeholder="https://get.teamviewer.com/…" oninput="remoteHint()"></label></div>
+  <p class="small" id="sp-remote-h">TeamViewer QuickSupport (get.teamviewer.com/…), AnyDesk, RustDesk oder ein eigener https-Link. „https://“ wird automatisch ergänzt.</p>
+  <div class="btns" style="margin:6px 0 10px"><button type="button" onclick="remoteTest()">Link testen</button></div>
+  <div><button class="pri" onclick="spgSave()">Speichern …</button></div></div></section>
+<section class="card adv" id="dbgn-card"><h2>Debugging-Notizen</h2><p class="hint">Was beim Testen auffällt – mit Zeit und Benutzer gespeichert. Bitte keine Patientendaten notieren.</p>
+  <div class="dnin"><textarea id="dbgp-t" rows="3" maxlength="2000" placeholder="z.B. 10:42 Empfang: Etikett halb gedruckt, Rolle neu eingelegt"></textarea>
+  <div class="btns" style="margin-top:10px"><button class="pri" onclick="dbgAddPage()">Notiz speichern</button><button onclick="sendDlg(['notes'])">Notizen senden …</button><a class="btn" href="/ui/api/debug/part?which=notes">Herunterladen</a></div></div>
+  <div class="dnhd"><b id="dbgp-n"></b><input id="dbgp-q" type="search" placeholder="Notizen durchsuchen" oninput="dbgPageList()" hidden></div>
+  <div id="dbgp-l" class="dnl"></div></section>
+ <section class="card adv" id="dbgl-card"><h2>Logs &amp; Diagnose</h2><p class="hint">Diagnose und Systemlog als Datei oder per E-Mail – ohne Druckinhalte und Passwörter.</p>
+  <div class="btns"><button onclick="sendDlg(['diag','log'])">Log senden …</button><a class="btn" href="/ui/api/doctor/export">Diagnose herunterladen</a><a class="btn" href="/ui/api/logs/export">Systemlog herunterladen</a><a class="btn" href="/ui/api/export?what=audit">Aktivitätsprotokoll herunterladen</a><a class="btn" href="/ui/api/debug/part?which=browser">Browser-Fehler herunterladen</a></div>
+  <h3 class="sub">Abgelehnte Zertifikate</h3><div id="dbg-tls"></div></section>
+ <section class="card adv" id="dbgc-card"><h2>Mitschnitt</h2><p class="hint">Zeichnet alle Aufrufe an die Druck-API auf (ohne Patientendaten) – z.B. um zu sehen, was das Befundportal schickt. Ergebnis im Systemlog.</p>
+  <div id="dbg-cap" style="margin:12px 0"></div><h3 class="sub">Letzte Aufrufe</h3><div id="dbg-capl"></div></section>
+ <section class="card adv" id="dbgt-card"><h2>Werkzeuge</h2><div id="dbg-sw"></div>
+  <h3 class="sub">Empfänger für „Senden …“</h3><p class="hint" id="dbg-to-h"></p>
+  <label class="fl" style="display:flex;flex-direction:column;gap:4px;max-width:520px;font-size:12px;color:var(--mute)">E-Mail<input id="dbg-to" type="email" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" placeholder="leer = Support-E-Mail aus „Betreut von“"></label>
+  <div class="btns" style="margin:12px 0"><button onclick="dbgSaveTo()">Speichern …</button></div>
+  <h3 class="sub">Alles herunterladen</h3><p class="hint">Diagnose, Systemlog, Notizen, Mitschnitt, Browser-Fehler, Aktivitätsprotokoll, Aufträge, PCs, Drucker und Update-Verlauf in einer ZIP-Datei. Shell: sudo linprint debugging download</p>
+  <label class="chk"><input type="checkbox" id="dbg-zanon"> <span>IP-Adressen und Rechnernamen unkenntlich machen</span></label>
+  <div class="btns" style="margin:12px 0"><button onclick="location.href='/ui/api/debug/zip'+($('dbg-zanon').checked?'?anon=1':'');toast(T('Debugging-Paket wird erstellt'))">Alles herunterladen (ZIP)</button></div>
+  <h3 class="sub">Entwickler-Adresse</h3><p class="hint">Steht unter „Über LinPrint“. An diese Adresse geht „Senden …“, wenn das Senden an den Entwickler erlaubt ist.</p>
+  <label class="fl" style="display:flex;flex-direction:column;gap:4px;max-width:520px;font-size:12px;color:var(--mute)">E-Mail<input id="dbg-dev-in" type="email" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" placeholder="name@beispiel.ch"></label>
+  <div class="btns" style="margin:12px 0"><button onclick="dbgSaveDev()">Speichern …</button></div>
+  <p class="hint">Zebra-Rohkonsole: unter Drucker → Verwalten → ZPL-/SGD-Konsole.</p>
+  <div id="rst-box" class="dbgonly"><h3 class="sub">Konfiguration zurücksetzen</h3><p class="hint">Nur im Debugging-Modus – zum Testen. IP-Adresse, Ports und das Admin-Konto bleiben. Vorher wird automatisch gesichert.</p>
+  <div class="btns"><button class="del" onclick="resetDlg()">Zurücksetzen …</button></div></div></section>
+ <section class="card adv" id="info-card"><h2>Über LinPrint</h2><div id="info"><p class="empty">…</p></div></section>
+</main>
+<div id="nt"></div>
+<div id="chg"><span class="chgt"><b id="chg-n"></b><span class="lst" id="chg-l"></span></span><span class="sp"></span><button onclick="fxDiscard()">Verwerfen</button><button class="pri" onclick="fxConfirm()">Übernehmen …</button></div>
+<dialog id="cf-dlg" class="cf"></dialog>
+<div id="dbg" class="dbgw" hidden><div class="hd" ondblclick="dbgSize('min')"><b>Debugging-Notizen</b><span class="sp"></span><button title="Als Datei exportieren (mit Diagnose)" onclick="location='/ui/api/doctor/export'"><i data-ic="download"></i></button><button id="dbg-mn" title="Einklappen" aria-label="Einklappen" onclick="dbgSize('min')">▁</button><button id="dbg-mx" title="Vergrössern" aria-label="Vergrössern" onclick="dbgSize('max')">▢</button><button title="Schliessen" aria-label="Schliessen" onclick="dbgToggle(false)">×</button></div>
+ <div class="bd"><p class="hint">Was beim Testen auffällt – mit Zeit und Benutzer gespeichert. Bitte <b>keine Patientendaten</b> notieren.</p>
+ <textarea id="dbg-t" rows="3" maxlength="2000" placeholder="z.B. 10:42 Empfang: Etikett halb gedruckt, Rolle neu eingelegt"></textarea>
+ <div class="savebar" style="margin-top:8px;padding-top:0;border:0"><button class="pri" id="dbg-save" onclick="dbgAdd()">Notiz speichern</button></div><div id="dbg-l"></div></div></div>
+<div id="con"><div class="hd"><span style="font:700 13px ui-monospace,monospace;color:#4fd1bf">&gt;_</span><b>LinPrint-Konsole</b><span class="st" id="con-st" title="Schliesst nach 10 Min. ohne Eingabe">● verbunden</span><span class="sp"></span>
+ <select id="con-mode" title="Darstellung der Konsole" onchange="conMode(this.value)"><option value="floating">Freischwebend</option><option value="tab">Neuer Tab</option><option value="docked">Angedockt</option></select>
+ <button title="Minimieren" onclick="$('con').classList.toggle('min');$('con').classList.remove('max')">▁</button><button title="Maximieren" onclick="$('con').classList.toggle('max');$('con').classList.remove('min')">▢</button><button title="Ausblenden (mit exit beenden)" onclick="conToggle()">×</button></div>
+ <div id="con-auth"><span>Passwort zum Öffnen der Konsole:</span><input type="password" id="con-pw" autocomplete="current-password"><input id="con-code" inputmode="numeric" autocomplete="one-time-code" maxlength="11" placeholder="2FA-Code" hidden style="width:110px"><button class="pri" onclick="conOpen($('con-pw').value)">Öffnen</button><div id="con-err" role="alert"></div></div>
+ <pre id="con-out"></pre><div class="in" id="con-in-row"><span class="p" id="con-p"></span><input id="con-in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="Befehl"></div></div>
+<footer>LinPrint · <a id="ver" href="#info-card" onclick="event.preventDefault();aboutOpen()" style="color:inherit"></a> · by Adrian Meier</footer>
+
+<dialog id="dlg"><form method="dialog" onsubmit="return false">
+ <h3 id="dlg-title">Drucker hinzufügen</h3>
+ <div class="form">
+  <div class="seg"><label><input type="radio" name="kind" value="raw" onchange="setKind()"> Zebra / direkt (empfohlen)</label>
+   <label><input type="radio" name="kind" value="cups" onchange="setKind()"> CUPS-Warteschlange</label></div>
+  <label>Name<input id="f-name" placeholder="z.B. Empfang_ZD411" required></label>
+  <div id="k-raw" class="form" style="padding:0;overflow:visible">
+   <div class="seg"><label><input type="radio" name="conn" value="network" onchange="setKind()"> Netzwerk</label>
+    <label><input type="radio" name="conn" value="usb" onchange="setKind()"> USB</label></div>
+   <div class="two" id="c-net"><label>IP-Adresse<input id="f-ip"></label><div class="inl"><label>Port<input id="f-port" value="9100"></label><button type="button" onclick="testConn()">Verbindung testen</button></div></div>
+   <div class="inl" id="c-usb"><label>USB-Gerät<select id="f-dev"></select></label><button type="button" onclick="loadUsb()" title="Aktualisieren"><i data-ic="refresh"></i></button></div>
+   <p class="hint" id="f-test"></p>
+   <div class="two"><label>Druckersprache<select id="f-lang"><option value="zpl">ZPL (Zebra) – PDF/SVG werden umgewandelt</option><option value="passthrough">Unverändert senden</option></select></label>
+   <label>Auflösung<select id="f-dpi"><option value="auto">automatisch erkennen</option><option>203</option><option>300</option><option>600</option><option>152</option></select></label></div>
+  </div>
+  <div id="k-cups" class="form" style="padding:0;overflow:visible">
+   <label>Geräte-URI<input id="f-uri" list="f-uris" placeholder="ipp://192.168.1.20/ipp/print"><datalist id="f-uris"></datalist></label>
+   <label>Treiber<select id="f-model"></select></label>
+   <div class="row"><input id="f-dq" placeholder="Treiber suchen, z.B. Brother" style="flex:1"><button type="button" onclick="drivers()">Suchen</button></div>
+   <div class="two"><label>Beschreibung<input id="f-desc"></label><label>Standort<input id="f-loc"></label></div>
+  </div>
+  <label>Als Standard verwenden<select id="f-def"><option value="">nein</option><option value="label">Etikettendrucker</option><option value="document">Dokumentdrucker</option></select></label>
+  <p class="hint" id="f-hint"></p>
+ </div>
+ <div class="foot"><button type="button" onclick="dlg.close()">Abbrechen</button><button class="pri" id="f-ok" type="button" onclick="submitAdd()">Hinzufügen</button></div>
+</form></dialog>
+
+<dialog id="zdlg"><form method="dialog" onsubmit="return false">
+ <h3 id="z-title">Zebra</h3>
+ <div class="form" id="z-body"><p class="empty">Verbinde…</p></div>
+ <div class="foot"><button type="button" onclick="zdlg.close()">Schliessen</button><button class="pri" type="button" id="z-save" onclick="zSave()" hidden>Im Drucker speichern</button></div>
+</form></dialog>
+
+<dialog id="adlg"><form method="dialog" onsubmit="return false">
+ <h3>Admin-Konto</h3>
+ <div class="form">
+  <label>Benutzername<input id="a-user" autocomplete="username"></label>
+  <label>Aktuelles Passwort<input id="a-cur" type="password" autocomplete="current-password"></label>
+  <div class="two"><label class="pw">Neues Passwort<input id="a-pw" type="password" autocomplete="new-password" oninput="pwStrength()"><button type="button" onclick="pwShow()" title="Passwort anzeigen"><i data-ic="eye"></i></button></label>
+  <label>Wiederholen<input id="a-pw2" type="password" autocomplete="new-password" oninput="pwStrength()"></label></div>
+  <div><div class="str"><div id="a-str"></div></div><p class="hint" id="a-strt"></p></div>
+  <p class="hint">Mindestens 8 Zeichen. Nach dem Ändern werden alle anderen Anmeldungen beendet.<br>Passwort vergessen? Auf dem Gerät: <code>sudo linprint passwd</code></p>
+ </div>
+ <div class="foot"><button type="button" onclick="adlg.close()">Abbrechen</button><button class="pri" type="button" onclick="saveAccount()">Speichern</button></div>
+</form></dialog>
+<dialog id="pdlg" style="width:min(820px,96vw)"><form method="dialog" onsubmit="return false"><h3 id="p-title">Vorschau</h3>
+ <div class="form" id="p-body"></div><div class="foot"><button type="button" onclick="pdlg.close()">Schliessen</button></div></form></dialog>
+<dialog id="sdlg"><form method="dialog" onsubmit="return false">
+ <h3 id="s-title">Arbeitsplatz</h3>
+ <div class="form">
+  <label>PC aus der Liste (empfohlen)<select id="st-pc" onchange="stPcPick()"></select></label>
+  <p class="hint" id="st-pchint">Der Arbeitsplatz folgt dem PC über MAC-Adresse bzw. Rechnername – auch wenn er per DHCP eine neue IP bekommt.</p>
+  <div class="two"><label>Name<input id="st-name" placeholder="z.B. Empfang"></label>
+  <label>IP-Adresse, Netz oder Hostname<input id="st-match" placeholder="192.168.1.23"></label></div>
+  <div class="two"><label>Etikettendrucker<select id="st-label"></select></label><label>Dokumentdrucker<select id="st-doc"></select></label></div>
+  <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="st-over" style="width:auto"> immer diese Drucker verwenden (auch wenn das Befundportal einen anderen Drucker schickt)</label>
+  <p class="hint">Netz-Schreibweise für mehrere PCs: <code>192.168.1.0/24</code>. Die genauere Angabe gewinnt (einzelne IP vor Netz).</p>
+ </div>
+ <div class="foot"><button type="button" onclick="sdlg.close()">Abbrechen</button><button class="pri" type="button" onclick="saveStation()">Speichern</button></div>
+</form></dialog>
+<div id="toast"></div>
+<div id="idle-warn" class="idle-warn" role="alertdialog" aria-live="assertive" hidden><b data-t>Noch angemeldet?</b>
+ <span><span data-t>Aus Sicherheitsgründen werden Sie abgemeldet in</span> <b id="idle-sec">60</b> s.</span>
+ <button class="pri" id="idle-stay" onclick="stayActive().then(()=>{$('idle-warn').hidden=true})" data-t>Angemeldet bleiben</button></div>
+<script>

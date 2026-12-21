@@ -1925,8 +1925,17 @@ def build(root):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1, sort_keys=False)
             f.write("\n")
-    # Gleiche Texte fest in linprint.py (Ersatz, falls die Sprachdateien fehlen oder veraltet sind)
+    # Gleiche Texte fest in linprint.py (Ersatz, falls die Sprachdateien fehlen oder veraltet sind).
+    # Ab 2.1.0 liegt der Code in src/: die Quelldatei mit „# I18N-BEGIN“ ändern, danach linprint.py neu bauen.
     lp = os.path.join(root, "linprint.py")
+    srcdir = os.path.join(root, "src")
+    if os.path.isdir(srcdir):
+        for d, _, files in os.walk(srcdir):
+            for n in files:
+                if n.endswith(".py"):
+                    with open(os.path.join(d, n), encoding="utf-8") as f:
+                        if "# I18N-BEGIN" in f.read():
+                            lp = os.path.join(d, n)
     with open(lp, encoding="utf-8") as f:
         src = f.read()
     blob = json.dumps({lang: {de: row[i] for de, row in seen.items()} for i, lang in enumerate(LANGS, 1)},
@@ -1936,6 +1945,10 @@ def build(root):
     src = src[:start] + head + "I18N_BUILTIN = json.loads(r\"\"\"" + blob + "\"\"\")\n" + src[end:]
     with open(lp, "w", encoding="utf-8") as f:
         f.write(src)
+    if lp != os.path.join(root, "linprint.py"):
+        import subprocess
+        import sys as _sys
+        subprocess.run([_sys.executable, os.path.join(root, "tools", "build.py")], check=True, stdout=subprocess.DEVNULL)
     return len(seen)
 
 

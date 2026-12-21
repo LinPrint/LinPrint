@@ -1,0 +1,290 @@
+"""LinPrint Boot-Helfer (root). Aufgaben:
+  (ohne Argument, beim Start)  Boot-Partition: linprint-firstboot/ (Erstinstallation, Admin, RMM-Skripte),
+                               linprint-netz.txt (IP), linprint-web-an (Notausgang Weboberfläche)
+  --apply-request              IP-Änderung aus der Weboberfläche (/opt/linprint/netz-request.json)
+Bei jeder IP-Änderung: Rückkehr zur alten Einstellung nach 120 s, wenn nicht bestätigt."""
+import ipaddress, json, os, re, shutil, subprocess, sys, time
+
+ROOT = "/opt/linprint"
+LP = ["/usr/bin/python3", ROOT + "/linprint.py", "--root", ROOT]
+STATE = ROOT + "/netz-state.json"
+CONFIRM = ROOT + "/netz-confirm"
+FALLBACK = %d
+
+
+def boot_dir():
+    for d in ("/boot/firmware", "/boot"):
+        if os.path.ismount(d) or os.path.exists(d + "/config.txt"):
+            return d
+    return "/boot"
+
+
+def log(msg, where=None):
+    line = time.strftime("%%Y-%%m-%%d %%H:%%M:%%S ") + msg
+    print(line, flush=True)
+    if where:
+        try:
+            with open(where, "a", encoding="utf-8") as f:
+                f.write(line + "\r\n")
+        except OSError:
+            pass
+
+
+def run(cmd, timeout=120, inp=None):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=inp)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return 1, str(e)
+
+
+def write_state(d):
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(d, f)
+    os.replace(tmp, STATE)
+    os.chmod(STATE, 0o644)
+
+
+# ---------- Netzwerk (nur NetworkManager) ----------
+def nm_con():
+    rc, out = run(["nmcli", "-t", "-f", "NAME,DEVICE,TYPE", "connection", "show", "--active"], 15)
+    for ln in out.splitlines():
+        p = ln.split(":")
+        if len(p) >= 3 and p[1] and p[1] != "lo" and "ethernet" in p[2]:
+            return p[0]
+    for ln in out.splitlines():
+        p = ln.split(":")
+        if len(p) >= 3 and p[1] and p[1] != "lo":
+            return p[0]
+    return ""
+
+
+def nm_get(con):
+    rc, out = run(["nmcli", "-t", "-g", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns",
+                   "connection", "show", con], 15)
+    v = (out.splitlines() + [""] * 5)[:5]
+    return dict(zip(["ipv4.method", "ipv4.addresses", "ipv4.gateway", "ipv4.dns", "ipv4.ignore-auto-dns"], v))
+
+
+def nm_set(con, vals):
+    args = []
+    order = ["ipv4.method"] if vals.get("ipv4.method") == "auto" else []
+    for k in order + [k for k in vals if k not in order]:
+        args += [k, vals[k]]
+    rc, out = run(["nmcli", "connection", "modify", con] + args, 30)
+    if rc != 0:
+        raise RuntimeError("NetworkManager: " + out[:200])
+    run(["nmcli", "connection", "up", con], 60)
+
+
+def validate(req):
+    """Nur geprüfte Werte – nichts aus der Anfrage wird als Befehl ausgeführt."""
+    out = {"mode": req.get("mode")}
+    if out["mode"] not in ("dhcp", "static"):
+        raise ValueError("MODUS muss dhcp oder statisch sein")
+    if out["mode"] == "static":
+        ip = ipaddress.ip_interface(str(req.get("ip", "")) if "/" in str(req.get("ip", "")) else str(req.get("ip", "")) + "/24")
+        gw = ipaddress.ip_address(str(req.get("gateway", "")))
+        if ip.version != 4 or gw not in ip.network:
+            raise ValueError("Gateway liegt nicht im Netz der IP-Adresse")
+        dns = [str(ipaddress.ip_address(x)) for x in re.split(r"[,\s]+", str(req.get("dns") or gw)) if x][:3]
+        out.update(ip=str(ip), gateway=str(gw), dns=dns)
+    hn = str(req.get("hostname") or "").strip()
+    if hn:
+        if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", hn):
+            raise ValueError("Ungültiger Hostname")
+        out["hostname"] = hn
+    return out
+
+
+def set_hostname(name):
+    run(["hostnamectl", "set-hostname", name], 15)
+    hosts = open("/etc/hosts").read()
+    hosts = re.sub(r"^127\.0\.1\.1\s.*$", "127.0.1.1\t" + name, hosts, flags=re.M) if re.search(r"^127\.0\.1\.1\s", hosts, re.M) \
+        else hosts + "\n127.0.1.1\t" + name + "\n"
+    with open("/etc/hosts", "w") as f:
+        f.write(hosts)
+    run(["systemctl", "restart", "avahi-daemon"], 20)
+
+
+def default_gw():
+    rc, out = run(["ip", "-4", "route", "show", "default"], 5)
+    m = re.search(r"default via (\S+)", out)
+    return m.group(1) if m else ""
+
+
+def gateway_ok(gw, wait):
+    end = time.time() + wait
+    while time.time() < end:
+        if gw and run(["ping", "-c", "1", "-W", "1", gw], 5)[0] == 0:
+            return True
+        time.sleep(2)
+    return False
+
+
+def apply_net(v, source, logf=None, auto_confirm=False):
+    """Übernehmen mit Sicherheitsnetz: ohne Bestätigung (Web) bzw. ohne Gateway (Datei) nach FALLBACK s zurück."""
+    con = nm_con()
+    if not con or not shutil.which("nmcli"):
+        raise RuntimeError("Keine aktive NetworkManager-Verbindung – IP bitte in der Shell ändern (linprint net set)")
+    old = nm_get(con)
+    if v["mode"] == "static":
+        new = {"ipv4.method": "manual", "ipv4.addresses": v["ip"], "ipv4.gateway": v["gateway"],
+               "ipv4.dns": ",".join(v["dns"]), "ipv4.ignore-auto-dns": "yes"}
+    else:
+        new = {"ipv4.method": "auto", "ipv4.addresses": "", "ipv4.gateway": "", "ipv4.dns": "", "ipv4.ignore-auto-dns": "no"}
+    try:
+        os.remove(CONFIRM)
+    except OSError:
+        pass
+    deadline = time.time() + FALLBACK
+    write_state({"state": "pending", "source": source, "new": v, "old": old, "deadline": deadline})
+    log(f"IP-Änderung ({source}): {v} – Rückkehr in {FALLBACK} s ohne Bestätigung", logf)
+    nm_set(con, new)
+    if v.get("hostname"):
+        set_hostname(v["hostname"])
+    ok = False
+    while time.time() < deadline:
+        if os.path.exists(CONFIRM):
+            ok = True
+            break
+        if auto_confirm:   # Datei auf der Boot-Partition: bestätigt, sobald das Gateway antwortet
+            gw = v.get("gateway") if v["mode"] == "static" else default_gw()
+            if gw and gateway_ok(gw, 3):
+                ok = True
+                break
+        time.sleep(2)
+    if ok:
+        write_state({"state": "confirmed", "source": source, "new": v, "time": time.time()})
+        log("IP-Änderung bestätigt – bleibt dauerhaft.", logf)
+        run(["systemctl", "try-restart", "linprint"], 60)   # neues Zertifikat/Adressen laden
+        return True
+    log("Keine Bestätigung – alte Netzwerkeinstellungen werden wiederhergestellt.", logf)
+    nm_set(con, old)
+    write_state({"state": "reverted", "source": source, "new": v, "old": old, "time": time.time()})
+    return False
+
+
+def parse_netz(text):
+    d = {}
+    for ln in text.splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if "=" in ln:
+            k, _, val = ln.partition("=")
+            d[k.strip().upper()] = val.strip()
+    mode = d.get("MODUS", "").lower()
+    return {"mode": {"statisch": "static", "static": "static", "fest": "static", "dhcp": "dhcp"}.get(mode, mode),
+            "ip": d.get("IP", ""), "gateway": d.get("GATEWAY", ""), "dns": d.get("DNS", ""), "hostname": d.get("HOSTNAME", "")}
+
+
+# ---------- Boot-Partition ----------
+def firstboot(bd):
+    fb = os.path.join(bd, "linprint-firstboot")
+    logf = os.path.join(fb, "protokoll.txt") if os.path.isdir(fb) else None
+    inst = "/opt/linprint-install"
+    debs = sorted(f for f in os.listdir(inst) if f.endswith(".deb")) if os.path.isdir(inst) else []
+    if debs and run(["dpkg", "-s", "linprint"], 20)[0] != 0:
+        log("Erstinstallation von LinPrint …", logf)
+        for i in range(30):   # auf Netzwerk warten (max. 5 Min.)
+            if run(["getent", "hosts", "deb.debian.org"], 10)[0] == 0:
+                break
+            time.sleep(10)
+        run(["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"], 900)
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        r = subprocess.run(["apt-get", "-o", "DPkg::Lock::Timeout=600", "install", "-y", os.path.join(inst, debs[-1])],
+                           capture_output=True, text=True, env=env, timeout=1800)
+        if r.returncode == 0:
+            log("LinPrint installiert.", logf)
+            shutil.rmtree(inst, ignore_errors=True)
+            acc = "/root/linprint-zugang.txt"
+            if os.path.exists(acc) and os.path.isdir(fb) and not os.path.exists(os.path.join(fb, "linprint-admin.txt")):
+                shutil.copy(acc, os.path.join(fb, "ZUGANG-bitte-loeschen.txt"))
+                log("Erste Zugangsdaten: linprint-firstboot/ZUGANG-bitte-loeschen.txt – nach dem ersten Login Passwort ändern.", logf)
+        else:
+            log("Installation fehlgeschlagen: " + (r.stdout + r.stderr)[-600:], logf)
+    if not os.path.isdir(fb):
+        return
+    adm = os.path.join(fb, "linprint-admin.txt")
+    if os.path.exists(adm) and os.path.exists(ROOT + "/linprint.py"):
+        d = {}
+        for ln in open(adm, encoding="utf-8", errors="replace").read().splitlines():
+            if "=" in ln and not ln.strip().startswith("#"):
+                k, _, v = ln.partition("=")
+                d[k.strip().upper()] = v.strip()
+        user, pw = d.get("BENUTZER") or "admin", d.get("PASSWORT", "")
+        os.remove(adm)   # Passwort nicht auf der Karte lassen
+        if len(pw) >= 8:
+            rc, out = run(LP + ["passwd", "--user", user, "--password-stdin"], 60, pw + "\n")
+            log(f"Admin-Konto „{user}“ " + ("gesetzt." if rc == 0 else "NICHT gesetzt: " + out[-200:]), logf)
+        else:
+            log("linprint-admin.txt: PASSWORT fehlt oder kürzer als 8 Zeichen – nicht übernommen.", logf)
+    rmm = os.path.join(fb, "rmm")
+    if os.path.isdir(rmm):
+        for f in sorted(os.listdir(rmm)):
+            if f.endswith(".sh"):
+                p = os.path.join(rmm, f)
+                rc, out = run(["/bin/bash", p], 1800)
+                log(f"RMM-Skript {f}: " + ("ok" if rc == 0 else f"Fehler {rc}: {out[-300:]}"), logf)
+                os.replace(p, p + ".erledigt")
+    zug = os.path.join(fb, "ZUGANG-bitte-loeschen.txt")
+    if os.path.exists(zug):   # Passwort geändert? → Datei löschen
+        ini = open(ROOT + "/linprint.ini", encoding="utf-8", errors="replace").read() if os.path.exists(ROOT + "/linprint.ini") else ""
+        mark = "/var/lib/linprint-boot/zugang.hash"
+        os.makedirs(os.path.dirname(mark), exist_ok=True)
+        h = re.search(r"^web_password_hash\s*=\s*(\S+)", ini, re.M)
+        h = h.group(1) if h else ""
+        if not os.path.exists(mark):
+            open(mark, "w").write(h)
+        elif open(mark).read() != h:
+            os.remove(zug)
+            log("Passwort wurde geändert – erste Zugangsdaten gelöscht.", logf)
+
+
+def boot():
+    bd = boot_dir()
+    try:
+        firstboot(bd)
+    except Exception as e:
+        log(f"Erststart: {e}")
+    on = os.path.join(bd, "linprint-web-an")
+    if os.path.exists(on):
+        os.remove(on)
+        rc, out = run(LP + ["web", "on"], 120)
+        log("Notausgang: Weboberfläche " + ("eingeschaltet." if rc == 0 else "konnte nicht eingeschaltet werden: " + out[-200:]))
+    for cand in (os.path.join(bd, "linprint-netz.txt"), os.path.join(bd, "linprint-firstboot", "linprint-netz.txt")):
+        if not os.path.exists(cand):
+            continue
+        text = open(cand, encoding="utf-8", errors="replace").read()
+        req = parse_netz(text)
+        if not req["mode"]:
+            continue   # Vorlage ohne Angaben
+        res = cand[:-4] + "-ergebnis.txt"
+        try:
+            v = validate(req)
+            ok = apply_net(v, "Datei linprint-netz.txt", res, auto_confirm=True)
+            log("Übernommen." if ok else "Zurückgesetzt: Gateway nicht erreichbar – Angaben prüfen.", res)
+        except Exception as e:
+            log(f"Nicht übernommen: {e}", res)
+        os.replace(cand, cand + ".erledigt")
+
+
+def apply_request():
+    p = ROOT + "/netz-request.json"
+    try:
+        req = json.load(open(p))
+        os.remove(p)
+        v = validate(req)
+    except Exception as e:
+        write_state({"state": "error", "error": str(e), "time": time.time()})
+        return 1
+    try:
+        apply_net(v, "Weboberfläche")
+    except Exception as e:
+        write_state({"state": "error", "error": str(e), "time": time.time()})
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(apply_request() if "--apply-request" in sys.argv else (boot() or 0))

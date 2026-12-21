@@ -1,0 +1,35 @@
+# LinPrint – Quellcode (ab 2.1.0)
+
+Der Code von LinPrint liegt hier aufgeteilt nach Themen. Ausgeliefert wird weiterhin **eine Datei**
+(`linprint.py`), damit Update, Rollback, Debian-Paket und die Verteilung per RMM für alle Installationen
+gleich bleiben.
+
+```bash
+python3 tools/build.py          # linprint.py aus src/ neu bauen
+python3 tools/build.py --check  # prüfen, ob linprint.py zu src/ passt (läuft auch in den Tests)
+```
+
+**Wichtig:** Änderungen immer hier in `src/` machen und danach `tools/build.py` ausführen – nie direkt in
+`linprint.py`. Die Tests und der Release-Workflow schlagen fehl, wenn beides nicht übereinstimmt.
+
+## Aufbau
+
+| Ordner | Inhalt |
+|---|---|
+| `kopf.py` | Version, Importe, Grundeinstellungen |
+| `core/` | Konfiguration, Anmeldung, Drucker, Aufträge, Warteschlange, Statistik, PCs, Arbeitsplätze, Update, Sicherung, Diagnose, Zertifikate … |
+| `zebra/` | Verbindung zu Zebra-Druckern (Netzwerk/USB), Status, Rollen-Erkennung |
+| `render/` | Umwandlung PDF/SVG → ZPL, Etikettenformat |
+| `web/` | HTTP-Server, Druck-API, Weboberfläche, Statusseite |
+| `web/ui/` | Weboberfläche als echte Dateien: `app.html`, `app.css`, `app.js` |
+| `cli/` | Shell-Befehle (`linprint …`) und Support-Konsole |
+| `plattform/linux/` | alles Linux-Spezifische: Boot-Helfer, CUPS, Wartung, Netzwerk, Debian-Paket |
+| `integrationen/` | NinjaOne, Action1, Checkmk, Uptime Kuma |
+
+Die Reihenfolge steht in `MANIFEST`. Die Teile sind keine eigenständigen Python-Module: sie werden der Reihe nach
+aneinandergehängt und teilen sich einen Namensraum – genau wie vorher in einer Datei. Eine Zeile
+`#@include PFAD` wird beim Bauen durch den Inhalt der Datei ersetzt (so stecken HTML, CSS und JavaScript
+der Weboberfläche weiterhin in `linprint.py`).
+
+`plattform/windows/` kommt mit der Windows-Version dazu: dann baut `tools/build.py` je eine Datei für Linux
+und Windows aus denselben gemeinsamen Teilen.

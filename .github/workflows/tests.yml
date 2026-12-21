@@ -19,6 +19,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Hilfsprogramme für PDF/SVG installieren
         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils librsvg2-bin openssl
+      - name: linprint.py aus src/ aktuell?   # 2.1.0: Code liegt aufgeteilt in src/
+        run: python tools/build.py --check
       - name: Syntax prüfen
         run: python -m py_compile linprint.py tests/*.py tools/*.py
       - name: Unit-Tests

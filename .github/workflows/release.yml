@@ -17,7 +17,7 @@ jobs:
           V=$(grep -m1 '^VERSION = ' linprint.py | cut -d'"' -f2)
           [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME passt nicht zu VERSION $V in linprint.py"; exit 1; }
       - name: Tests
-        run: python3 -m unittest discover -s tests -v
+        run: python3 tools/build.py --check && python3 -m unittest discover -s tests -v
       - name: Prüfsumme
         run: sha256sum linprint.py > linprint.py.sha256
       - name: Debian-Paket bauen
