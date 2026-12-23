@@ -7,7 +7,7 @@ $script:bad = 0
 function Ok($name, $cond, $info = "") { if ($cond) { Write-Host "OK    $name $info" } else { $script:bad++; Write-Host "::error::FEHLER $name $info" } }
 function Wait-For($sek, [scriptblock]$b) { for ($i = 0; $i -lt $sek; $i++) { try { if (& $b) { return $true } } catch {}; Start-Sleep 1 }; return $false }
 function Up { (Invoke-RestMethod "$web/status/api" -TimeoutSec 5).version }
-function Msi($argumente, $log) { (Start-Process msiexec.exe -ArgumentList $argumente, "/qn", "/norestart", "/l*v", $log -Wait -PassThru).ExitCode }
+function Msi($argumente, $log) { (Start-Process msiexec.exe -ArgumentList ($argumente + @("/qn", "/norestart", "/l*v", $log)) -Wait -PassThru).ExitCode }
 
 # Ordner eines normalen Benutzers vortäuschen: darf nie als SYSTEM benutzt werden
 New-Item -ItemType Directory $root | Out-Null; 'VERSION = "99.0"' | Set-Content "$root\linprint.py"
