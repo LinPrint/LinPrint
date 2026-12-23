@@ -11,6 +11,6 @@ WRAPPER_PATH = os.path.join(DEFAULT_ROOT, "linprint.cmd")
 DPKG_LIST = os.path.join(_UNUSED, "dpkg.list")
 ACCESS_FILE = os.path.join(DEFAULT_ROOT, "linprint-zugang.txt")
 SERVICE_NAME = "LinPrint"
-BIN_DIR = os.path.join(DEFAULT_ROOT, "bin")                                # Hilfsprogramme (ab 2.1.2 im Installer)
+BIN_DIR = os.path.join(DEFAULT_ROOT, "bin")                                # Hilfsprogramme (ab 2.1.3 im Installer)
 SERVICE_EXE = os.path.join(BIN_DIR, "linprint-service.exe")                # Dienst-Wrapper (WinSW)
 SUMATRA_EXE = os.path.join(BIN_DIR, "SumatraPDF.exe")                      # PDF an Windows-Drucker

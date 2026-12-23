@@ -301,14 +301,16 @@ def it():
              'Diagnose-Export, Tickets und „Infos kopieren“ enthalten nie Druckinhalte. Greift der IT-Dienstleister per Fernwartung oder RMM '
              'auf das Gerät zu, ist er Auftragsbearbeiter der Praxis (Vertrag zur Auftragsbearbeitung, Berufsgeheimnis Art. 321 StGB). '
              'Details: <code>docs/DATENSCHUTZ.md</code>.</p>')
-    h.append('<h2 class="pb">14. Neu in 2.0.10 bis 2.1.1</h2>' + table(["Thema", "Was LinPrint macht"], [
+    h.append('<h2 class="pb">14. Neu in 2.0.10 bis 2.1.2</h2>' + table(["Thema", "Was LinPrint macht"], [
+        ["Neue Rolle übernehmen (2.1.2)", "LinPrint misst die Länge und schlägt alle passenden Rollen vor, umgestellt wird erst mit „Übernehmen“. "
+         "Die Breite kann der Zebra nicht messen – bei zwei Rollen gleicher Länge das Format von Hand wählen. Danach kommt beim Testdruck keine Meldung mehr."],
         ["Rollenwechsel sicher (2.1.1)", "Mit Zebra und Rollen-Erkennung fragt LinPrint alle 5 s nach – jedes Öffnen der Klappe fällt auf. "
-         "Nach dem Schliessen kalibriert LinPrint (falls der Zebra nicht selbst misst), liest die Länge und stellt das Format um, "
+         "Nach dem Schliessen kalibriert LinPrint (falls der Zebra nicht selbst misst), liest die Länge und schlägt das passende Format vor, "
          "auch von einer kleinen auf eine grosse Rolle. Aufträge warten so lange (max. 25 s). Schalter: " + c("printers.calibrate_on_roll")],
         ["Update (2.1.1)", "Weboberfläche → Update zeigt „Was ist neu“ der installierten Version. Ist ein Release bis auf die Nummer gleich "
          "(Prüfsumme " + c("linprint.py.codesha256") + "), wird kein Update angeboten. Release-Notizen nennen pro Punkt Linux, Windows oder beide."],
         ["Rollenkatalog (2.1.0)", "ZD410/ZD411: Standard 57 × 32 mm (800262-125, Format 55,31,3,3), dazu 57 × 25/19/38/51 und schmalere Rollen. "
-         "Passt die gemessene Länge zu genau einer Rolle, wird das Format ohne Klick übernommen (Info in der Glocke); bei gleicher Länge gewinnt die bisherige Breite. "
+         "Passt die gemessene Länge zu Rollen aus dem Katalog, schlägt LinPrint sie vor (seit 2.1.2 immer mit einem Klick). "
          "Unbekannte Rollen werden nach „Übernehmen“ gelernt. Schalter: " + c("printers.roll_catalog") + ", " + c("label.center") + " (mittig, links max. 3 mm)."],
         ["Datenschutz (2.1.0)", "Umwandlung nur im Arbeitsspeicher, CUPS-Auftragsname neutral, " + c("sudo linprint repair") + " setzt " + c("PreserveJobFiles No") +
          ". Glocke warnt bei 3 Portal-Fehlern in Folge und bei neuen Feldern (nur Feldnamen)."],
@@ -336,7 +338,7 @@ def it():
              'nur mit schriftlicher Erlaubnis. Zebra, ZPL und Link-OS sind Marken der Zebra Technologies Corp.; Raspberry Pi ist eine Marke der '
              'Raspberry Pi Ltd. Details: <code>docs/RECHTLICHES.md</code>.</p>')
     h.append('<h2 class="pb">16. Vorschau: LinPrint für Windows</h2>'
-             '<p>Geplant ab Version 2.1.1 für Windows 10 und 11 (x64): Installation per .msi (einfach oder erweitert), LinPrint als Windows-Dienst, '
+             '<p>Geplant ab Version 2.1.3 für Windows 10 und 11 (x64): Installation per .msi (einfach oder erweitert), LinPrint als Windows-Dienst, '
              'Tray-Symbol mit Schnelloptionen (Status, Statusseite, Weboberfläche, Testdruck, Fernwartung, Infos kopieren, Dienst neu starten). '
              'Danach als winget-Paket <code>LinPrint.LinPrint</code>.</p>' + shot("209-windows-vorschau", "Entwurf des Windows-Installers – kann sich noch ändern."))
     return "".join(h)

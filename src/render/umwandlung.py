@@ -250,6 +250,8 @@ def make_test_pdf(lines, size=(595, 842)):
 
 
 _LABEL_GEOM = {}
+ROLL_LEN = {}   # 2.1.2: Drucker → nach dem Rollenwechsel gemessene Länge (Punkte). Danach meldet der Zebra je nach
+                # Firmware nur noch die Länge des letzten Auftrags (^LL) – die Messung gilt bis zum nächsten Wechsel.
 
 
 def label_geometry(p, max_age=600):
@@ -265,7 +267,7 @@ def label_geometry(p, max_age=600):
                 v = zebra_getvars(link, ["ezpl.print_width", "zpl.label_length"])
         w, h = _int(v.get("ezpl.print_width")), _int(v.get("zpl.label_length"))
         if 100 <= w <= 2400 and 80 <= h <= 6000:
-            geom = {"width": w, "length": h}
+            geom = {"width": w, "length": ROLL_LEN.get(key, h)}
     except Exception as e:  # Drucker ohne SGD, nicht erreichbar … → Testetikett wie bisher
         log.debug("Etikettengrösse von %s nicht lesbar: %s", key, e)
     _LABEL_GEOM[key] = (time.time(), geom)

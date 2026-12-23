@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.1.1.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.1.1.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.1.1.pdf)** · **[Release-Notizen 2.1.1](docs/RELEASE_NOTES_2.1.1.md)**
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.1.2.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.1.2.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.1.2.pdf)** · **[Release-Notizen 2.1.2](docs/RELEASE_NOTES_2.1.2.md)**
 
 🔒 [Datenschutz](docs/DATENSCHUTZ.md) · ⚖️ [Rechtliche Hinweise](docs/RECHTLICHES.md)
 
@@ -95,6 +95,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 <summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
+- [Neu in 2.1.2 (Vorabversion)](#neu-in-212-vorabversion)
 - [Neu in 2.1.1 (Vorabversion)](#neu-in-211-vorabversion)
 - [Neu in 2.1.0](#neu-in-210)
 - [Neu in 2.0.11](#neu-in-2011)
@@ -127,19 +128,27 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ---
 
+## Neu in 2.1.2 (Vorabversion)
+
+Vorabversion im Test-Kanal – Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.2.md).
+
+- **Neue Rolle: vorschlagen und übernehmen.** LinPrint schlägt das passende Format vor und stellt nichts mehr von selbst um. Nach einem Klick auf „Übernehmen“ kommt beim Testdruck keine Meldung mehr
+- **Rolle 51 × 25 mm (880199-025D)** im Katalog
+- **Letzte Druckaufträge** beginnen beim Öffnen immer mit dem neuesten
+
 ## Neu in 2.1.1 (Vorabversion)
 
 Vorabversion im Test-Kanal – Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.1.md). Ab 2.1.1 steht bei jedem Punkt der Release-Notizen, ob er für Linux, Windows oder beide gilt.
 
 - **Rollenwechsel sicher erkannt:** LinPrint bemerkt jedes Öffnen der Klappe (Abfrage alle 5 s), kalibriert nach dem Schliessen und misst die Rolle, bevor wieder gedruckt wird – auch beim Wechsel von einer kleinen auf eine grosse Rolle
 - **Update:** „Was ist neu“ auch für die installierte Version · kein Update, wenn nur die Versionsnummer neu ist (Prüfsumme ohne Versionszeile)
-- **Windows-Teil (Vorschau):** Dienst, Windows-Drucker statt CUPS, USB-Zebra über den Spooler, Firewall – Installer folgt mit 2.1.2. Am Pi ändert sich dadurch nichts
+- **Windows-Teil (Vorschau):** Dienst, Windows-Drucker statt CUPS, USB-Zebra über den Spooler, Firewall – Installer folgt mit 2.1.3. Am Pi ändert sich dadurch nichts
 
 ## Neu in 2.1.0
 
 Stabile Version – Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.0.md).
 
-- **Neue Rolle selbst erkannt:** Rollenkatalog für ZD410/ZD411 (Standard 57 × 32 mm, 800262-125). Passt die gemessene Länge zu genau einer Rolle, übernimmt LinPrint das Format **ohne Klick**; unbekannte Rollen lernt es nach dem ersten „Übernehmen“
+- **Neue Rolle selbst erkannt:** Rollenkatalog für ZD410/ZD411 (Standard 57 × 32 mm, 800262-125). Passt die gemessene Länge zu einer Rolle, schlägt LinPrint das Format vor (seit 2.1.2 immer mit Klick auf „Übernehmen“); unbekannte Rollen lernt es nach dem ersten „Übernehmen“
 - **Etikett mittig** auf der Rolle, links höchstens 3 mm Abstand
 - **JPG und GIF** drucken · SVG-Renderer austauschbar (Vorbereitung Windows)
 - **Datenschutz:** Umwandlung nur im Arbeitsspeicher, CUPS bewahrt keine Dokumente mehr auf, neutraler Auftragsname
@@ -206,7 +215,7 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.10.
 
 ## Vorschau: LinPrint für Windows
 
-> **Sneak Peek** – geplant ab Version 2.1.1 für **Windows 10 und 11 (x64)**: Installation per **.msi** (einfach oder erweitert),
+> **Sneak Peek** – geplant ab Version 2.1.3 für **Windows 10 und 11 (x64)**: Installation per **.msi** (einfach oder erweitert),
 > LinPrint als **Windows-Dienst**, **Tray-Symbol** mit Schnelloptionen (Status, Statusseite, Weboberfläche, Testdruck,
 > Fernwartung, Infos kopieren, Dienst neu starten). Danach als **winget**-Paket `LinPrint.LinPrint`.
 

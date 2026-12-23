@@ -40,9 +40,12 @@ def roll_change_check(cfg, printers):
         if name not in raw or (raw[name].get("language") or "zpl") != "zpl":
             continue
         before, _LAST_PROBLEM[name] = _LAST_PROBLEM.get(name, ""), text
+        if e.get("status") == "Unreachable":
+            ROLL_LEN.pop(name, None)         # 2.1.2: Drucker war aus – Rolle könnte gewechselt sein
         was_roll = any(x in before for x in _ROLL_PROBLEMS)
         if not was_roll or any(x in text for x in _ROLL_PROBLEMS):
             continue
+        ROLL_LEN.pop(name, None)
         _LABEL_GEOM.pop(name, None)          # neue Rolle → Format beim nächsten Druck frisch vom Zebra
         log.info("%s: Rolle gewechselt bzw. Klappe geschlossen", name)
         if text == "Pausiert" and cfg.getbool("printers", "auto_resume"):
@@ -65,9 +68,11 @@ def after_roll(cfg, p):
     2.1.1: immer messen, bevor wieder gedruckt wird – misst der Zebra beim Schliessen der Klappe nicht selbst
     (ezpl.head_close_action = feed/no motion), kalibriert LinPrint (~JC, 1–3 Etiketten Vorschub). Ohne das meldet der
     Zebra die Länge aus dem letzten Auftrag (^LL) – eine grössere Rolle nach einer kleinen fiel so nicht auf.
-    Danach Format lesen → automatisch übernehmen bzw. Vorschlag. Aufträge warten so lange (roll_wait)."""
+    Danach Format lesen → Vorschlag mit „Übernehmen“ (2.1.2). Aufträge warten so lange (roll_wait)."""
     name = p["name"]
+    now = lambda: next((x for x in cfg.manual_printers() if x["name"] == name), p)   # Format kann inzwischen übernommen sein
     try:
+        ROLL_LEN.pop(name, None)
         if cfg.getbool("printers", "calibrate_on_roll"):
             if name not in _HEAD_CLOSE:
                 with PRINTER_LOCKS[name]:
@@ -80,12 +85,13 @@ def after_roll(cfg, p):
                 log.info("%s: Zebra misst die Rolle beim Schliessen der Klappe selbst (%s)", name, _HEAD_CLOSE[name])
             time.sleep(6)
         _LABEL_GEOM.pop(name, None)
-        geom = label_geometry(p, max_age=0)
+        geom = label_geometry(now(), max_age=0)
         if geom and cfg.getbool("printers", "calibrate_on_roll"):
             time.sleep(2)              # grosse Etiketten: Kalibrieren kann länger dauern → zweite Messung zählt
             _LABEL_GEOM.pop(name, None)
-            geom2 = label_geometry(p, max_age=0)
+            geom2 = label_geometry(now(), max_age=0)
             geom = geom2 or geom
+            ROLL_LEN[name] = geom["length"]   # 2.1.2: gilt bis zum nächsten Rollenwechsel
         if geom:
             log.info("%s: Rolle gemessen – %g mm lang", name, _half(geom["length"] * 25.4 / int(p.get("dpi") or 203)))
     except (PrintError, OSError) as e:

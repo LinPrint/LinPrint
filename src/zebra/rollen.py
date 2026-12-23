@@ -1,7 +1,7 @@
 # --------------------------------------------------------------------------
 # 2.0.11: Neue Rolle erkannt → Vorschlag „Format übernehmen“ (ein Klick); bis dahin passt LinPrint selbst an
 # --------------------------------------------------------------------------
-MEDIA_SUGGEST = {}   # Drucker → {w, h, fix, current, time} (nur Formate, keine Inhalte)
+MEDIA_SUGGEST = {}   # Drucker → {w, h, fix, roll, current, time} (nur Formate, keine Inhalte)
 ROLL_WIDTHS = (25, 32, 38, 40, 50, 51, 54, 57, 60, 76, 102)   # gängige Rollenbreiten (mm) als Auswahl
 
 
@@ -27,7 +27,7 @@ ROLL_CATALOG = (
     {"w": 57, "h": 32, "part": "800262-125", "std": True, "fix": "55,31,3,3"},
     {"w": 57, "h": 25}, {"w": 57, "h": 19},
     {"w": 57, "h": 38}, {"w": 57, "h": 51},
-    {"w": 51, "h": 25}, {"w": 51, "h": 32}, {"w": 50, "h": 25}, {"w": 50, "h": 30},
+    {"w": 51, "h": 25, "part": "880199-025D"}, {"w": 51, "h": 32}, {"w": 50, "h": 25}, {"w": 50, "h": 30},
     {"w": 38, "h": 25}, {"w": 32, "h": 25}, {"w": 25, "h": 25},
 )
 ROLL_TOL = 1.5   # mm – so genau misst der Zebra die Länge
@@ -88,59 +88,56 @@ def printer_roll(p, cfg=None):
     return next(({"w": r["w"], "h": r["h"]} for r in roll_catalog(cfg) if fix and r["fix"] == fix), None)
 
 
-def _apply_roll(p, roll, measured):
-    """Eindeutig erkannte Rolle ohne Klick übernehmen (Info in der Glocke). True = übernommen."""
-    cfg = SERVE_CFG[0]
-    if not cfg or not cfg.getbool("printers", "roll_catalog"):
+def head_mm(p):
+    """2.1.2: Druckbreite des Druckkopfs in mm. ZD410/ZD411: 56 mm (203 dpi) bzw. 54 mm (300 dpi). Der Zebra selbst
+    meldet nur seine Einstellung (ezpl.print_width), und die ändert jeder Auftrag (^PW) – sie zählt nur, wenn sie
+    grösser ist (breitere Modelle)."""
+    dpi = int(p.get("dpi") or 203)
+    geom = (_LABEL_GEOM.get(p.get("name", "")) or (0, None))[1] or {}
+    return max(54.0 if dpi >= 300 else 56.0, geom.get("width", 0) * 25.4 / dpi)
+
+
+def _unconfirmed_width(p, cur, hits):
+    """2.1.2: Bis 2.1.1 stellte LinPrint die Rolle selbst um und riet dabei die Breite (57 × 25 statt 51 × 25).
+    Solche Formate einmal bestätigen lassen – nicht bei der Standardrolle."""
+    if not p.get("roll_mm") or p.get("roll_ok") or not cur:
         return False
-    name = p.get("name", "")
-    try:
-        set_printer_label(cfg, name, fit="fixed", fix=roll["fix"], roll=_roll_key(roll["w"], roll["h"]))
-    except Exception as e:
-        log.warning("%s: Rolle %s nicht übernommen: %s", name, _roll_key(roll["w"], roll["h"]), e)
-        return False
-    p.update(fix_mm=roll["fix"], label_fit="fixed", roll_mm=_roll_key(roll["w"], roll["h"]))   # gilt schon für diesen Auftrag
-    what = f"{roll['w']:g} × {roll['h']:g} mm" + (f" ({roll['part']})" if roll.get("part") else "")
-    log.info("%s: neue Rolle erkannt (gemessen %g mm lang) → %s, Format %s", name, measured, what, roll["fix"])
-    try:
-        NOTICES.add(f"Neue Rolle bei {name}: {what}", f"Format {roll['fix']} automatisch übernommen", link="raw-card")
-    except Exception:
-        pass
-    return True
+    std = any(r.get("std") and (r["w"], r["h"]) == (cur["w"], cur["h"]) for r in ROLL_CATALOG)
+    return not std and len(hits) > 1
 
 
 def media_check(p, geom):
-    """Gemessenes Etikett mit dem festen Format vergleichen. Abweichung > 1,5 mm → Rolle im Katalog suchen (2.1.0):
-    eindeutig → ohne Klick übernehmen; mehrere oder unbekannt → Vorschlag (Glocke, Drucker, vereinfachte Ansicht).
-    Die Länge misst der Zebra selbst; die Breite kennt er nur aus seiner Einstellung."""
+    """Gemessenes Etikett mit dem festen Format vergleichen. Abweichung > 1,5 mm → Vorschlag (Glocke, Drucker,
+    vereinfachte Ansicht) mit allen passenden Rollen aus dem Katalog. 2.1.2: LinPrint stellt nichts mehr von selbst
+    um – die Breite kann der Zebra nicht messen, darum entscheidet ein Klick auf „Übernehmen“."""
     name, fx = p.get("name", ""), label_fix(p)
     if not fx or (p.get("language") or "zpl") != "zpl":
         MEDIA_SUGGEST.pop(name, None)
         return None
     dpi = int(p.get("dpi") or 203)
-    w_mm, h_mm = _half(geom["width"] * 25.4 / dpi), _half(geom["length"] * 25.4 / dpi)
-    need_w, need_h = fx[0] + fx[2], fx[1] + fx[3]
+    h_mm = _half(geom["length"] * 25.4 / dpi)
+    need_h = fx[1] + fx[3]
     cur = printer_roll(p)
-    if abs(h_mm - need_h) <= ROLL_TOL or (cur and abs(h_mm - cur["h"]) <= ROLL_TOL):
-        # Auslöser ist nur die Länge: die misst der Zebra zuverlässig. Die „Breite“ ist bloss seine Einstellung
-        # (ezpl.print_width) – sonst gäbe es bei vielen Druckern dauernd Vorschläge, obwohl alles passt.
+    cfg = SERVE_CFG[0]
+    use = not cfg or cfg.getbool("printers", "roll_catalog")
+    hits = [r for r in roll_catalog() if abs(r["h"] - h_mm) <= ROLL_TOL] if use else []
+    fits = abs(h_mm - need_h) <= ROLL_TOL or (cur and abs(h_mm - cur["h"]) <= ROLL_TOL)
+    if fits and not _unconfirmed_width(p, cur, hits):
+        # Auslöser ist nur die Länge: die misst der Zebra zuverlässig. Die „Breite“ ist bloss seine Einstellung.
         MEDIA_SUGGEST.pop(name, None)       # passt (wieder) – Vorschlag weg
         return None
-    hits = sorted((r for r in roll_catalog() if abs(r["h"] - h_mm) <= ROLL_TOL), key=lambda r: abs(r["h"] - h_mm))
     prev_w = cur["w"] if cur else min(ROLL_WIDTHS, key=lambda x: abs(x - (fx[0] + 2)))
-    same_w = [r for r in hits if abs(r["w"] - prev_w) <= 1]
-    pick = hits[0] if len(hits) == 1 else (same_w[0] if len(same_w) == 1 else None)   # bisherige Breite gewinnt
-    if pick and _apply_roll(p, pick, h_mm):
-        MEDIA_SUGGEST.pop(name, None)
-        return None
-    sug = pick["fix"] if pick else (same_w or hits)[0]["fix"] if hits else ",".join(f"{v:g}" for v in media_suggestion(fx, w_mm, h_mm))
+    # Reihenfolge der Knöpfe: selbst gelernt, bekannte Artikelnummer, bisherige Breite, dann die nächste Länge
+    hits.sort(key=lambda r: (not r.get("learned"), not r.get("part"), abs(r["w"] - prev_w) > 1, abs(r["h"] - h_mm), -r["w"]))
+    sug = hits[0]["fix"] if hits else ",".join(f"{v:g}" for v in media_suggestion(fx, head_mm(p), h_mm))
+    roll = _roll_key(hits[0]["w"], hits[0]["h"]) if hits else _roll_key(prev_w, h_mm)
     old = MEDIA_SUGGEST.get(name)
-    MEDIA_SUGGEST[name] = {"w": w_mm, "h": h_mm, "fix": sug,
+    MEDIA_SUGGEST[name] = {"w": hits[0]["w"] if hits else prev_w, "h": h_mm, "fix": sug, "roll": roll,
                            "current": ",".join(f"{v:g}" for v in fx), "time": time.strftime("%Y-%m-%d %H:%M"),
                            "smaller": h_mm < need_h - ROLL_TOL,
                            "choices": [{"roll": _roll_key(r["w"], r["h"]), "fix": r["fix"], "part": r.get("part", ""),
                                         "learned": bool(r.get("learned"))} for r in hits]}
-    if not old or old.get("fix") != MEDIA_SUGGEST[name]["fix"]:
-        log.info("%s: Etikett gemessen %g × %g mm, eingestellt %g × %g mm (Rand %g/%g) → Vorschlag %s (%d im Katalog)",
-                 name, w_mm, h_mm, fx[0], fx[1], fx[2], fx[3], MEDIA_SUGGEST[name]["fix"], len(hits))
+    if not old or old.get("fix") != sug:
+        log.info("%s: Etikett gemessen %g mm lang, eingestellt %g × %g mm (Rand %g/%g) → Vorschlag %s (%d im Katalog)",
+                 name, h_mm, fx[0], fx[1], fx[2], fx[3], sug, len(hits))
     return MEDIA_SUGGEST[name]

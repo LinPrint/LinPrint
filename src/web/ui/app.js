@@ -1475,6 +1475,7 @@ function pgShow(sel,push){const b=document.body;b.classList.toggle("pages",pgOn(
  const h="#"+id;if(push&&location.hash!==h)history.pushState(null,"",h);
  try{localStorage.setItem("lp-page2",id)}catch(e){}
  if(id===PG_CUR&&!push&&!inner)return;   /* gleiche Seite (z.B. automatische Aktualisierung): Scrollposition bleibt */
+ const js=document.querySelector("#jobs .jscroll");if(js&&id!==PG_CUR)js.scrollTop=0;   /* 2.1.2: Aufträge beginnen beim Öffnen mit dem neuesten */
  PG_CUR=id;window.scrollTo(0,0);const mn=document.querySelector("main");if(mn)mn.scrollTop=0;pgLoad(id);
  if(inner)setTimeout(()=>{const e=$(inner);if(e)e.scrollIntoView({behavior:"smooth",block:"start"})},80)}
 /* Reiter oben auf der Seite; auf dem Handy alle Seiten der gewählten Kategorie (wischbar) */
@@ -1599,22 +1600,22 @@ function ntToggle(o){const e=$("nt");e.classList.toggle("open",o===undefined?!e.
 function ntGo(id,printer){ntToggle(false);if(String(id).startsWith("labfmt:"))return lbfDlg(id.slice(7));if(printer)return goPrinter(printer);pgShow(id,true)}
 /* 2.0.9 (Punkt 102): Etikettenformat festlegen – Fenster nach dem Hinzufügen eines Zebra bzw. bei der ersten Anmeldung */
 /* 2.0.11: neue Rolle erkannt – Vorschlag mit einem Klick übernehmen, „Anpassen …“ öffnet das Format vorausgefüllt */
-function mediaBtns(n){const m=(S.media_suggest||{})[n];if(!m)return"";const f=m.fix.split(","),C=m.choices||[];
- /* 2.1.0: mehrere Rollen im Katalog mit gleicher Länge → je ein Knopf (Rollenmass) */
- if(C.length>1)return C.map((c,i)=>`<button class="small${i?"":" pri"}" onclick='mediaTake(${J(n)},${i})'>${esc(c.roll.replace("x"," × "))} mm${c.part?" · "+esc(c.part):""}</button>`).join(" ")+` <button class="small" onclick='mediaDlg(${J(n)})'>${esc(T("Anpassen …"))}</button>`;
- return `<button class="small pri" onclick='mediaTake(${J(n)})'>${esc(T("Übernehmen"))}: ${esc(f[0])} × ${esc(f[1])} mm</button> <button class="small" onclick='mediaDlg(${J(n)})'>${esc(T("Anpassen …"))}</button>`}
+function mediaBtns(n){const m=(S.media_suggest||{})[n];if(!m)return"";const C=m.choices||[];
+ /* 2.1.2: ein Knopf pro passender Rolle, der wahrscheinlichste zuerst – der Klick übernimmt */
+ const mm=x=>esc(x.replace("x"," × "))+" mm",one=C.length?C:[{roll:m.roll,part:""}];
+ return one.map((c,i)=>`<button class="small${i?"":" pri"}" onclick='mediaTake(${J(n)},${i})'>${i?"":esc(T("Übernehmen"))+": "}${mm(c.roll)}${c.part?" · "+esc(c.part):""}</button>`).join(" ")+` <button class="small" onclick='mediaDlg(${J(n)})'>${esc(T("Anpassen …"))}</button>`}
 function mediaBanner(){const L=Object.entries((S&&S.media_suggest)||{});
- const h=L.map(([n,m])=>`<div class="alert warn msug-i"><b>${esc(T("Neue Rolle bei {0}").replace("{0}",n))}: ${esc(T("ca. {0} mm").replace("{0}",m.w+" × "+m.h))}</b>
+ const h=L.map(([n,m])=>`<div class="alert warn msug-i"><b>${esc(T("Neue Rolle bei {0}").replace("{0}",n))}: ${esc(T("ca. {0} mm lang").replace("{0}",m.h))}</b>
   <span class="small">${esc(T("Eingestellt: {0} mm. LinPrint passt die Etiketten bis dahin selbst an.").replace("{0}",m.current.split(",").slice(0,2).join(" × ")))}</span>
   <div class="btns">${mediaBtns(n)}</div></div>`).join("");["msug-s","msug-r"].forEach(id=>{const e=$(id);if(e&&e._h!==h){e._h=h;e.innerHTML=h}})}
 function mediaTake(n,i){const m=(S.media_suggest||{})[n];if(!m)return;const c=(m.choices||[])[i||0],fix=c?c.fix:m.fix,
- roll=c?c.roll:(Math.max(10,Math.round(+m.fix.split(",")[0]+2))+"x"+m.h);   /* unbekannte Rolle → wird gelernt */
+ roll=c?c.roll:m.roll;   /* unbekannte Rolle → wird gelernt */
  api("/ui/api/printers/label",{name:n,fit:"fixed",fix,roll}).then(()=>{toast("✓ "+T("Etikettenformat festgelegt")+": "+n+" ("+fix+")");load()}).catch(e=>toast(e.message,false))}
 function mediaDlg(n){const m=(S.media_suggest||{})[n];lbfDlg(n,m?m.fix:null,m)}
 function lbfDlg(name,pre,media){const v=(pre||((S.label_cfg||{})[name]||{}).fix_mm||"55,31,3,3").split(",");
  const d=cfOpen(`<h3>${esc(T("Etikettenformat festlegen"))}: ${esc(name)}</h3><div class="bd">
   <p class="small">${esc(T("Jeder Auftrag wird so gesetzt – egal, was im Portal eingestellt ist. Werte wie im Portal unter „Etiketten Voreinstellungen“."))}</p>
-  ${media?`<div class="alert">${esc(T("Gemessen: ca. {0} mm. Die Länge misst der Drucker selbst, die Breite kennt er nur aus seiner Einstellung – bitte Rollenbreite prüfen.").replace("{0}",media.w+" × "+media.h))}
+  ${media?`<div class="alert">${esc(T("Gemessen: ca. {0} mm lang. Die Breite kann der Drucker nicht messen – bitte Rollenbreite prüfen.").replace("{0}",media.h))}
    <label class="fl" style="display:flex;gap:8px;align-items:center;margin-top:6px">${esc(T("Rollenbreite"))}<select id="lbf-rw">${(S.roll_widths||[]).map(w=>`<option value="${w}"${Math.abs(w-media.w)<=1?" selected":""}>${w} mm</option>`).join("")}</select></label></div>`:""}
   <div class="four">${["Breite (mm)","Höhe (mm)","Rand links (mm)","Rand oben (mm)"].map((l,i)=>`<label class="fl" style="display:flex;flex-direction:column;gap:6px">${esc(T(l))}<input class="${i?"":"focus"}" type="number" min="0" max="300" step="0.5" value="${v[i]}"></label>`).join("")}</div></div>
   <div class="ft"><button onclick="$('cf-dlg').close()">${esc(T("Später"))}</button><button class="pri" id="lbf-go">${esc(T("Festlegen"))}</button></div>`);

@@ -4,6 +4,11 @@
 
 # Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
 WHATS_NEW = {
+    "2.1.2": [
+        "Neue Rolle: LinPrint schlägt das passende Format vor und stellt nichts mehr von selbst um – ein Klick auf „Übernehmen“, danach kommt nach dem Testdruck keine Meldung mehr",
+        "Rolle 51 × 25 mm (880199-025D) im Katalog",
+        "Letzte Druckaufträge beginnen beim Öffnen wieder mit dem neuesten",
+    ],
     "2.1.1": [
         "Rollenwechsel sicher erkannt: auch ein schneller Wechsel (Klappe auf – zu) fällt auf; nach dem Schliessen misst LinPrint die Rolle, bevor wieder gedruckt wird – auch von klein auf gross",
         "Update: „Was ist neu“ auch für die installierte Version · kein Update, wenn nur die Nummer neu ist",
@@ -123,7 +128,7 @@ FEATURES = [
     ("auto_media", "printers", "auto_media", "Drucken", "Kleinere Etiketten automatisch anpassen",
      "Ist die eingelegte Rolle kleiner als das feste Format: verkleinern und mittig setzen", "bool"),
     ("roll_catalog", "printers", "roll_catalog", "Drucken", "Neue Rolle selbst erkennen",
-     "Rolle aus dem Katalog (Standard 57 × 32 mm) eindeutig erkannt: Format ohne Klick übernehmen", "bool"),
+     "Andere Rolle eingelegt: passende Formate aus dem Katalog vorschlagen, ein Klick übernimmt", "bool"),
     ("label_center", "label", "center", "Drucken", "Etikett mittig setzen",
      "Portal-Etikett auf der eingelegten Rolle zentrieren", "bool"),
     ("calibrate_on_roll", "printers", "calibrate_on_roll", "Drucken", "Etikettenlänge nach dem Rollenwechsel messen",

@@ -192,6 +192,10 @@ def svg_fixed_zpl(p, svg, copies=1):
     # 2.0.9: kleinere Rolle eingelegt als das feste Format? → auf das gemessene Etikett verkleinern und mittig setzen
     adapt, m = False, d(1)
     g = label_geometry(p) if (p.get("ip") or p.get("device")) and _cfg_bool("printers", "auto_media") else None
+    if g:   # 2.1.2: Rolle bekannt → deren Breite zählt, nicht die Breite aus dem letzten Auftrag (^PW)
+        r = printer_roll(p)
+        if r and abs(g["length"] * 25.4 / dpi - r["h"]) <= ROLL_TOL:
+            g = dict(g, width=max(g["width"], round(d(min(r["w"], head_mm(p))))))
     body = svg.decode("utf-8", "replace") if isinstance(svg, bytes) else svg
     inner = re.sub(r"^\s*<\?xml[^>]*>\s*", "", body)
     # Fläche des Portals nicht abschneiden: ist sie dort zu klein eingestellt, bleibt der Inhalt trotzdem ganz
@@ -369,6 +373,7 @@ def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=Non
         if roll and not (10 <= rw <= 120 and 10 <= rh <= 300):
             raise PrintError("Rolle: Breite x Länge in mm – z. B. 57x32")
         p["roll_mm"] = f"{rw:g}x{rh:g}" if roll else ""
+        p["roll_ok"] = "1" if roll else ""       # 2.1.2: Breite von einem Menschen bestätigt
         sug = MEDIA_SUGGEST.get(name)
         if roll and fix and sug and not any(c["roll"] == p["roll_mm"] and c["fix"] == p["fix_mm"] and not c["learned"]
                                             for c in sug.get("choices", [])):
@@ -384,6 +389,9 @@ def set_printer_label(cfg, name, width=None, fit=None, shift_x=None, shift_y=Non
     for k in [k for k, v in p.items() if v == ""]:
         p.pop(k)
     cfg.save_manual_printers(printers)
+    if roll:   # 2.1.2: übernommene Rolle gilt bis zum nächsten Rollenwechsel – der Zebra meldet hier oft noch die
+               # Länge des letzten Testetiketts im alten Format, und derselbe Vorschlag käme sofort wieder
+        ROLL_LEN[name] = round(rh * int(p.get("dpi") or 203) / 25.4)
     _LABEL_GEOM.pop(name, None)
     LABEL_WARN.pop(name, None)
     MEDIA_SUGGEST.pop(name, None)   # 2.0.11: Format übernommen bzw. geändert
@@ -432,10 +440,17 @@ def make_test_zpl(printer, cfg=None):
                 d = lambda v: round(v * dpi / 25.4)
                 geom = {"width": d(fx[0]), "length": d(fx[1])}
                 info = f"{fx[0]:g} × {fx[1]:g} mm, Rand {fx[2]:g}/{fx[3]:g}"
-                pg = label_geometry(p) or {}          # Druckbreite des Zebra (ezpl.print_width)
+                pg = label_geometry(p) or {}
                 TEST_WIDTH_WARN.pop(printer, None)
-                if pg.get("width") and geom["width"] + d(fx[2]) > pg["width"] + 2:
-                    TEST_WIDTH_WARN[printer] = (geom["width"] + d(fx[2]), pg["width"])
+                # 2.1.2: Grenze ist der Druckkopf, nicht die letzte Einstellung des Zebra
+                head = int(head_mm(p) * dpi / 25.4 + 0.5)
+                if pg.get("width") and geom["width"] + d(fx[2]) > head + 2:
+                    if printer_roll(p, cfg) and _cfg_bool("label", "center"):
+                        # Bekannte Rolle: Portal-Etiketten werden mittig gesetzt und passen auf den Druckkopf –
+                        # Testrahmen ebenso begrenzen statt nach jedem Testdruck zu warnen
+                        geom["width"] = head - d(fx[2])
+                    else:
+                        TEST_WIDTH_WARN[printer] = (geom["width"] + d(fx[2]), head)
             else:
                 lab = printer_label_dots(p)
                 geom = {"width": lab[0], "length": lab[1]} if lab and lab[1] else label_geometry(p)

@@ -1561,7 +1561,10 @@ class V209Tests(unittest.TestCase):
 
         class C:
             def manual_printers(s):
-                return [{"name": "z", "language": "zpl", "dpi": "203", "label_fit": "fixed", "fix_mm": "55,31,3,3"}]
+                return [{"name": "z", "language": "zpl", "dpi": "203", "label_fit": "fixed", "fix_mm": "55,40,3,3"}]   # unbekannte Rolle
+
+            def get(s, sec, key, default=""):
+                return default
         orig = lp.label_geometry
         lp.label_geometry = lambda p, max_age=600: {"width": 448, "length": 248}
         try:
@@ -1703,7 +1706,8 @@ class V2011MediaTests(unittest.TestCase):
         p = {"name": "Z", "language": "zpl", "dpi": 203, "label_fit": "fixed", "fix_mm": "55,31,3,3"}
         m = lp.media_check(p, {"width": 400, "length": 200})          # 50 × 25 mm
         self.assertTrue(m and m["smaller"])
-        self.assertEqual(m["fix"], "55,24,2.5,2.5")                   # 2.1.0: Katalog 57 × 25 (bisherige Breite)
+        self.assertEqual(m["fix"], "49,24,2.5,2.5")                   # 2.1.2: 51 × 25 (880199-025D) zuerst
+        self.assertEqual(m["choices"][1]["roll"], "57x25")             # dann die bisherige Breite
         self.assertEqual(len(m["choices"]), 6)                         # alle Rollen mit 25 mm Länge zur Auswahl
         self.assertIn("Z", lp.MEDIA_SUGGEST)
         self.assertIsNone(lp.media_check(p, {"width": 400, "length": 266}))   # ZD410 wie bei Adrian: 50 × 33 mm → kein Vorschlag
@@ -1863,23 +1867,20 @@ class V210RollTests(unittest.TestCase):
         self.assertIsNone(lp.media_check(self.p(), {"width": 400, "length": 266}))   # 33 mm gemessen
         self.assertIsNone(lp.media_check(self.p(), {"width": 448, "length": 256}))   # 32 mm
 
-    def test_unique_roll_applied_without_click(self):
-        p = self.p()
-        self.assertIsNone(lp.media_check(p, {"width": 448, "length": 304}))          # 38 mm → nur 57 × 38
-        self.assertEqual(p["fix_mm"], "55,37,3,3")
-        saved = self.p()
-        self.assertEqual((saved["fix_mm"], saved["roll_mm"]), ("55,37,3,3", "57x38"))
-        self.assertTrue(any("57 × 38" in n["title"] for n in lp.NOTICES.infos))
-        self.assertIsNone(lp.media_check(saved, {"width": 448, "length": 304}))      # danach: passt
+    def test_unique_roll_only_suggested(self):
+        """2.1.2: auch ein einziger Treffer wird nur vorgeschlagen, nie selbst umgestellt."""
+        m = lp.media_check(self.p(), {"width": 448, "length": 304})                  # 38 mm → nur 57 × 38
+        self.assertEqual([c["roll"] for c in m["choices"]], ["57x38"])
+        self.assertEqual(self.p()["fix_mm"], "55,31,3,3")
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix=m["fix"], roll=m["roll"])
+        self.assertIsNone(lp.media_check(self.p(), {"width": 448, "length": 304}))   # danach: passt
 
-    def test_previous_width_wins(self):
-        p = self.p()
-        lp.media_check(p, {"width": 448, "length": 200})                             # 25 mm: 6 Rollen, bisher 57
-        self.assertEqual(self.p()["roll_mm"], "57x25")
-        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix="49,24,2.5,2.5", roll="51x25")
-        p = self.p()
-        lp.media_check(p, {"width": 448, "length": 256})                             # 32 mm: 57 × 32 oder 51 × 32
-        self.assertEqual(self.p()["roll_mm"], "51x32")
+    def test_part_number_then_previous_width_first(self):
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix="49,29,3,3", roll="51x30")
+        m = lp.media_check(self.p(), {"width": 448, "length": 256 + 48})             # 38 mm
+        self.assertTrue(m)
+        m = lp.media_check(self.p(), {"width": 448, "length": 200})                  # 25 mm
+        self.assertEqual(m["choices"][0], {"roll": "51x25", "fix": "49,24,2.5,2.5", "part": "880199-025D", "learned": False})
 
     def test_ambiguous_without_previous_width_suggests(self):
         self.cfg.save_manual_printers([dict(self.p(), fix_mm="45,30,3,3", roll_mm="")])
@@ -1898,8 +1899,8 @@ class V210RollTests(unittest.TestCase):
         self.assertIn("57x44=55,42,3,3", self.cfg.get("label", "learned_rolls"))
         self.cfg.set("printers", "roll_catalog", "true")
         lp.set_printer_label(self.cfg, "Z", fit="fixed", fix="55,31,3,3", roll="57x32")
-        lp.media_check(self.p(), {"width": 448, "length": 352})                      # nächstes Mal: ohne Klick
-        self.assertEqual(self.p()["fix_mm"], "55,42,3,3")
+        m = lp.media_check(self.p(), {"width": 448, "length": 352})                  # nächstes Mal: zuerst vorgeschlagen
+        self.assertEqual((m["fix"], m["choices"][0]["learned"]), ("55,42,3,3", True))
 
     @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert fehlt")
     def test_left_margin_max_3mm(self):
@@ -2438,3 +2439,133 @@ class V211UpdateTests(unittest.TestCase):
         for ln in notes.splitlines():
             if ln.startswith("- ") and not ln.startswith("- Installer"):
                 self.assertRegex(ln, r"^- \*\*\[(Linux|Windows|beide)\]\*\*", ln)
+
+
+class V212RollTests(unittest.TestCase):
+    """2.1.2 (Punkt 23): vorschlagen → übernehmen → Testdruck ohne Meldung. Mit einem nachgebauten Zebra, der nach
+    jedem Auftrag dessen Länge/Breite (^LL/^PW) meldet statt der eingelegten Rolle."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cfg = lp.Config(self.tmp)
+        self.old, lp.SERVE_CFG[0] = lp.SERVE_CFG[0], self.cfg
+        self.orig = (lp.Link, lp.zebra_getvars, lp.zebra_action, lp.time.sleep)
+        self.z = z = {"width": 448, "length": 256, "real": 256}
+
+        class FakeLink:
+            def __init__(s, p, timeout=5):
+                pass
+
+            def __enter__(s):
+                return s
+
+            def __exit__(s, *a):
+                pass
+
+        def action(p, a):
+            if a == "calibrate":
+                z["length"] = z["real"]
+        lp.Link = FakeLink
+        lp.zebra_getvars = lambda link, names: {"ezpl.print_width": str(z["width"]), "zpl.label_length": str(z["length"]),
+                                                "ezpl.head_close_action": "feed"}
+        lp.zebra_action = action
+        lp.time.sleep = lambda s: None
+        self.reset()
+
+    def reset(self, **kw):
+        for d in (lp.MEDIA_SUGGEST, lp.LABEL_WARN, lp.TEST_WIDTH_WARN, lp.ROLL_LEN, lp._LABEL_GEOM, lp._HEAD_CLOSE):
+            d.clear()
+        self.z.update(width=448, length=256, real=256)
+        self.cfg.save_manual_printers([{"name": "Z", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "zpl",
+                                        "dpi": 203, "label_fit": "fixed", "fix_mm": "55,31,3,3", **kw}])
+
+    def tearDown(self):
+        lp.Link, lp.zebra_getvars, lp.zebra_action, lp.time.sleep = self.orig
+        for d in (lp.MEDIA_SUGGEST, lp.LABEL_WARN, lp.TEST_WIDTH_WARN, lp.ROLL_LEN, lp._LABEL_GEOM, lp._HEAD_CLOSE):
+            d.clear()
+        lp.SERVE_CFG[0] = self.old
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def p(self):
+        return self.cfg.manual_printers()[0]
+
+    def insert(self, mm):
+        self.z["real"] = round(mm * 203 / 25.4)
+        lp.after_roll(self.cfg, self.p())
+
+    def print_testlabel(self):
+        zpl = lp.make_test_zpl("Z", self.cfg).decode()
+        self.z["width"], self.z["length"] = int(re.search(r"\^PW(\d+)", zpl).group(1)), int(re.search(r"\^LL(\d+)", zpl).group(1))
+        lp._LABEL_GEOM.clear()                       # Zwischenspeicher abgelaufen → Zebra meldet den letzten Auftrag
+        lp.label_geometry(self.p(), max_age=0)
+        return zpl
+
+    def quiet(self, what):
+        self.assertEqual((dict(lp.MEDIA_SUGGEST), dict(lp.LABEL_WARN), dict(lp.TEST_WIDTH_WARN)), ({}, {}, {}), what)
+
+    def test_every_catalog_roll(self):
+        for r in lp.roll_catalog(self.cfg):
+            key = lp._roll_key(r["w"], r["h"])
+            self.reset(fix_mm="55,60,3,3")           # vorher eine andere Rolle
+            self.insert(r["h"])
+            self.assertEqual(self.p()["fix_mm"], "55,60,3,3", key)            # nichts von selbst umgestellt
+            c = next(x for x in lp.MEDIA_SUGGEST["Z"]["choices"] if x["roll"] == key)
+            lp.set_printer_label(self.cfg, "Z", fit="fixed", fix=c["fix"], roll=c["roll"])
+            for i in range(3):
+                zpl = self.print_testlabel()
+                self.quiet(f"{key}, Testdruck {i + 1}")
+                self.assertLessEqual(int(re.search(r"\^PW(\d+)", zpl).group(1)), 448, key)   # nie breiter als der Druckkopf
+
+    def test_unknown_length(self):
+        self.insert(44)
+        m = lp.MEDIA_SUGGEST["Z"]
+        self.assertEqual((m["choices"], m["roll"]), ([], "57x44"))
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix=m["fix"], roll=m["roll"])
+        self.print_testlabel(); self.print_testlabel()
+        self.quiet("57x44")
+
+    def test_missed_roll_change_no_loop(self):
+        """Wechsel nicht bemerkt, Testdruck im alten Format, übernehmen, Testdruck: der Vorschlag darf nicht zurückkommen."""
+        self.z["length"] = 200                       # 25 mm, ohne after_roll
+        lp.label_geometry(self.p(), max_age=0)
+        c = lp.MEDIA_SUGGEST["Z"]["choices"][0]
+        self.z["length"] = 272                       # Testetikett 34 mm im alten Format
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix=c["fix"], roll=c["roll"])
+        for i in range(3):
+            self.print_testlabel()
+            self.quiet(f"Testdruck {i + 1}")
+        self.insert(32)                              # echter Wechsel wird weiterhin erkannt
+        self.assertIn("Z", lp.MEDIA_SUGGEST)
+
+    def test_suggestion_stays_until_accepted(self):
+        self.insert(51)                              # klein → gross; Druck mit altem Format darf den Vorschlag nicht löschen
+        self.print_testlabel()
+        self.assertIn("Z", lp.MEDIA_SUGGEST)
+
+    def test_back_to_wide_roll(self):
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix="49,24,2.5,2.5", roll="51x25")
+        self.insert(25); self.print_testlabel()           # Druckbreite im Zebra jetzt nur noch ca. 51 mm
+        self.assertLess(self.z["width"], 420)
+        self.insert(32)
+        c = lp.MEDIA_SUGGEST["Z"]["choices"][0]
+        self.assertEqual(c["roll"], "57x32")
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix=c["fix"], roll=c["roll"])
+        self.print_testlabel()
+        self.quiet("zurück auf 57 × 32")
+
+    def test_width_guessed_by_211_is_asked_once(self):
+        self.reset(fix_mm="55,24,2.5,2.5", roll_mm="57x25")                  # so stellte 2.1.1 selbst um
+        self.insert(25)
+        c = lp.MEDIA_SUGGEST["Z"]["choices"][0]
+        self.assertEqual(c["roll"], "51x25")
+        lp.set_printer_label(self.cfg, "Z", fit="fixed", fix=c["fix"], roll=c["roll"])
+        self.insert(25); self.print_testlabel()
+        self.quiet("bestätigt")
+        self.reset(roll_mm="57x32"); self.insert(32)
+        self.quiet("Standardrolle fragt nicht")
+
+    def test_measured_length_dropped_when_printer_was_off(self):
+        self.insert(32)
+        self.assertIn("Z", lp.ROLL_LEN)
+        lp.roll_change_check(self.cfg, [{"name": "Z", "status": "Unreachable", "status_text": "Nicht erreichbar"}])
+        self.assertNotIn("Z", lp.ROLL_LEN)

@@ -96,7 +96,7 @@ def overview_info(cfg):
             installed = min(installed or 9e18, os.path.getmtime(path))
     static = None
     try:
-        con = nm_con() if shutil.which("nmcli") else None
+        con = nm_connection(default_route()[0]) if shutil.which("nmcli") else None
         static = (nm_get(con) or {}).get("ipv4.method") == "manual" if con else None
     except Exception:
         pass

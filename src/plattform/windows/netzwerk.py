@@ -57,6 +57,10 @@ def net_backend():
     return "windows"
 
 
+def nm_connection(iface):
+    return ""
+
+
 def nm_get(con):
     return {}
 

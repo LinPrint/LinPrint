@@ -133,7 +133,7 @@ CONFIG_DOCS = {
     "printers.portal_image": ("Etiketten vom Befundportal als Bild drucken statt der mitgeschickten ZPL (true/false)", "bool", False),
     "printers.auto_resume": ("Nach dem Rollenwechsel einen dadurch pausierten Zebra automatisch fortsetzen (true/false)", "bool", False),
     "printers.calibrate_on_roll": ("Nach dem Rollenwechsel einmal kalibrieren, wenn der Zebra beim Schliessen der Klappe nicht selbst misst (true/false)", "bool", False),
-    "printers.roll_catalog": ("Neue Rolle aus dem Katalog (ZD410/ZD411, Standard 57 × 32 mm) eindeutig erkannt → Format ohne Klick übernehmen (true/false)", "bool", False),
+    "printers.roll_catalog": ("Andere Rolle eingelegt → passende Formate aus dem Katalog (ZD410/ZD411) vorschlagen (true/false)", "bool", False),
     "label.center": ("Portal-Etikett auf der eingelegten Rolle mittig setzen (true/false)", "bool", False),
     "label.learned_rolls": ("Selbst gelernte Rollenformate (BreitexLänge=Format;…) – nur Masse", "str", False),
     "printers.auto_media": ("Festes Format bei kleinerer eingelegter Rolle automatisch verkleinern und mittig setzen (true/false)", "bool", False),

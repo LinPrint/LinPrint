@@ -22,7 +22,7 @@ Ab dieser Version steht bei jedem Punkt, für welche Plattform er gilt: **[Linux
 - **[Windows]** **USB-Zebra über den Windows-Spooler:** Zebra mit ZDesigner-Treiber einrichten, LinPrint schickt ZPL als RAW-Auftrag. Status und Format lesen geht nur per Netzwerk (TCP 9100).
 - **[Windows]** **Firewall:** eine Regel „LinPrint“ für alle Ports, nur im privaten und Domänen-Netz.
 - **[Windows]** Netzwerk wird nur angezeigt (IP-Einstellung in Windows), keine geplante Wartung (Windows Update bzw. RMM).
-- Installer (.msi/Inno Setup), Tray-Symbol und Hilfsprogramme folgen in **2.1.2**.
+- Installer (.msi), Tray-Symbol und Hilfsprogramme folgen in **2.1.3**.
 
 ## Für Entwickler
 - **[beide]** Neue Bauzeile `#@plattform DATEI`: holt die Datei aus `src/plattform/linux/` bzw. `src/plattform/windows/` genau an diese Stelle. Linux-Stellen aus dem gemeinsamen Code (Pfade, Rechte/systemd, CUPS, USB, Druckersuche, Dienst/Firewall, Wartung, Netzwerk) liegen jetzt dort. Der Umbau selbst hat `linprint.py` Byte für Byte nicht verändert.

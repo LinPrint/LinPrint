@@ -1,5 +1,5 @@
 # --- Windows (2.1.1): Firewall und Windows-Dienst --------------------------------------------------------
-# Der Dienst läuft über einen kleinen Dienst-Wrapper (WinSW, bin\linprint-service.exe – ab 2.1.2 im Installer):
+# Der Dienst läuft über einen kleinen Dienst-Wrapper (WinSW, bin\linprint-service.exe – ab 2.1.3 im Installer):
 # startet „python linprint.py run“, startet bei Absturz neu, schreibt seine Meldungen nach logs\.
 
 FIREWALL_RULE = "LinPrint"

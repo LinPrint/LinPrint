@@ -148,6 +148,9 @@ def zebra_action(p, action):
     with PRINTER_LOCKS[p["name"]]:
         with Link(p) as link:
             link.send(ZEBRA_ACTIONS[action][0] + b"\r\n")
+    if action in ("calibrate", "reset"):   # 2.1.2: Länge wird neu gemessen
+        ROLL_LEN.pop(p["name"], None)
+        _LABEL_GEOM.pop(p["name"], None)
     log.info("Zebra %s: %s", p["name"], ZEBRA_ACTIONS[action][1])
 
 

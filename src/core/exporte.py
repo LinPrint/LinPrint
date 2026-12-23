@@ -395,7 +395,7 @@ class Notices:
             out.append({"id": "queue", "level": "warn", "title": f"{len(q)} Auftrag/Aufträge warten",
                         "text": "Drucker nicht erreichbar – Warteschlange prüfen", "link": "q-card", "sticky": True})
         for name, m in list(MEDIA_SUGGEST.items()):   # 2.0.11: neue Rolle erkannt
-            out.append({"id": "media:" + name, "level": "warn", "title": f"Neue Rolle bei {name}: ca. {m['w']:g} × {m['h']:g} mm",
+            out.append({"id": "media:" + name, "level": "warn", "title": f"Neue Rolle bei {name}: ca. {m['h']:g} mm lang",
                         "text": "LinPrint passt die Etiketten bis dahin selbst an. Format übernehmen?",
                         "media": {"printer": name, **m}, "sticky": True})
         for name in label_unset(cfg):
