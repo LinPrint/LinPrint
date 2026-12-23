@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"
 Set-Location "$PSScriptRoot\..\.."
 $src = "packaging\windows"; $stage = "dist\stage"; $tmp = "dist\tmp"
-$PYTHON = "3.13.9"; $RESVG = "0.45.1"; $WIX = "5.0.2"
+$PYTHON = "3.13.17"; $RESVG = "0.45.1"; $WIX = "5.0.2"
 function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what fehlgeschlagen ($LASTEXITCODE)" } }
 
 $v = [regex]::Match((Get-Content linprint.py -Raw), '(?m)^VERSION = "([^"]+)"').Groups[1].Value
@@ -38,12 +38,14 @@ if (-not (Test-Path dist\cargo\bin\resvg.exe)) { cargo install resvg --version $
 Copy-Item dist\cargo\bin\resvg.exe "$stage\bin\"
 "resvg $RESVG - https://github.com/linebender/resvg - Apache-2.0 OR MIT" | Set-Content "$stage\lizenzen\resvg.txt" -Encoding utf8
 
-# 5. OpenSSL aus Git für Windows (auf dem GitHub-Rechner vorhanden)
-$git = "C:\Program Files\Git\mingw64\bin"
-Copy-Item "$git\openssl.exe" "$stage\bin\"
-Get-ChildItem $git -Filter "lib*-3-x64.dll" | Copy-Item -Destination "$stage\bin\"
+# 5. OpenSSL 3 (auf dem GitHub-Rechner vorhanden)
+$ssl = @("C:\Program Files\OpenSSL\bin", "C:\Program Files\OpenSSL-Win64\bin", "C:\Program Files\Git\mingw64\bin") |
+  Where-Object { (Test-Path "$_\openssl.exe") -and (Get-ChildItem $_ -Filter "libcrypto-3-x64.dll") } | Select-Object -First 1
+if (-not $ssl) { Get-Command openssl -All | Format-List Source; throw "OpenSSL 3 nicht gefunden" }
+Copy-Item "$ssl\openssl.exe", "$ssl\libcrypto-3-x64.dll", "$ssl\libssl-3-x64.dll" "$stage\bin\"
 Copy-Item "$src\openssl.cnf" "$stage\bin\"
-"OpenSSL - https://www.openssl.org - Apache License 2.0 (aus Git for Windows)" | Set-Content "$stage\lizenzen\OpenSSL.txt" -Encoding utf8
+$sslv = & "$stage\bin\openssl.exe" version; Check "openssl"; Write-Host "$sslv ($ssl)"
+"$sslv - https://www.openssl.org - Apache License 2.0" | Set-Content "$stage\lizenzen\OpenSSL.txt" -Encoding utf8
 
 # 6. Eigene Programme (C#, .NET Framework 4.8 ist in Windows 10/11 enthalten)
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"

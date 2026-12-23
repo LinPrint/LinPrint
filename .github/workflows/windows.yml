@@ -16,7 +16,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cargo
+        with:
+          path: dist/cargo
+          key: resvg-0.45.1
+      - name: resvg bauen
+        if: steps.cargo.outputs.cache-hit != 'true'
+        run: cargo install resvg --version 0.45.1 --locked --root dist/cargo --quiet
+      - uses: actions/cache/save@v4
+        if: steps.cargo.outputs.cache-hit != 'true'
         with:
           path: dist/cargo
           key: resvg-0.45.1
