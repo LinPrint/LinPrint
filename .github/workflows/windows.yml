@@ -44,6 +44,16 @@ jobs:
             linprint-windows.py
             linprint-windows.py.sha256
             linprint-windows.py.codesha256
+      - name: Bildschirmfotos vom Installer
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: ./packaging/windows/bilder.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bilder
+          path: dist/bilder
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

@@ -87,6 +87,15 @@ Start-Service LinPrint; Ok "Dienst startet wieder" (Wait-For 60 { Up })
 Ok "Drucker noch da" ((Get-Content "$root\config\printer.conf" -Raw) -match "Testzebra")
 Write-Host "--- dienst.log"; Get-Content "$root\logs\dienst.log" -Tail 40
 Write-Host "--- Warnungen"; Get-Content "$root\logs\linprint.log" -Encoding utf8 | Select-String "ERROR|WARNING|Traceback" | Select-Object -First 40 | ForEach-Object { $_.Line }
+# Neuere .msi darüber installieren (gleicher Inhalt, höhere Nummer), Tray-Programm läuft dabei
+Start-Process "$home_\LinPrintTray.exe"; Start-Sleep 5
+Ok "Tray-Programm läuft" ([bool](Get-Process LinPrintTray -ErrorAction Ignore))
+$rc = Msi @("/i", "`"$((Resolve-Path dist\test-neuer.msi).Path)`"") "dist\upgrade.log"
+Ok "Aktualisieren per .msi" ($rc -eq 0) "Code $rc"
+Ok "Läuft nach dem Aktualisieren" (Wait-For 60 { Up })
+Ok "Drucker nach dem Aktualisieren noch da" ((Get-Content "$root\config\printer.conf" -Raw) -match "Testzebra")
+Ok "Nur ein Eintrag unter Apps" (@(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq "LinPrint").Count -eq 1)
+$msi = (Resolve-Path dist\test-neuer.msi).Path
 $rc = Msi @("/x", "`"$msi`"") "dist\uninstall.log"
 Ok "Deinstallation" ($rc -eq 0) "Code $rc"
 Ok "Dienst weg" (-not (Get-Service LinPrint -ErrorAction Ignore))
@@ -95,3 +104,4 @@ Ok "Firewall-Regel weg" (-not ((netsh advfirewall firewall show rule name=LinPri
 Ok "Einstellungen bleiben" (Test-Path "$root\linprint.ini")
 if ($script:bad) { Write-Host "$script:bad Fehler"; exit 1 }
 Write-Host "Alles in Ordnung"
+exit 0

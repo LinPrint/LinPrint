@@ -72,7 +72,9 @@ wix extension add -g "WixToolset.Util.wixext/$WIX"; Check "WiX Util"
 $stageAbs = (Resolve-Path $stage).Path; $out = Join-Path (Resolve-Path dist).Path "LinPrint-$v-x64.msi"
 Push-Location $src
 wix build linprint.wxs -arch x64 -culture de-DE -loc linprint.wxl -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "Version=$v" -d "Stage=$stageAbs" -pdbtype none -o $out
-$rc = $LASTEXITCODE; Pop-Location; if ($rc -ne 0) { throw "WiX fehlgeschlagen" }
+$rc = $LASTEXITCODE
+if ($rc -eq 0) { wix build linprint.wxs -arch x64 -culture de-DE -loc linprint.wxl -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "Version=9.9.9" -d "Stage=$stageAbs" -pdbtype none -o (Join-Path $stageAbs "..\test-neuer.msi"); $rc = $LASTEXITCODE }
+Pop-Location; if ($rc -ne 0) { throw "WiX fehlgeschlagen" }
 
 # 8. Dateien für das Release
 Copy-Item dist\linprint-windows.py linprint-windows.py -Force
