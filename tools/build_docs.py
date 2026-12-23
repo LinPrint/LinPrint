@@ -339,10 +339,17 @@ def it():
              '<p>© 2026 Adrian Meier · Alle Rechte vorbehalten. Quellcode einsehbar; kommerzielle Nutzung (z. B. im Rahmen eines Service-Vertrags) '
              'nur mit schriftlicher Erlaubnis. Zebra, ZPL und Link-OS sind Marken der Zebra Technologies Corp.; Raspberry Pi ist eine Marke der '
              'Raspberry Pi Ltd. Details: <code>docs/RECHTLICHES.md</code>.</p>')
-    h.append('<h2 class="pb">16. Vorschau: LinPrint für Windows</h2>'
-             '<p>Geplant ab Version 2.1.4 für Windows 10 und 11 (x64): Installation per .msi (einfach oder erweitert), LinPrint als Windows-Dienst, '
-             'Tray-Symbol mit Schnelloptionen (Status, Statusseite, Weboberfläche, Testdruck, Fernwartung, Infos kopieren, Dienst neu starten). '
-             'Danach als winget-Paket <code>LinPrint.LinPrint</code>.</p>' + shot("209-windows-vorschau", "Entwurf des Windows-Installers – kann sich noch ändern."))
+    h.append('<h2 class="pb">16. LinPrint für Windows (Vorschau)</h2>'
+             '<p>Ab 2.1.4 zum Testen, für Windows 10, Windows 11 und Windows Server ab 2016 (64 Bit). Am Raspberry Pi ändert sich dadurch nichts.</p>'
+             + table(["Thema", "Vorgehen"], [
+                 ["Installieren", "LinPrint-VERSION-x64.msi aus dem GitHub-Release, „Einfach“ genügt. Still: " + c("msiexec /i LinPrint-VERSION-x64.msi /qn")
+                  + ". Die Datei ist noch nicht signiert (SmartScreen-Warnung)."],
+                 ["Anmelden", "Startmenü → LinPrint Zugangsdaten anzeigen (Administratorrechte), dann http://localhost:33600"],
+                 ["Zebra", "Am besten per Netzwerk. Per USB über den ZDesigner-Treiber geht nur Drucken – kein Status, kein Erkennen der Rolle."],
+                 ["Büro-Drucker", "In Windows für alle Benutzer einrichten; nur für einen Benutzer verbundene Drucker sieht der Dienst nicht."],
+                 ["Prüfen", "Eingabeaufforderung als Administrator: " + c("linprint doctor") + ", " + c("linprint service restart")
+                  + ". Logs: " + c("C:\\ProgramData\\LinPrint\\logs")],
+                 ["Entfernen", "Einstellungen → Apps → LinPrint. Einstellungen bleiben in " + c("C:\\ProgramData\\LinPrint") + "."]]))
     return "".join(h)
 
 

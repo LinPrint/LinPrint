@@ -2570,3 +2570,51 @@ class V212RollTests(unittest.TestCase):
         self.assertIn("Z", lp.ROLL_LEN)
         lp.roll_change_check(self.cfg, [{"name": "Z", "status": "Unreachable", "status_text": "Nicht erreichbar"}])
         self.assertNotIn("Z", lp.ROLL_LEN)
+
+
+class V214WindowsTests(unittest.TestCase):
+    """2.1.4: Windows-Datei – holt beim Update nie die Linux-Datei; Linux enthält keine Windows-Teile."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec_b = importlib.util.spec_from_file_location("lpbuild3", os.path.join(HERE, "..", "tools", "build.py"))
+        b = importlib.util.module_from_spec(spec_b); spec_b.loader.exec_module(b)
+        cls.tmp = tempfile.mkdtemp()
+        path = os.path.join(cls.tmp, "lpwin.py")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(b.build("windows"))
+        spec_w = importlib.util.spec_from_file_location("lpwin", path)
+        cls.w = importlib.util.module_from_spec(spec_w); spec_w.loader.exec_module(cls.w)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_update_uses_windows_assets_only(self):
+        w = self.w
+        cfg = w.Config(self.tmp); cfg.set("update", "repo", "LinPrint/LinPrint")
+        A = lambda *n: [{"name": x, "browser_download_url": "u/" + x} for x in n]
+        rels = [{"tag_name": "v99.2.0", "body": "", "assets": A("linprint.py", "linprint.py.sha256", "linprint_99_all.deb")},
+                {"tag_name": "v99.1.0", "body": "", "assets": A("linprint.py", "linprint-windows.py", "linprint-windows.py.sha256", "LinPrint-99.1.0-x64.msi")}]
+        orig = w._linux_http_get
+        try:
+            w._linux_http_get = lambda url, limit=0, accept="": json.dumps(rels).encode()
+            got = w.fetch_releases(cfg)
+            self.assertEqual([(r["tag"], r["url"], r["sha_url"]) for r in got],
+                             [("99.1.0", "u/linprint-windows.py", "u/linprint-windows.py.sha256")])
+            w._linux_http_get = lambda url, limit=0, accept="": json.dumps(rels[0]).encode()
+            self.assertFalse(w.check_update(cfg)["available"])       # Release ohne Windows-Datei → kein Update
+        finally:
+            w._linux_http_get = orig
+
+    def test_features(self):
+        self.assertTrue(any(f[0] == "tray" for f in self.w.FEATURES))
+        self.assertFalse(any(f[0] == "tray" for f in lp.FEATURES))
+        self.assertNotIn("winreg", read(os.path.join(HERE, "..", "linprint.py")))
+        self.assertIn(self.w.VERSION, self.w.WHATS_NEW)
+
+    def test_doctor_has_no_linux_checks(self):
+        cfg = self.w.Config(self.tmp); self.w.ensure_layout(cfg)
+        checks = self.w.doctor(cfg)
+        self.assertFalse({"systemd", "Dienst-Benutzer"} & {c["check"] for c in checks})
+        self.assertFalse([c for c in checks if c["level"] == "info"])
