@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LinPrint für Windows (x64) – WiX 5. Gebaut von packaging/windows/build.ps1 auf GitHub. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="LinPrint" Manufacturer="Adrian Meier" Version="$(Version)" UpgradeCode="7C1F5A0E-5B0B-4B57-9B0E-2C9D0E3B7A41"
+           Language="1031" Codepage="1252" Scope="perMachine" InstallerVersion="500">
+    <SummaryInformation Description="LinPrint $(Version) – Druckdienst für Zebra-Etikettendrucker" />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="Eine neuere Version von LinPrint ist bereits installiert." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="WINMAJOR"><RegistrySearch Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentMajorVersionNumber" Type="raw" Bitness="always64" /></Property>
+    <Launch Condition="Installed OR WINMAJOR" Message="LinPrint braucht Windows 10, Windows 11 oder Windows Server 2016 und neuer (64 Bit)." />
+
+    <Icon Id="LinPrintIcon" SourceFile="linprint.ico" />
+    <Property Id="ARPPRODUCTICON" Value="LinPrintIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/LinPrint/LinPrint" />
+    <Property Id="ARPNOREPAIR" Value="" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="LinPrint">
+        <Directory Id="BINDIR" Name="bin" />
+        <Directory Id="PYDIR" Name="python" />
+        <Directory Id="APPDIR" Name="app"><Directory Id="DOCDIR" Name="docs" /></Directory>
+        <Directory Id="LICDIR" Name="lizenzen" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder"><Directory Id="MENUDIR" Name="LinPrint" /></StandardDirectory>
+
+    <Feature Id="Haupt" Title="LinPrint" Description="Druckdienst, Weboberfläche und alle Hilfsprogramme" Level="1" AllowAbsent="no"
+             ConfigurableDirectory="INSTALLFOLDER" Display="expand">
+      <ComponentGroupRef Id="Programm" />
+      <Feature Id="Tray" Title="Tray-Symbol" Description="LinPrint-Symbol neben der Uhr mit Zustand und Schnelloptionen" Level="1"><ComponentRef Id="TrayStart" /></Feature>
+      <Feature Id="Menue" Title="Startmenü" Description="Einträge im Startmenü: Weboberfläche und Zugangsdaten" Level="1"><ComponentRef Id="StartMenue" /></Feature>
+      <Feature Id="Doku" Title="Handbücher" Description="Handbücher als PDF" Level="1"><ComponentGroupRef Id="Handbuecher" /></Feature>
+    </Feature>
+
+    <ComponentGroup Id="Programm">
+      <ComponentRef Id="Dienst" />
+      <ComponentRef Id="TrayDatei" />
+      <ComponentRef Id="Pfad" />
+      <Files Directory="PYDIR" Include="$(Stage)\python\**" />
+      <Files Directory="BINDIR" Include="$(Stage)\bin\**"><Exclude Files="$(Stage)\bin\linprint-service.exe" /></Files>
+      <Files Directory="LICDIR" Include="$(Stage)\lizenzen\**" />
+      <Files Directory="APPDIR" Include="$(Stage)\app\*" />
+    </ComponentGroup>
+    <ComponentGroup Id="Handbuecher"><Files Directory="DOCDIR" Include="$(Stage)\app\docs\*" /></ComponentGroup>
+
+    <Component Id="Dienst" Directory="BINDIR" Guid="1B5E6E6B-0A53-4C43-8C38-5A6F8C2E7D10">
+      <File Id="DienstExe" Source="$(Stage)\bin\linprint-service.exe" KeyPath="yes" />
+      <ServiceInstall Id="DienstInst" Name="LinPrint" DisplayName="LinPrint Druckdienst" Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem"
+                      Description="Nimmt Druckaufträge an und druckt sie auf Zebra-Etikettendrucker (Weboberfläche: Port 33600/33601).">
+        <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart" RestartServiceDelayInSeconds="5" ResetPeriodInDays="1" />
+      </ServiceInstall>
+      <ServiceControl Id="DienstSteuern" Name="LinPrint" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      <RegistryKey Root="HKLM" Key="SOFTWARE\LinPrint" ForceDeleteOnUninstall="yes"><RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" /></RegistryKey>
+    </Component>
+    <Component Id="TrayDatei" Directory="INSTALLFOLDER" Guid="5D2D3B0D-7B0F-4C7B-8B7D-6E3A0F1C9A22">
+      <File Id="TrayExe" Source="$(Stage)\LinPrintTray.exe" KeyPath="yes" />
+      <util:CloseApplication Id="TrayZu" Target="LinPrintTray.exe" CloseMessage="no" TerminateProcess="0" RebootPrompt="no" />
+    </Component>
+    <Component Id="TrayStart" Directory="INSTALLFOLDER" Guid="8E0A7C35-2D53-4B8E-9C55-0F4B6D7E1B33">
+      <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run" Name="LinPrintTray" Type="string" Value="&quot;[#TrayExe]&quot;" KeyPath="yes" />
+    </Component>
+    <Component Id="Pfad" Directory="INSTALLFOLDER" Guid="C6B2D1F4-93A7-4E0B-A3F5-7D8E9C0A4B44">
+      <File Id="BefehlCmd" Source="$(Stage)\linprint.cmd" KeyPath="yes" />
+      <Environment Id="PfadEintrag" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="yes" Permanent="no" />
+    </Component>
+    <Component Id="StartMenue" Directory="MENUDIR" Guid="F0C9A8B7-6D5E-4F3A-8B2C-1D0E9F8A7B55">
+      <Shortcut Id="MenuWeb" Name="LinPrint Weboberfläche" Target="[System64Folder]rundll32.exe" Arguments="url.dll,FileProtocolHandler http://127.0.0.1:33600/" Icon="LinPrintIcon" />
+      <Shortcut Id="MenuZugang" Name="LinPrint Zugangsdaten anzeigen" Target="[INSTALLFOLDER]LinPrintTray.exe" Arguments="--zugang" Icon="LinPrintIcon" />
+      <RemoveFolder Id="MenuWeg" On="uninstall" />
+      <RegistryValue Root="HKLM" Key="SOFTWARE\LinPrint\Setup" Name="Startmenue" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- Firewall-Regel legt der Dienst selbst an (Ports sind einstellbar); beim Entfernen aufräumen -->
+    <CustomAction Id="FirewallWeg" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=LinPrint" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="TrayAuf" FileRef="TrayExe" ExeCommand="" Return="asyncNoWait" Impersonate="yes" />
+    <CustomAction Id="WebAuf" Directory="System64Folder" ExeCommand="&quot;[System64Folder]rundll32.exe&quot; url.dll,FileProtocolHandler http://127.0.0.1:33600/" Return="asyncNoWait" Impersonate="yes" />
+    <CustomAction Id="ZugangAuf" FileRef="TrayExe" ExeCommand="--zugang" Return="asyncNoWait" Impersonate="yes" />
+    <InstallExecuteSequence>
+      <Custom Action="FirewallWeg" After="DeleteServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="TrayAuf" After="InstallFinalize" Condition="UILevel &gt; 3 AND &amp;Tray=3" />
+    </InstallExecuteSequence>
+
+    <!-- Oberfläche: „Einfach“ (Typical), „Erweitert“ (Custom), „Vollständig“; Texte in linprint.wxl -->
+    <ui:WixUI Id="WixUI_Mondo" />
+    <WixVariable Id="WixUILicenseRtf" Value="lizenz.rtf" />
+    <WixVariable Id="WixUIDialogBmp" Value="dialog.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="banner.bmp" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="LinPrint läuft jetzt als Dienst. Benutzername und Passwort für die Weboberfläche stehen im Startmenü unter „LinPrint Zugangsdaten anzeigen“ (Administratorrechte nötig)." />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Weboberfläche und Zugangsdaten öffnen" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="WebAuf" Order="1" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="ZugangAuf" Order="2" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+  </Package>
+</Wix>

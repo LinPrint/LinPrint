@@ -167,7 +167,7 @@ def main():
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(text)
-    note = " – VORSCHAU, noch nicht lauffähig" if a.platform == "windows" else ""
+    note = " (für die .msi: packaging/windows/build.ps1)" if a.platform == "windows" else ""
     print(f"{out} geschrieben ({n} Teile, {text.count(chr(10))} Zeilen){note}")
     return 0
 

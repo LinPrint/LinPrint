@@ -1,0 +1,295 @@
+# --------------------------------------------------------------------------
+# Windows (2.1.4): Anpassungen. Diese Datei kommt zuletzt vor cli/main.py und ersetzt einzelne Funktionen des
+# gemeinsamen Codes – so bleibt die Linux-Datei (Raspberry Pi) unverändert.
+# --------------------------------------------------------------------------
+IN_SERVICE = os.name == "nt" and bool(os.environ.get("INVOCATION_ID")) and not os.environ.get("LINPRINT_CONSOLE")
+
+
+def _cached(fn, seconds):
+    """Ergebnis einige Sekunden merken – PowerShell-Aufrufe dauern unter Windows ca. 1 s."""
+    box, lock = {"t": 0.0, "v": None}, threading.Lock()
+
+    def wrap():
+        with lock:
+            if not box["t"] or time.time() - box["t"] > seconds:
+                box["v"], box["t"] = fn(), time.time()
+            return box["v"]
+    wrap.__doc__, wrap.fresh = fn.__doc__, lambda: box.update(t=0.0)
+    return wrap
+
+
+local_networks = _cached(local_networks, 60)
+net_interfaces = _cached(net_interfaces, 60)
+default_route = _cached(default_route, 60)
+dns_servers = _cached(dns_servers, 60)
+
+
+# --- Programme starten: kein schwarzes Fenster, „ping“ mit den Windows-Optionen ---------------------------
+class _WinPopen(subprocess.Popen):
+    def __init__(self, args, *a, **kw):
+        if isinstance(args, (list, tuple)) and args:
+            args = list(args)
+            if os.path.basename(str(args[0])).lower() in ("ping", "ping.exe"):
+                out, i = [args[0]], 1
+                while i < len(args):
+                    if args[i] == "-c":
+                        out += ["-n", args[i + 1]]
+                        i += 2
+                    elif args[i] == "-W":
+                        out += ["-w", str(int(float(args[i + 1]) * 1000))]
+                        i += 2
+                    else:
+                        out.append(args[i])
+                        i += 1
+                args = out
+        if IN_SERVICE or kw.get("stdout") is not None:
+            kw["creationflags"] = kw.get("creationflags", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        super().__init__(args, *a, **kw)
+
+
+if os.name == "nt":
+    subprocess.Popen = _WinPopen
+
+
+# --- Systemangaben: der gemeinsame Code liest /proc und /etc – hier die gleichen Angaben aus Windows ------
+def _win_mem():
+    import ctypes
+
+    class MEM(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
+                   [(n, ctypes.c_ulonglong) for n in ("total", "avail", "tp", "ap", "tv", "av", "ax")]
+    m = MEM()
+    m.len = ctypes.sizeof(m)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    return m.total // 1024, m.avail // 1024
+
+
+def _win_uptime():
+    import ctypes
+    f = ctypes.windll.kernel32.GetTickCount64
+    f.restype = ctypes.c_ulonglong
+    return f() / 1000.0
+
+
+def _win_arp():
+    r = _run(["arp", "-a"], timeout=10)
+    pairs = re.findall(rb"(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5})", r.stdout)
+    return {ip.decode(): mac.decode().replace("-", ":").lower() for ip, mac in pairs}
+
+
+_win_arp = _cached(_win_arp, 5)
+_linux_read = _read
+
+
+def _read(path, default=""):
+    p = str(path)
+    if not p.startswith(("/proc/", "/sys/", "/etc/")):
+        return _linux_read(path, default)
+    try:
+        if p == "/proc/net/arp":
+            return "IP\n" + "\n".join(f"{ip} 0x1 0x2 {mac} * eth" for ip, mac in _win_arp().items())
+        if p == "/proc/net/route":
+            iface, gw = default_route()
+            if not gw:
+                return default
+            return "Iface\n" + f"{iface.replace(' ', '_') or 'LAN'} 00000000 {struct.unpack('<L', socket.inet_aton(gw))[0]:08X}"
+        if p == "/proc/meminfo":
+            total, avail = _win_mem()
+            return f"MemTotal: {total} kB\nMemAvailable: {avail} kB"
+        if p == "/proc/uptime":
+            return f"{_win_uptime():.0f} 0"
+        if p == "/etc/os-release":
+            return f'PRETTY_NAME="{os_info()["pretty"]}"'
+        if p == "/etc/resolv.conf":
+            return "\n".join(f"nameserver {d}" for d in dns_servers())
+        if p.startswith("/sys/class/net/") and p.endswith("/address"):
+            name = p.split("/")[4]
+            return next((e["mac"] for e in net_interfaces() if e["name"].replace(" ", "_") == name), default)
+    except Exception as e:
+        log.debug("Systemangabe %s: %s", p, e)
+    return default
+
+
+def os_info():
+    """Windows 10/11/Server richtig benennen (Windows 11 meldet sich intern als Version 10)."""
+    name, disp, build = "Windows", "", 0
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as k:
+            get = lambda n: str(winreg.QueryValueEx(k, n)[0])
+            build = int(get("CurrentBuildNumber"))
+            name = get("ProductName")
+            try:
+                disp = get("DisplayVersion")
+            except OSError:
+                pass
+        if build >= 22000 and "Server" not in name:
+            name = name.replace("Windows 10", "Windows 11")
+    except (ImportError, OSError, ValueError):
+        pass
+    return {"id": "windows", "name": name, "family": "windows", "version": disp, "pretty": f"{name} {disp} (Build {build})".replace("  ", " "),
+            "codename": "", "hardware": platform.machine(), "pi": False, "apt": False}
+
+
+def ip_is_dhcp():
+    ip = primary_ip()
+    return any(a["ip"] == ip and a["dhcp"] for e in net_interfaces() for a in e["addrs"])
+
+
+def content_tmpdir():
+    """Umwandlung von Druckinhalten: eigener Ordner, den nur SYSTEM und Administratoren lesen dürfen."""
+    d = os.path.join(SERVE_CFG[0].root if SERVE_CFG[0] else DEFAULT_ROOT, "tmp")
+    try:
+        os.makedirs(d, exist_ok=True)
+        return d
+    except OSError:
+        return None
+
+
+def trust_cert(path):
+    """Zertifikat auf diesem PC als vertrauenswürdig eintragen."""
+    r = _run(["certutil.exe", "-f", "-addstore", "Root", path], timeout=60)
+    return "Windows-Zertifikatspeicher" if r.returncode == 0 else None
+
+
+# --- Ports: unter Windows würde SO_REUSEADDR zwei Programme auf demselben Port erlauben --------------------
+Server.allow_reuse_address = False
+_linux_make_server = make_server
+
+
+def make_server(bind, port, handler):
+    try:
+        return _linux_make_server(bind, port, handler)
+    except OSError as e:
+        if getattr(e, "winerror", None) in (10048, 10013):   # belegt bzw. von einem anderen Programm exklusiv benutzt
+            raise OSError(98, f"Port {port} ist belegt") from None
+        if getattr(e, "winerror", None) in (10047, 10049) and ":" in bind:
+            return _linux_make_server("0.0.0.0", port, handler)   # IPv6 ausgeschaltet
+        raise
+
+
+# --- Web-Konsole: Befehl samt Unterprogrammen beenden ------------------------------------------------------
+def _console_kill(self, jid):
+    job = self.jobs.get(jid)
+    if job and not job["done"]:
+        _run(["taskkill", "/PID", str(job["proc"].pid), "/T", "/F"], timeout=15)
+
+
+Console._kill = _console_kill
+
+
+# --- Update: Windows holt linprint-windows.py aus dem Release, nie die Datei für den Raspberry Pi ----------
+_linux_http_get = _http_get
+
+
+def _http_get(url, limit=10 * 1024 * 1024, accept="*/*"):
+    data = _linux_http_get(url, limit, accept)
+    if "api.github.com" not in url or "/releases" not in url:
+        return data
+    js = json.loads(data)
+    for rel in (js if isinstance(js, list) else [js]):
+        rel["assets"] = [dict(a, name=a["name"].replace("linprint-windows.py", "linprint.py")) for a in rel.get("assets", [])
+                         if str(a.get("name", "")).startswith("linprint-windows.py")]
+    return json.dumps(js).encode("utf-8")
+
+
+# --- Erster Start und jeder Dienststart -------------------------------------------------------------------
+def _registry_publish(cfg):
+    """Adresse und Schalter für das Tray-Symbol; angezeigte Version unter „Apps“ nach einem Update nachführen."""
+    import winreg
+    https = not cfg.getbool("network", "http_enabled")
+    base = f"https://127.0.0.1:{cfg.get('network', 'web_port_https')}" if https else f"http://127.0.0.1:{cfg.get('network', 'web_port_http')}"
+    vals = {"WebUrl": base if web_mode(cfg) != "off" else "", "Tray": "1" if cfg.getbool("features", "tray") else "0",
+            "Fernwartung": cfg.get("status", "remote_url") or "", "Version": VERSION, "Root": cfg.root}
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, REG_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        for n, v in vals.items():
+            winreg.SetValueEx(k, n, 0, winreg.REG_SZ, v)
+    un = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, un) as k:
+        for i in range(winreg.QueryInfoKey(k)[0]):
+            sub = winreg.EnumKey(k, i)
+            try:
+                with winreg.OpenKey(k, sub, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as a:
+                    if winreg.QueryValueEx(a, "DisplayName")[0] == "LinPrint":
+                        winreg.SetValueEx(a, "DisplayVersion", 0, winreg.REG_SZ, VERSION)
+            except OSError:
+                continue
+
+
+def _first_start(cfg):
+    """Zugang und Zertifikat beim ersten Start (unter Linux macht das der Installer)."""
+    if cfg.getbool("security", "web_login") and not cfg.get("security", "web_password_hash"):
+        user, pw = cfg.get("security", "web_user") or "admin", readable_password()
+        set_account(cfg, user, pw)
+        with open(ACCESS_FILE, "w", encoding="utf-8-sig", newline="\r\n") as f:
+            f.write(f"LinPrint – Zugangsdaten für die Weboberfläche\n\nAdresse:   https://{socket.gethostname()}:"
+                    f"{cfg.get('network', 'web_port_https')}\nBenutzer:  {user}\nPasswort:  {pw}\n\n"
+                    "Bitte nach der ersten Anmeldung das Passwort ändern und diese Datei löschen.\n")
+        log.warning("Zugangsdaten angelegt: %s", ACCESS_FILE)
+    if cfg.getbool("network", "https_enabled") and not os.path.exists(cfg.cert_file):
+        generate_cert(cfg)
+        trust_cert(cfg.cert_file)
+
+
+def _wait_for_stop():
+    """Der Dienst-Starter schliesst die Standardeingabe, wenn Windows den Dienst beendet."""
+    try:
+        while sys.stdin.buffer.read(1):
+            pass
+    except (OSError, ValueError, AttributeError):
+        pass
+    log.info("LinPrint wird beendet")
+    STATS.flush()
+    REPRINT.clear()
+    logging.shutdown()
+    os._exit(0)
+
+
+def _service_loop(cfg):
+    """Firewall, Tray und Registrierung nachführen, wenn Einstellungen geändert wurden."""
+    seen, ports = None, None
+    while True:
+        try:
+            now = (cfg.get("network", "web_port_http"), cfg.get("network", "web_port_https"), web_mode(cfg),
+                   cfg.get("network", "http_enabled"), cfg.get("features", "tray"), cfg.get("status", "remote_url"))
+            if now != seen:
+                _registry_publish(cfg)
+                seen = now
+            p = tuple(configured_ports(cfg))
+            if p != ports:
+                log.info("%s", firewall_open(cfg))
+                ports = p
+        except Exception as e:
+            log.warning("Windows-Einstellungen: %s", e)
+        time.sleep(10)
+
+
+_linux_serve = serve
+
+
+def serve(cfg, debug=False):
+    if IN_SERVICE:
+        ensure_layout(cfg)
+        setup_logging(cfg)
+        shutil.rmtree(os.path.join(cfg.root, "tmp"), ignore_errors=True)   # Reste nach einem Absturz
+        try:
+            _first_start(cfg)
+        except Exception as e:
+            log.error("Ersteinrichtung: %s", e)
+        threading.Thread(target=_wait_for_stop, name="stop", daemon=True).start()
+        threading.Thread(target=_service_loop, args=(cfg,), name="windows", daemon=True).start()
+    return _linux_serve(cfg, debug=debug)
+
+
+def cmd_uninstall(cfg, args):
+    raise SystemExit("LinPrint unter Windows entfernen: Einstellungen → Apps → LinPrint → Deinstallieren. "
+                     f"Einstellungen und Statistik bleiben in {cfg.root}.")
+
+
+# Übersetzungen, die nur Windows braucht (die gemeinsame Liste gehört zur Linux-Datei)
+for _l, _t in {"en": ("Tray icon", "LinPrint icon next to the clock with quick actions (Windows)"),
+               "fr": ("Icône de la zone de notification", "Icône LinPrint à côté de l’horloge avec actions rapides (Windows)"),
+               "it": ("Icona nell’area di notifica", "Icona LinPrint accanto all’orologio con azioni rapide (Windows)")}.items():
+    I18N_BUILTIN.setdefault(_l, {}).update({"Tray-Symbol": _t[0], "LinPrint-Symbol neben der Uhr mit Schnelloptionen (Windows)": _t[1]})
+
+

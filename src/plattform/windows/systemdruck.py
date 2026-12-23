@@ -10,22 +10,10 @@
             _spool_raw(printer, data, f"linprint-{kind}")
         return f"An Windows-Drucker {printer} gesendet ({len(data)} Bytes)", copies, ""
     payload = svg_to_pdf(data) if kind == "svg" else data
-    if not os.path.exists(SUMATRA_EXE):
-        raise PrintError("PDF-Druck auf Windows-Drucker braucht SumatraPDF.exe in " + BIN_DIR + " (kommt mit dem Installer)")
-    # PDF muss für SumatraPDF als Datei vorliegen: kurz in einem nur für LinPrint lesbaren Ordner, danach sofort gelöscht
-    tmpdir = os.path.join(DEFAULT_ROOT, "tmp")
-    os.makedirs(tmpdir, exist_ok=True)
-    fd, path = tempfile.mkstemp(prefix="linprint-", suffix=".pdf", dir=tmpdir)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
-        r = _run([SUMATRA_EXE, "-print-to", printer, "-print-settings", f"{copies}x,fit", "-silent", "-exit-when-done", path],
-                 timeout=120)
-    finally:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+    if not os.path.exists(PDFPRINT_EXE):
+        raise PrintError("Hilfsprogramm für den PDF-Druck fehlt – LinPrint mit der .msi reparieren")
+    # 2.1.4: PDF geht über die Standardeingabe an das Druckprogramm – das Dokument liegt nie als Datei auf der Platte
+    r = _run([PDFPRINT_EXE, "--printer", printer, "--copies", str(copies)], timeout=180, input_bytes=payload)
     if r.returncode != 0:
         raise PrintError(f"Windows-Druck fehlgeschlagen: {_out(r) or r.returncode}")
     return f"An Windows-Drucker {printer} gesendet", _pdf_pages(payload) * copies, ""

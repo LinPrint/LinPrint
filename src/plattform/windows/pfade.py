@@ -11,6 +11,21 @@ WRAPPER_PATH = os.path.join(DEFAULT_ROOT, "linprint.cmd")
 DPKG_LIST = os.path.join(_UNUSED, "dpkg.list")
 ACCESS_FILE = os.path.join(DEFAULT_ROOT, "linprint-zugang.txt")
 SERVICE_NAME = "LinPrint"
-BIN_DIR = os.path.join(DEFAULT_ROOT, "bin")                                # Hilfsprogramme (ab 2.1.4 im Installer)
-SERVICE_EXE = os.path.join(BIN_DIR, "linprint-service.exe")                # Dienst-Wrapper (WinSW)
-SUMATRA_EXE = os.path.join(BIN_DIR, "SumatraPDF.exe")                      # PDF an Windows-Drucker
+# Programmordner der .msi (C:\Program Files\LinPrint): python\python.exe → zwei Ebenen höher. Dort liegen die
+# mitgelieferten Hilfsprogramme (bin\: pdftoppm, linprint-pdfprint, resvg, openssl) – kein Zusatzpaket nötig.
+INSTALL_DIR = os.environ.get("LINPRINT_HOME") or os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
+BIN_DIR = os.path.join(INSTALL_DIR, "bin")
+SERVICE_EXE = os.path.join(BIN_DIR, "linprint-service.exe")                # Dienst-Starter (packaging/windows)
+PDFPRINT_EXE = os.path.join(BIN_DIR, "linprint-pdfprint.exe")              # PDF an Windows-Drucker (PDFium)
+REG_KEY = r"SOFTWARE\LinPrint"                                             # Adresse und Schalter für das Tray-Symbol
+if os.name == "nt" and os.path.isdir(BIN_DIR):
+    os.environ["PATH"] = BIN_DIR + os.pathsep + os.environ.get("PATH", "")
+    os.environ.setdefault("OPENSSL_CONF", os.path.join(BIN_DIR, "openssl.cnf"))
+    if os.path.exists(os.path.join(BIN_DIR, "cacert.pem")):   # frisches Windows kennt evtl. das GitHub-Stammzertifikat nicht
+        os.environ.setdefault("SSL_CERT_FILE", os.path.join(BIN_DIR, "cacert.pem"))
+for _s in (sys.stdout, sys.stderr):   # Ausgabe in Datei/Konsole der Weboberfläche: immer UTF-8
+    try:
+        if _s is not None and not _s.isatty():
+            _s.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass

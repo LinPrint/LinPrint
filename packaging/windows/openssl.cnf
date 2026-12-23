@@ -1,0 +1,5 @@
+# Minimale OpenSSL-Einstellungen für LinPrint (alle Angaben kommen per Befehlszeile)
+[req]
+distinguished_name = dn
+prompt = no
+[dn]

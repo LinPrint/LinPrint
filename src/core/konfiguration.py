@@ -53,7 +53,7 @@ DEFAULTS = {
         "cert_mode": "self",
         "dhcp_ack": "false",
     },
-    "features": {"discovery_background": "true", "pc_capture": "true", "debug_mode": "false"},
+#@plattform vorgaben.py
     "debug": {"report_email": "", "dev_email": "", "send_dev": "false", "browser_log": "false",
               "relay_url": "", "relay_token": ""},   # 2.0.9 (Punkt 111): Empfangsdienst statt SMTP
     "cups": {"enabled": "false"},
@@ -110,6 +110,7 @@ CONFIG_DOCS = {
     "update.channel": ("Update-Kanal: stable (nur freigegebene Versionen) oder test (auch Vorabversionen)", "str", False),
     "ticket.email": ("Support-Ticket: Empfänger-Adresse (leer = E-Mail des Supports auf der Statusseite)", "str", False),
     "cups.enabled": ("Büro-/Dokumentdrucker über CUPS (true/false) – einschalten mit: sudo linprint cups on", "bool", False),
+#@plattform? tray_option.py
     "features.debug_mode": ("Debugging-Modus: Notizen-Symbol in der Weboberfläche, ausführlicheres Log (true/false)", "bool", False),
     "features.pc_capture": ("PC-Erfassung: MAC und Rechnername für die PC-Liste (true/false)", "bool", False),
     "general.UI_LANGUAGE": ("Sprache der Weboberfläche: de, en, fr, it", "choice:de,en,fr,it", False),

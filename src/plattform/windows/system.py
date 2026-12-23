@@ -40,11 +40,19 @@ def _sc_text(*args):
     return (r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")) if r else ""
 
 
-def _detached(cmd):
-    """Befehl losgelöst starten – überlebt das Beenden des Dienstes (für „Dienst neu starten“ aus dem Dienst)."""
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    subprocess.Popen(cmd, creationflags=flags, close_fds=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def _service_restart():
+    """Dienst neu starten. Läuft er, startet der Dienst-Starter nur LinPrint neu (Steuercode 128) – das geht auch
+    aus dem Dienst selbst und aus der Web-Konsole. Sonst normal starten."""
+    if "RUNNING" in _sc_text("query", SERVICE_NAME):
+        r = _sc("control", SERVICE_NAME, "128")
+        if r is not None and r.returncode == 0:
+            return r
+        _sc("stop", SERVICE_NAME)
+        for _ in range(40):
+            if "STOPPED" in _sc_text("query", SERVICE_NAME):
+                break
+            time.sleep(0.5)
+    return _sc("start", SERVICE_NAME)
 
 
 def systemctl(*args):
@@ -72,8 +80,7 @@ def systemctl(*args):
     if act in ("start", "stop"):
         return _sc(act, SERVICE_NAME)
     if act in ("restart", "reload", "try-restart"):
-        _detached(["cmd.exe", "/c", f"sc.exe stop {SERVICE_NAME} >nul & timeout /t 3 /nobreak >nul & sc.exe start {SERVICE_NAME} >nul"])
-        return _done(args)
+        return _service_restart()
     return None
 
 

@@ -1,6 +1,6 @@
 # --- Windows (2.1.1): Windows-Drucker statt CUPS ---------------------------------------------------------
-# Die Funktionsnamen bleiben (cups_…), damit der gemeinsame Code unverändert bleibt. Abfrage über PowerShell
-# (Get-Printer, PrintManagement – ab Windows 8 / Server 2012 vorhanden).
+# Die Funktionsnamen bleiben (cups_…), damit der gemeinsame Code unverändert bleibt. Abfrage direkt über den
+# Spooler; nur für seltene Einstellungen und Netzwerkangaben wird PowerShell gestartet.
 
 def _ps_quote(s):
     return "'" + str(s).replace("'", "''") + "'"
@@ -24,21 +24,66 @@ def _ps_json(script, timeout=30):
 _WIN_PRINTERS = {"time": 0, "list": []}
 
 
+def _port_host(port):
+    """IP bzw. Name hinter einem „Standard TCP/IP Port“ (aus der Registrierung)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"SYSTEM\CurrentControlSet\Control\Print\Monitors\Standard TCP/IP Port\Ports" + "\\" + port) as k:
+            for name in ("HostName", "IPAddress"):
+                try:
+                    v = str(winreg.QueryValueEx(k, name)[0]).strip()
+                    if v:
+                        return v
+                except OSError:
+                    pass
+    except (ImportError, OSError):
+        pass
+    return ""
+
+
+def _enum_printers():
+    """Für alle Benutzer eingerichtete Windows-Drucker (EnumPrinters, Stufe 2) – direkt, ohne PowerShell."""
+    import ctypes
+    from ctypes import wintypes as wt
+    P = ctypes.c_void_p
+
+    class INFO2(ctypes.Structure):
+        _fields_ = [("server", wt.LPWSTR), ("name", wt.LPWSTR), ("share", wt.LPWSTR), ("port", wt.LPWSTR),
+                    ("driver", wt.LPWSTR), ("comment", wt.LPWSTR), ("location", wt.LPWSTR), ("devmode", P),
+                    ("sep", wt.LPWSTR), ("proc", wt.LPWSTR), ("dtype", wt.LPWSTR), ("params", wt.LPWSTR), ("sec", P),
+                    ("attributes", wt.DWORD), ("priority", wt.DWORD), ("defprio", wt.DWORD), ("start", wt.DWORD),
+                    ("until", wt.DWORD), ("status", wt.DWORD), ("jobs", wt.DWORD), ("ppm", wt.DWORD)]
+    ws = ctypes.WinDLL("winspool.drv", use_last_error=True)
+    ws.EnumPrintersW.argtypes = [wt.DWORD, wt.LPWSTR, wt.DWORD, P, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.POINTER(wt.DWORD)]
+    need, n = wt.DWORD(0), wt.DWORD(0)
+    ws.EnumPrintersW(2 | 4, None, 2, None, 0, ctypes.byref(need), ctypes.byref(n))   # LOCAL | CONNECTIONS
+    if not need.value:
+        return []
+    buf = ctypes.create_string_buffer(need.value)
+    if not ws.EnumPrintersW(2 | 4, None, 2, buf, need.value, ctypes.byref(need), ctypes.byref(n)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    size = wt.DWORD(256)
+    dbuf = ctypes.create_unicode_buffer(256)
+    dflt = dbuf.value if ws.GetDefaultPrinterW(dbuf, ctypes.byref(size)) else ""
+    out = []
+    for p in ctypes.cast(buf, ctypes.POINTER(INFO2))[:n.value]:
+        st = p.status
+        text = ("Paused" if st & 0x1 else "Offline" if (st & 0x80 or p.attributes & 0x400) else
+                "Error" if st & (0x2 | 0x8 | 0x10 | 0x400000) else "Printing" if st & (0x400 | 0x4000) else "Normal")
+        port = p.port or ""
+        out.append({"name": p.name or "", "status": text, "port": port, "host": _port_host(port), "driver": p.driver or "",
+                    "keep": bool(p.attributes & 0x100), "default": (p.name or "") == dflt})
+    return out
+
+
 def _win_printers(max_age=5):
     """Windows-Drucker: [{name, status, port, host, driver, keep, default}] – 5 s zwischengespeichert."""
     if time.time() - _WIN_PRINTERS["time"] < max_age:
         return _WIN_PRINTERS["list"]
     out = []
     try:
-        ports = {p.get("Name"): p.get("PrinterHostAddress") or "" for p in
-                 _ps_json("Get-PrinterPort | Select-Object Name,PrinterHostAddress")}
-        dflt = _ps("(Get-CimInstance Win32_Printer -Filter 'Default=TRUE').Name").stdout.decode("utf-8", "replace").strip()
-        for p in _ps_json("Get-Printer | Select-Object Name,PortName,DriverName,KeepPrintedJobs,"
-                          "@{n='Status';e={[string]$_.PrinterStatus}}"):
-            port = p.get("PortName") or ""
-            out.append({"name": p.get("Name") or "", "status": p.get("Status") or "Normal", "port": port,
-                        "host": ports.get(port, ""), "driver": p.get("DriverName") or "",
-                        "keep": bool(p.get("KeepPrintedJobs")), "default": p.get("Name") == dflt})
+        out = _enum_printers()
     except Exception as e:
         log.warning("Windows-Drucker nicht abfragbar: %s", e)
     _WIN_PRINTERS.update(time=time.time(), list=out)
@@ -50,7 +95,7 @@ _WIN_VIRTUAL = re.compile(r"(Microsoft (Print to PDF|XPS)|OneNote|Fax|Send To|An
 
 
 def cups_available():
-    return os.name == "nt" and shutil.which("powershell.exe") is not None
+    return os.name == "nt"
 
 
 def cups_device_uris():

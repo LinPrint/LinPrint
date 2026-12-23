@@ -13,7 +13,7 @@ def do_restart(cfg, target, user="-", via="web"):
     log_audit(cfg, user, "ADMIN", "SERVICE_RESTART", {"via": via, **risk})
     log.warning("LinPrint wird neu gestartet (%s, %s)", user, via)
     STATS.flush()
-    return systemctl("restart", "linprint") is not None
+    return restart_self_later(2.0) or systemctl("restart", "linprint") is not None
 
 
 def cmd_restart(cfg, args):
@@ -34,9 +34,8 @@ def cmd_restart(cfg, args):
         _run(["shutdown.exe", "/r", "/t", "10"])
         ok("Windows startet in 10 Sekunden neu …")
         return
-    _sc("stop", SERVICE_NAME)
-    time.sleep(2)
-    _sc("start", SERVICE_NAME)
+    _service_restart()
+    time.sleep(3)
     for _ in range(20):
         time.sleep(0.5)
         if fetch_summary(cfg):

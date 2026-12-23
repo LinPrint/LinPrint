@@ -4,6 +4,7 @@
 
 # Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
 WHATS_NEW = {
+#@plattform? neu.py
     "2.1.3": [
         "Handy: letzte Druckaufträge kompakt – eine Zeile pro Auftrag, nach Tagen gruppiert, Einzelheiten beim Antippen",
         "Handy: Statistik „Arbeitsplätze / PCs“ als übersichtliche Karten, nichts wird mehr umgebrochen oder überlagert",
@@ -119,6 +120,7 @@ FEATURES = [
     ("web_ui", "network", "web_mode", "Oberfläche", "Weboberfläche", "Aus = nur noch per Shell bedienbar (Headless)", "web"),
     ("debug_mode", "features", "debug_mode", "Oberfläche", "Debugging-Modus",
      "Symbol neben „>_“ für Notizen beim Testen, ausführlicheres Systemlog – keine Patientendaten notieren", "bool"),
+#@plattform? tray_schalter.py
     # 2.0.7 (Punkt 55): Statusseite-Schalter stehen unter „Statusseite“, die Web-Konsole unter „Sicherheit“
     ("status_page", "general", "status_page", "Statusseite", "Statusseite ohne Login", "Startseite mit Ampel – nur Druckername und Zustand", "bool"),
     ("status_actions", "general", "status_actions", "Statusseite", "Aktionen auf der Statusseite", "Testetikett und „Fortsetzen“ ohne Anmeldung", "bool"),

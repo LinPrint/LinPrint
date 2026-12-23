@@ -1,6 +1,6 @@
 # Reihenfolge der Teile der Windows-Datei – siehe tools/build.py
 # Gemeinsame Teile wie MANIFEST.linux; statt plattform/linux/ kommt plattform/windows/.
-# Ab 2.1.1: Windows-Teile über #@plattform (gleiche Stellen wie Linux). Installer und Hilfsprogramme ab 2.1.2.
+# Ab 2.1.1: Windows-Teile über #@plattform (gleiche Stellen wie Linux). Installer: packaging/windows/ (2.1.4).
 kopf.py
 core/hilfen.py
 core/konfiguration.py
@@ -56,4 +56,5 @@ cli/berichte.py
 cli/zertifikat.py
 cli/tests.py
 cli/show.py
+plattform/windows/anpassungen.py
 cli/main.py

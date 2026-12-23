@@ -1,0 +1,97 @@
+# Prüft die gebaute .msi auf einem echten Windows (GitHub): installieren, drucken, abstürzen lassen, zurückrollen, entfernen.
+$ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"
+Set-Location "$PSScriptRoot\..\.."
+$msi = (Get-ChildItem dist\LinPrint-*-x64.msi)[0].FullName
+$home_ = "C:\Program Files\LinPrint"; $root = "C:\ProgramData\LinPrint"; $api = "http://127.0.0.1:33598"; $web = "http://127.0.0.1:33600"
+$script:bad = 0
+function Ok($name, $cond, $info = "") { if ($cond) { Write-Host "OK    $name $info" } else { $script:bad++; Write-Host "::error::FEHLER $name $info" } }
+function Wait-For($sek, [scriptblock]$b) { for ($i = 0; $i -lt $sek; $i++) { try { if (& $b) { return $true } } catch {}; Start-Sleep 1 }; return $false }
+function Up { (Invoke-RestMethod "$web/status/api" -TimeoutSec 5).version }
+function Msi($argumente, $log) { (Start-Process msiexec.exe -ArgumentList $argumente, "/qn", "/norestart", "/l*v", $log -Wait -PassThru).ExitCode }
+
+# Ordner eines normalen Benutzers vortäuschen: darf nie als SYSTEM benutzt werden
+New-Item -ItemType Directory $root | Out-Null; 'VERSION = "99.0"' | Set-Content "$root\linprint.py"
+net user lptest "Xy-12345-Test!" /add | Out-Null
+icacls $root /setowner lptest | Out-Null
+
+$rc = Msi @("/i", "`"$msi`"") "dist\install.log"
+Ok "Installation" ($rc -eq 0) "Code $rc"
+if ($rc -ne 0) { Select-String -Path dist\install.log -Pattern "return value 3|error|Fehler" | Select-Object -Last 25 | ForEach-Object { $_.Line }; exit 1 }
+$t = Get-Date
+$up = Wait-For 120 { Up }
+Ok "Dienst antwortet" $up "nach $([int]((Get-Date)-$t).TotalSeconds) s, Version $(try { Up } catch { '-' })"
+if (-not $up) { Get-Service LinPrint; Get-Content "$root\logs\dienst.log" -Tail 60 -ErrorAction Ignore; exit 1 }
+$ver = Up
+Ok "Fremder Datenordner beiseitegestellt" ([bool](Get-ChildItem "C:\ProgramData" -Filter "LinPrint.fremd-*"))
+$acl = (Get-Acl $root).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique
+Ok "Datenordner nur SYSTEM/Administratoren" (($acl -join ",") -eq "S-1-5-18,S-1-5-32-544") ($acl -join ",")
+Ok "Zugangsdaten angelegt" ((Get-Content "$root\linprint-zugang.txt" -Raw) -match "Passwort:\s+\S{12}")
+[Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+Ok "HTTPS" ((curl.exe -sk -o NUL -w "%{http_code}" https://127.0.0.1:33601/login) -eq "200")
+Ok "Firewall-Regel" (Wait-For 20 { (netsh advfirewall firewall show rule name=LinPrint) -match "33598" })
+Ok "Registrierung für Tray" ((Get-ItemProperty HKLM:\SOFTWARE\LinPrint).WebUrl -eq $web)
+$cli = "$home_\linprint.cmd"
+Ok "Befehl linprint version" ((& $cli version) -match [regex]::Escape($ver))
+
+# Drucken: nachgebauter Zebra auf Port 9100
+Start-Process python -ArgumentList "packaging\windows\zebra_attrappe.py", "dist\zebra" -WindowStyle Hidden
+Start-Sleep 2
+& $cli -q add-printer Testzebra 127.0.0.1 --language zpl | Out-Host
+& $cli -q default --label Testzebra | Out-Host
+$pdf = [Convert]::ToBase64String([IO.File]::ReadAllBytes("packaging\windows\test.pdf"))
+$svg = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="110"><rect x="20" y="20" width="60" height="40"/><text x="20" y="90" font-size="20" font-family="Arial">Test</text></svg>'))
+function Drucke($typ, $daten) {
+  $n = (Get-ChildItem dist\zebra -Filter *.zpl -ErrorAction Ignore).Count
+  $tmp = "dist\auftrag.bin"; [IO.File]::WriteAllBytes($tmp, [Convert]::FromBase64String($daten))
+  & $cli -q test --file $tmp --type auto --printer Testzebra 2>&1 | Out-Host
+  if (Wait-For 15 { (Get-ChildItem dist\zebra -Filter *.zpl).Count -gt $n }) {
+    return [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Get-ChildItem dist\zebra -Filter *.zpl | Sort-Object Name | Select-Object -Last 1).FullName)) }
+  return ""
+}
+$z = Drucke "pdf" $pdf; Ok "PDF auf Zebra (pdftoppm-Ersatz)" ($z -match "\^GFA" -and $z -match "FF") "$($z.Length) Zeichen"
+$z = Drucke "svg" $svg; Ok "SVG auf Zebra (resvg)" ($z -match "\^GFA" -and $z -match "FF") "$($z.Length) Zeichen"
+$body = '{"printerName":"Testzebra","type":"zpl","data":"XlhBXkZEaGFsbG9eRlNeWFo="}'
+$r = try { (Invoke-WebRequest "$api/print" -Method Post -Body $body -ContentType "application/json" -UseBasicParsing).StatusCode } catch { $_.Exception.Message }
+Ok "Druck über die API" ($r -eq 200) $r
+
+# PDF auf Windows-Drucker (Microsoft Print to PDF, Ausgabe in Datei)
+$pp = "$home_\bin\linprint-pdfprint.exe"; $o = Join-Path (Resolve-Path dist).Path "ausgabe.pdf"
+if (Get-Printer "Microsoft Print to PDF" -ErrorAction Ignore) {
+  cmd /c "`"$pp`" --printer `"Microsoft Print to PDF`" --output `"$o`" < packaging\windows\test.pdf"
+  Ok "PDF auf Windows-Drucker" (Wait-For 20 { (Get-Item $o).Length -gt 2000 }) "Code $LASTEXITCODE"
+} else { Write-Host "--    kein Windows-Drucker zum Testen vorhanden" }
+cmd /c "`"$pp`" --printer GibtEsNicht < packaging\windows\test.pdf"; Ok "Unbekannter Drucker meldet Fehler" ($LASTEXITCODE -eq 1)
+
+Write-Host "--- doctor"; & $cli -q doctor 2>&1 | Out-Host
+Write-Host "--- net"; & $cli -q net 2>&1 | Out-Host
+Write-Host "--- info"; & $cli -q info 2>&1 | Out-Host
+
+# Neustart und Absturz
+function LpPid { (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.ExecutablePath -like "$home_*" -and $_.CommandLine -match "linprint-start" }).ProcessId }
+$p1 = LpPid; & $cli -q service restart | Out-Host
+Ok "Neustart per Befehl" (Wait-For 40 { (LpPid) -and (LpPid) -ne $p1 -and (Up) })
+$p1 = LpPid; Stop-Process -Id $p1 -Force
+Ok "Startet nach Absturz selbst neu" (Wait-For 40 { (LpPid) -and (LpPid) -ne $p1 -and (Up) })
+
+# Update, das nicht startet → Wächter rollt zurück
+Copy-Item "$root\linprint.py" "$root\linprint.py.bak" -Force
+"VERSION = `"99.0.0`"`nraise SystemExit(3)" | Set-Content "$root\linprint.py" -Encoding ascii
+"{`"from`": `"$ver`", `"to`": `"99.0.0`", `"via`": `"web`", `"max_starts`": 3}" | Set-Content "$root\update-pending.json" -Encoding ascii
+Stop-Process -Id (LpPid) -Force
+Ok "Rollback eines defekten Updates" (Wait-For 90 { (Up) -eq $ver -and -not (Test-Path "$root\update-pending.json") })
+Ok "Rollback im Verlauf" ((Get-Content "$root\update-history.json" -Raw) -match "rollback")
+
+# Nochmals installieren (Reparatur/gleiche Version) behält Einstellungen; danach entfernen
+$t0 = Get-Date; Stop-Service LinPrint; Ok "Dienst beendet sich sauber" (((Get-Date) - $t0).TotalSeconds -lt 12) "$([int]((Get-Date)-$t0).TotalSeconds) s"
+Start-Service LinPrint; Ok "Dienst startet wieder" (Wait-For 60 { Up })
+Ok "Drucker noch da" ((Get-Content "$root\config\printer.conf" -Raw) -match "Testzebra")
+Write-Host "--- dienst.log"; Get-Content "$root\logs\dienst.log" -Tail 40
+Write-Host "--- Warnungen"; Get-Content "$root\logs\linprint.log" -Encoding utf8 | Select-String "ERROR|WARNING|Traceback" | Select-Object -First 40 | ForEach-Object { $_.Line }
+$rc = Msi @("/x", "`"$msi`"") "dist\uninstall.log"
+Ok "Deinstallation" ($rc -eq 0) "Code $rc"
+Ok "Dienst weg" (-not (Get-Service LinPrint -ErrorAction Ignore))
+Ok "Programmordner weg" (-not (Test-Path $home_))
+Ok "Firewall-Regel weg" (-not ((netsh advfirewall firewall show rule name=LinPrint) -match "33598"))
+Ok "Einstellungen bleiben" (Test-Path "$root\linprint.ini")
+if ($script:bad) { Write-Host "$script:bad Fehler"; exit 1 }
+Write-Host "Alles in Ordnung"

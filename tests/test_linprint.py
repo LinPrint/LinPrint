@@ -2429,7 +2429,7 @@ class V211UpdateTests(unittest.TestCase):
 
     def test_installed_whats_new(self):
         d = lp.installed_notes(self.cfg)
-        self.assertEqual(d["current_whats_new"], lp.WHATS_NEW[lp.VERSION])
+        self.assertEqual(d["current_whats_new"], lp.WHATS_NEW.get(lp.VERSION, []))   # 2.1.4: nur Windows
         self.assertTrue(d["current_url"].endswith(f"/releases/tag/v{lp.VERSION}"))
         lp.RELEASES_CACHE.update(t=time.time(), list=[{"tag": lp.VERSION, "notes": "## Neu"}])
         self.assertEqual(lp.installed_notes(self.cfg)["current_notes"], "## Neu")
