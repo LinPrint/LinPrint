@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.1.3.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.1.3.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.1.3.pdf)** · **[Release-Notizen 2.1.3](docs/RELEASE_NOTES_2.1.3.md)**
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.1.4.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.1.4.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.1.4.pdf)** · **[Release-Notizen 2.1.4](docs/RELEASE_NOTES_2.1.4.md)**
 
 🔒 [Datenschutz](docs/DATENSCHUTZ.md) · ⚖️ [Rechtliche Hinweise](docs/RECHTLICHES.md)
 
@@ -95,13 +95,14 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 <summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
-- [Neu in 2.1.3 (Vorabversion)](#neu-in-213-vorabversion)
+- [Neu in 2.1.4 (Windows-Vorschau)](#neu-in-214-windows-vorschau)
+- [Neu in 2.1.3](#neu-in-213)
 - [Neu in 2.1.2](#neu-in-212)
 - [Neu in 2.1.1](#neu-in-211)
 - [Neu in 2.1.0](#neu-in-210)
 - [Neu in 2.0.11](#neu-in-2011)
 - [Neu in 2.0.10 – erste stabile Version](#neu-in-2010--erste-stabile-version)
-- [Vorschau: LinPrint für Windows](#vorschau-linprint-für-windows)
+- [LinPrint für Windows (Vorschau)](#linprint-für-windows-vorschau)
 - [Neu in 2.0.8](#neu-in-208)
 - [Was ist LinPrint?](#was-ist-linprint)
 - [Funktionen](#funktionen)
@@ -129,9 +130,17 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 
 ---
 
-## Neu in 2.1.3 (Vorabversion)
+## Neu in 2.1.4 (Windows-Vorschau)
 
-Vorabversion im Test-Kanal – Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.3.md).
+Erste Windows-Version zum Testen – Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.4.md). Am Raspberry Pi ändert sich nichts, dort wird kein Update angeboten.
+
+- **Installer `.msi`** für Windows 10/11 (x64), alle Hilfsprogramme dabei, einfach oder erweitert
+- **Windows-Dienst** mit Autostart und Neustart bei Absturz, **Tray-Symbol** mit Schnelloptionen
+- **Update mit automatischem Rollback** in der Weboberfläche
+
+## Neu in 2.1.3
+
+Details – Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.3.md).
 
 - **Letzte Druckaufträge auf dem Handy:** eine Zeile pro Auftrag, nach Tagen gruppiert, Einzelheiten beim Antippen
 - **Statistik „Arbeitsplätze / PCs“ auf dem Handy:** übersichtliche Karten, nichts wird umgebrochen oder überlagert
@@ -151,7 +160,7 @@ Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.1.md). Ab 2.1.1 steht be
 
 - **Rollenwechsel sicher erkannt:** LinPrint bemerkt jedes Öffnen der Klappe (Abfrage alle 5 s), kalibriert nach dem Schliessen und misst die Rolle, bevor wieder gedruckt wird – auch beim Wechsel von einer kleinen auf eine grosse Rolle
 - **Update:** „Was ist neu“ auch für die installierte Version · kein Update, wenn nur die Versionsnummer neu ist (Prüfsumme ohne Versionszeile)
-- **Windows-Teil (Vorschau):** Dienst, Windows-Drucker statt CUPS, USB-Zebra über den Spooler, Firewall – Installer folgt mit 2.1.4. Am Pi ändert sich dadurch nichts
+- **Windows-Teil (Vorschau):** Dienst, Windows-Drucker statt CUPS, USB-Zebra über den Spooler, Firewall – Installer seit 2.1.4. Am Pi ändert sich dadurch nichts
 
 ## Neu in 2.1.0
 
@@ -222,15 +231,23 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.10.
 
 *Alle Bildschirmfotos stammen aus einer Testumgebung mit Beispieldaten – keine echten Praxis- oder Patientendaten.*
 
-## Vorschau: LinPrint für Windows
+## LinPrint für Windows (Vorschau)
 
-> **Sneak Peek** – geplant ab Version 2.1.4 für **Windows 10 und 11 (x64)**: Installation per **.msi** (einfach oder erweitert),
-> LinPrint als **Windows-Dienst**, **Tray-Symbol** mit Schnelloptionen (Status, Statusseite, Weboberfläche, Testdruck,
-> Fernwartung, Infos kopieren, Dienst neu starten). Danach als **winget**-Paket `LinPrint.LinPrint`.
+Für **Windows 10, Windows 11 und Windows Server ab 2016 (64 Bit)**. Zum Testen gedacht, noch nicht für den Einsatz in der Praxis.
 
-<img src="docs/img/209-windows-vorschau.jpg" alt="Vorschau: Windows-Installer von LinPrint" width="820">
+1. `LinPrint-2.1.4-x64.msi` aus dem [Release](https://github.com/LinPrint/LinPrint/releases/tag/v2.1.4) laden und doppelklicken. Die Datei ist noch nicht signiert: bei der SmartScreen-Warnung „Weitere Informationen“ → „Trotzdem ausführen“.
+2. „Einfach“ wählen und installieren.
+3. Startmenü → **LinPrint Zugangsdaten anzeigen**, dann unter `http://localhost:33600` anmelden.
+4. Zebra unter **Drucker** suchen oder mit der IP hinzufügen. Per USB: zuerst den ZDesigner-Treiber installieren.
 
-*Entwurf – Darstellung und Texte können sich bis zur Veröffentlichung noch ändern.*
+| | Netzwerk | USB (ZDesigner-Treiber) |
+|---|---|---|
+| Drucken | ja | ja |
+| Status, Störungen | ja | nein |
+| Rollenwechsel erkennen, Format vorschlagen | ja | nein, Format von Hand wählen |
+
+Befehle in der Eingabeaufforderung (als Administrator): `linprint doctor`, `linprint status`, `linprint service restart`.
+Einstellungen: `C:\ProgramData\LinPrint` · Entfernen: Einstellungen → Apps → LinPrint.
 
 ## Neu in 2.0.8
 

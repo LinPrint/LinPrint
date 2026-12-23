@@ -26,7 +26,7 @@ function Fenster { for ($i = 0; $i -lt 60; $i++) { $h = [W]::FindWindow("MsiDial
 function Taste($t) { $h = Fenster; [void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 400; [Windows.Forms.SendKeys]::SendWait($t); Start-Sleep 2 }
 Start-Sleep 6; Foto "1-willkommen" (Fenster)
 Taste "{ENTER}"; Foto "2-lizenz" (Fenster)
-Taste "%a"; Foto "3-lizenz-angenommen" (Fenster)
+Taste "%s"; Foto "3-lizenz-angenommen" (Fenster)
 Taste "%w"; Foto "4-installationsart" (Fenster)
 Taste "%r"; Foto "5-erweitert" (Fenster)
 Taste "%w"; Foto "6-bereit" (Fenster)
