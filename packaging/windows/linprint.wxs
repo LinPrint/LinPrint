@@ -13,7 +13,6 @@
     <Icon Id="LinPrintIcon" SourceFile="linprint.ico" />
     <Property Id="ARPPRODUCTICON" Value="LinPrintIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/LinPrint/LinPrint" />
-    <Property Id="ARPNOREPAIR" Value="" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="LinPrint">
@@ -55,7 +54,6 @@
     </Component>
     <Component Id="TrayDatei" Directory="INSTALLFOLDER" Guid="5D2D3B0D-7B0F-4C7B-8B7D-6E3A0F1C9A22">
       <File Id="TrayExe" Source="$(Stage)\LinPrintTray.exe" KeyPath="yes" />
-      <util:CloseApplication Id="TrayZu" Target="LinPrintTray.exe" CloseMessage="no" TerminateProcess="0" RebootPrompt="no" />
     </Component>
     <Component Id="TrayStart" Directory="INSTALLFOLDER" Guid="8E0A7C35-2D53-4B8E-9C55-0F4B6D7E1B33">
       <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run" Name="LinPrintTray" Type="string" Value="&quot;[#TrayExe]&quot;" KeyPath="yes" />
@@ -70,6 +68,8 @@
       <RemoveFolder Id="MenuWeg" On="uninstall" />
       <RegistryValue Root="HKLM" Key="SOFTWARE\LinPrint\Setup" Name="Startmenue" Type="integer" Value="1" KeyPath="yes" />
     </Component>
+
+    <util:CloseApplication Id="TrayZu" Target="LinPrintTray.exe" CloseMessage="no" TerminateProcess="0" RebootPrompt="no" />
 
     <!-- Firewall-Regel legt der Dienst selbst an (Ports sind einstellbar); beim Entfernen aufräumen -->
     <CustomAction Id="FirewallWeg" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=LinPrint" Execute="deferred" Impersonate="no" Return="ignore" />
