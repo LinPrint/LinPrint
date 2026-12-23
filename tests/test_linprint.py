@@ -154,6 +154,7 @@ class QueueTests(Base):
                     break
                 time.sleep(0.1)
             stop.set()
+            t.join(5)       # 2.1.3: der Zähler wird erst nach dem Status erhöht – sonst selten 1 statt 2
             sink.close()
             self.assertEqual([b"eins" in d for d in sink.data], [True, False])
             self.assertEqual((j1["status"], j2["status"]), ("ok", "ok"))
