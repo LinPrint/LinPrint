@@ -56,5 +56,4 @@ cli/berichte.py
 cli/zertifikat.py
 cli/tests.py
 cli/show.py
-plattform/windows/anpassungen.py
 cli/main.py

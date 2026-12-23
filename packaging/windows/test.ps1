@@ -79,7 +79,7 @@ Copy-Item "$root\linprint.py" "$root\linprint.py.bak" -Force
 "{`"from`": `"$ver`", `"to`": `"99.0.0`", `"via`": `"web`", `"max_starts`": 3}" | Set-Content "$root\update-pending.json" -Encoding ascii
 Stop-Process -Id (LpPid) -Force
 Ok "Rollback eines defekten Updates" (Wait-For 90 { (Up) -eq $ver -and -not (Test-Path "$root\update-pending.json") })
-Ok "Rollback im Verlauf" ((Get-Content "$root\update-history.json" -Raw) -match "rollback")
+Ok "Rollback im Verlauf" (Wait-For 20 { (Get-Content "$root\update-history.json" -Raw) -match "rollback" })
 
 # Nochmals installieren (Reparatur/gleiche Version) behält Einstellungen; danach entfernen
 $t0 = Get-Date; Stop-Service LinPrint; Ok "Dienst beendet sich sauber" (((Get-Date) - $t0).TotalSeconds -lt 12) "$([int]((Get-Date)-$t0).TotalSeconds) s"

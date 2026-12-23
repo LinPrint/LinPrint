@@ -823,5 +823,6 @@ def main(argv=None):
             own_tree(cfg.root)
 
 
+#@plattform? anpassungen.py
 if __name__ == "__main__":
     main()

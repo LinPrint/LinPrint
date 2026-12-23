@@ -1,5 +1,5 @@
 # --------------------------------------------------------------------------
-# Windows (2.1.4): Anpassungen. Diese Datei kommt zuletzt vor cli/main.py und ersetzt einzelne Funktionen des
+# Windows (2.1.4): Anpassungen. Diese Datei kommt ganz am Schluss (cli/main.py) und ersetzt einzelne Funktionen des
 # gemeinsamen Codes – so bleibt die Linux-Datei (Raspberry Pi) unverändert.
 # --------------------------------------------------------------------------
 IN_SERVICE = os.name == "nt" and bool(os.environ.get("INVOCATION_ID")) and not os.environ.get("LINPRINT_CONSOLE")
@@ -279,6 +279,26 @@ def serve(cfg, debug=False):
         threading.Thread(target=_wait_for_stop, name="stop", daemon=True).start()
         threading.Thread(target=_service_loop, args=(cfg,), name="windows", daemon=True).start()
     return _linux_serve(cfg, debug=debug)
+
+
+_linux_doctor = doctor
+
+
+def doctor(cfg):
+    """Diagnose: Linux-Prüfungen weglassen, dafür Dienst, Hilfsprogramme und Rechte unter Windows prüfen."""
+    out = [dict(c, level="ok" if c["level"] == "info" else c["level"], detail=str(c["detail"]).replace("sudo linprint", "linprint"))
+           for c in _linux_doctor(cfg)
+           if c["check"] not in ("systemd", "Dienst-Benutzer", "Bonjour-Suche", "CUPS", "Dienst")]
+    en, ac = service_state()
+    out.append({"level": "ok" if ac == "active" and en == "enabled" else "error", "check": "Windows-Dienst",
+                "detail": f"{'läuft' if ac == 'active' else ac}, Autostart {'an' if en == 'enabled' else 'aus'}"})
+    miss = [n for n in ("pdftoppm.exe", "linprint-pdfprint.exe", "resvg.exe", "openssl.exe") if not os.path.exists(os.path.join(BIN_DIR, n))]
+    out.append({"level": "error" if miss else "ok", "check": "Hilfsprogramme",
+                "detail": ("fehlen: " + ", ".join(miss) + " – LinPrint mit der .msi neu installieren") if miss else "vollständig"})
+    n = len([p for p in cups_printers()])
+    out.append({"level": "ok", "check": "Windows-Drucker", "detail": f"{n} gefunden · Büro-/Dokumentdruck "
+                + ("an" if cfg.getbool("cups", "enabled") else "aus")})
+    return out
 
 
 def cmd_uninstall(cfg, args):
