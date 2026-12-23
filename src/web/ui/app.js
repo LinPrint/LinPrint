@@ -377,7 +377,7 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  renderSimple();mediaBanner();renderBrand();renderPraxis();ezRender();ffRender();tkFill();netzBanner();clockCheck();
  const STX={ok:"gedruckt",queued:"wartet",error:"Fehler",expired:"verworfen",deleted:"gelöscht",pending:"läuft"};
  const jsc=$("jobs").querySelector(".jscroll"),jtop=jsc?jsc.scrollTop:0;
- $("jobs").innerHTML=S.jobs.length?`<div class="rscroll jscroll">`+table(S.jobs,j=>`<tr><td>${esc(j.time.replace("T"," "))}</td><td>${esc(j.type)}</td><td>${esc(j.printer)}${j.route?`<div class="small">${esc(j.route)}</div>`:""}</td>
+ $("jobs").innerHTML=S.jobs.length?jobCards(STX,RP)+`<div class="rscroll jscroll">`+table(S.jobs,j=>`<tr><td>${esc(j.time.replace("T"," "))}</td><td>${esc(j.type)}</td><td>${esc(j.printer)}${j.route?`<div class="small">${esc(j.route)}</div>`:""}</td>
   <td>${esc(j.source)}${j.client?`<div class="small">${esc(j.client)}</div>`:""}</td>
   <td class="st ${j.status==="queued"||j.warning?"warn":j.status==="ok"?"ok":"error"}">${j.warning?"gesendet ("+esc(j.warning)+")":esc(STX[j.status]||j.status)}</td><td class="small">${esc(j.message)}</td>
   <td class="act jact">${RP[j.id]?`<span class="btns">${["pdf","svg"].includes(j.type)?`<button class="small" onclick='previewJob(${J(j.id)})'>${ic("eye")} ${esc(T("Vorschau"))}</button>`:""}
@@ -531,6 +531,19 @@ function whyText(j){const m=String(j.message||""),w=String(j.warning||""),x=(m+"
  if(/format|leeres dokument/.test(x))return T("Datei konnte nicht gelesen werden");
  if(j.status==="queued")return T("wartet, bis der Drucker wieder erreichbar ist");
  return (w||m).slice(0,90)}
+/* 2.1.3: Handy – ein Auftrag pro Zeile, nach Tagen gruppiert; Einzelheiten beim Antippen (bleiben beim Aktualisieren offen) */
+const JOB_OPEN=new Set();
+const LOC=()=>({de:"de-CH",en:"en-GB",fr:"fr-CH",it:"it-CH"})[LANG]||"de-CH";
+function jobTog(el){el.open?JOB_OPEN.add(el.dataset.id):JOB_OPEN.delete(el.dataset.id)}
+function dayName(d){const k=x=>[x.getFullYear(),x.getMonth(),x.getDate()].join("-"),n=new Date(),y=new Date(n.getFullYear(),n.getMonth(),n.getDate()-1);
+ return k(d)===k(n)?T("Heute"):k(d)===k(y)?T("Gestern"):d.toLocaleDateString(LOC(),{weekday:"long",day:"numeric",month:"long"})}
+function jobCards(STX,RP){let day=null,h="";
+ S.jobs.forEach(j=>{const d=new Date(j.time),n=isNaN(d)?"":dayName(d),cl=j.status==="queued"||j.status==="pending"||j.warning?"warn":j.status==="ok"?"ok":"bad";
+  if(n!==day){h+=(day===null?"":"</div>")+`<div class="jday">${esc(n)}</div><div class="jgrp">`;day=n}
+  const src=[j.client,j.source].filter(Boolean).join(" · "),info=[j.warning,j.message].filter(Boolean).join(" · "),row=(l,v)=>v?`<dt>${esc(T(l))}</dt><dd>${esc(v)}</dd>`:"";
+  h+=`<details data-id="${esc(j.id)}" ontoggle="jobTog(this)"${JOB_OPEN.has(String(j.id))?" open":""}><summary><span class="jz">${esc(isNaN(d)?"":d.toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"}))}</span><span class="jp">${esc(j.printer)}</span><span class="jc ${cl}">${esc(T(j.warning?"gesendet":STX[j.status]||j.status))}</span><i class="jv"></i></summary>
+   <div class="jd"><dl>${row("Typ",String(j.type||"").toUpperCase())}${row("Quelle",src)}${row("Info",info)}</dl>${RP[j.id]?`<div class="btns">${["pdf","svg"].includes(j.type)?`<button class="small" onclick='previewJob(${J(j.id)})'>${ic("eye")} ${esc(T("Vorschau"))}</button>`:""}<button class="small pri" onclick='reprintAsk(${J(j.id)},${J(j.printer)})'>${ic("refresh")} ${esc(T("Erneut drucken"))}</button>${allNames().length>1?`<select class="small" aria-label="${esc(T("Auf anderem Drucker"))}" onchange='if(this.value)reprintAsk(${J(j.id)},this.value);this.value=""'><option value="">${esc(T("Anderer Drucker…"))}</option>${allNames().filter(x=>x!==j.printer).map(x=>`<option>${esc(x)}</option>`).join("")}</select>`:""}</div>`:""}</div></details>`});
+ return `<div class="jl">${h}</div></div>`}
 function renderRecent(){const RP=S.reprint||{},jobs=(S.jobs||[]).filter(j=>JST[j.status]),mine=jobs.find(j=>j.status==="ok"&&RP[j.id]&&j.client===S.my_ip);
  $("recent").innerHTML=(mine?`<div class="mine"><button class="pri big-btn" onclick='reprint(${J(mine.id)})'>↻ Mein letztes Etikett nochmals drucken</button><span class="small">${esc(hhmm(mine.time))} · ${esc(mine.printer)}</span></div>`:"")
  +(jobs.length?`<div class="rscroll">`+table(jobs.slice(0,30),j=>{const [ic,tx,cl]=JST[j.status];return `<tr><td>${esc(hhmm(j.time))}</td><td>${esc(j.station||j.client||"–")}</td><td>${esc(j.printer)}</td>
@@ -910,13 +923,20 @@ function renderClients(){$("st-act").innerHTML="";const q=($("st-q").value||"").
  if(!rows.length){$("stats").innerHTML='<p class="empty">Keine Drucke in diesem Zeitraum'+($("st-printer").value?" auf diesem Drucker":"")+'.</p>';return}
  const total=rows.reduce((a,c)=>a+c.labels_period,0)||1;
  const fmt=t=>t?new Date(t).toLocaleString("de-CH",{dateStyle:"short",timeStyle:"short"}):"–";
+ const isSt=c=>c.key==="(status)",stIp=c=>String(c.user||"").replace(/^status:/,"");   /* 2.1.3: Testdrucke von der Statusseite sind kein PC */
  $("stats").innerHTML=`<p class="hint" style="margin-bottom:8px">${rows.length} Endpunkte · ${total} Etiketten im gewählten Zeitraum. Name aus dem DNS (Reverse-Lookup); Benutzer nur, wenn das druckende Programm ihn mitschickt (Parameter <code>user</code>).</p>`+
- table(rows,c=>{const pc=100*c.labels_period/total,who=c.station||(c.host?c.host.split(".")[0]:"")||c.key;
+ `<div class="cc">${rows.map(c=>{const st=isSt(c),pc=100*c.labels_period/total,who=st?T("Statusseite"):c.station||(c.host?c.host.split(".")[0]:"")||c.ip||c.key,
+  sub=st?T("Testdrucke ohne Anmeldung"):[who===c.ip||who===c.key?"":c.ip,c.host&&c.host!==who?c.host:""].filter(Boolean).join(" · "),r=(l,v)=>v?`<span>${esc(T(l))}</span><div title="${esc(v)}">${esc(v)}</div>`:"";
+  return `<div class="ck"><div class="h"><div class="ico">${ic(st?"pulse":"desk")}</div><div class="t"><b title="${esc(who)}">${esc(who)}</b><div class="s">${esc([sub,st||c.station?"":T("nicht zugeordnet")].filter(Boolean).join(" · "))}</div></div>${c.ip&&!c.station?`<button onclick='openStation({match:${J(c.ip)}})'>${esc(T("Zuordnen…"))}</button>`:""}</div>
+   <div class="k"><div><span>${esc(T("Etiketten"))}</span><b>${fmtN(c.labels_period)}</b></div><div><span>${esc(T("Aufträge"))}</span><b>${fmtN(c.jobs_period)}</b></div><div><span>${esc(T("Zuletzt"))}</span><b>${esc(fmt(c.last))}</b></div></div>
+   <div class="meter" title="${pc.toFixed(0)} %"><div style="width:${pc}%"></div></div>
+   <div class="r"><span>${esc(T("Drucker"))}</span><div>${Object.entries(c.printers).sort((a,b)=>b[1]-a[1]).map(([n,v])=>`<div class="pr"><span title="${esc(n)}">${esc(n)}</span><b>${fmtN(v)}</b></div>`).join("")}</div>${st?r("Von",stIp(c)):r("Browser",c.browser)+r("Portal",c.origin)+r("Benutzer",c.user)}</div></div>`}).join("")}</div>`+
+ table(rows,c=>{const st=isSt(c),pc=100*c.labels_period/total,who=st?T("Statusseite"):c.station||(c.host?c.host.split(".")[0]:"")||c.key;
   const prn=Object.entries(c.printers).sort((a,b)=>b[1]-a[1]).map(([n,v])=>`<span class="badge lab">${esc(n)} ${v}</span>`).join("");
-  return `<tr><td data-label="Arbeitsplatz / PC"><b>${esc(who)}</b>${c.station?"":`<div class="small">nicht zugeordnet</div>`}</td>
-   <td data-label="IP / DNS-Name"><code>${esc(c.ip||c.key)}</code><div class="small">${esc(c.host||"")}</div></td>
+  return `<tr><td data-label="Arbeitsplatz / PC"><b>${esc(who)}</b>${st?`<div class="small">${esc(T("Testdrucke ohne Anmeldung"))}</div>`:c.station?"":`<div class="small">nicht zugeordnet</div>`}</td>
+   <td data-label="IP / DNS-Name"><code>${esc(st?stIp(c)||"–":c.ip||c.key)}</code><div class="small">${esc(c.host||"")}</div></td>
    <td data-label="Browser / Programm">${esc(c.browser||"–")}<div class="small">${esc(c.origin||"")}</div></td>
-   <td data-label="Benutzer">${esc(c.user||"–")}</td><td data-label="Drucker"><div class="chips">${prn}</div></td>
+   <td data-label="Benutzer">${esc(st?"–":c.user||"–")}</td><td data-label="Drucker"><div class="chips">${prn}</div></td>
    <td class="num" data-label="Etiketten"><b>${c.labels_period}</b><div class="meter" title="${pc.toFixed(0)} %"><div style="width:${pc}%"></div></div></td>
    <td class="num" data-label="Aufträge">${c.jobs_period}</td><td class="small" data-label="Zuletzt">${fmt(c.last)}</td>
    <td class="act">${c.ip&&!c.station?`<button onclick='openStation({match:${J(c.ip)}})'>Zuordnen…</button>`:""}</td></tr>`},

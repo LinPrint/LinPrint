@@ -1904,6 +1904,9 @@ T = [
     ('Etikettenlänge nach dem Rollenwechsel messen', 'Measure label length after a roll change', 'Mesurer la longueur d’étiquette après un changement de rouleau', 'Misurare la lunghezza dell’etichetta dopo il cambio rotolo'),
     ('Misst der Zebra beim Schliessen der Klappe nicht selbst, kalibriert LinPrint einmal (1–3 Etiketten Vorschub)', 'If the Zebra does not measure by itself when the cover is closed, LinPrint calibrates once (1–3 labels fed)', 'Si la Zebra ne mesure pas elle-même à la fermeture du capot, LinPrint calibre une fois (1–3 étiquettes avancées)', 'Se la Zebra non misura da sola alla chiusura del coperchio, LinPrint calibra una volta (avanzano 1–3 etichette)'),
     ('Anpassen …', 'Adjust …', 'Ajuster …', 'Adatta …'),
+    ('Gestern', 'Yesterday', 'Hier', 'Ieri'),   # 2.1.3
+    ('Browser', 'Browser', 'Navigateur', 'Browser'),
+    ('Testdrucke ohne Anmeldung', 'Test prints without login', 'Tests d’impression sans connexion', 'Stampe di prova senza accesso'),
     ('ca. {0} mm lang', 'approx. {0} mm long', 'env. {0} mm de long', 'lunga ca. {0} mm'),   # 2.1.2
     ('Gemessen: ca. {0} mm lang. Die Breite kann der Drucker nicht messen – bitte Rollenbreite prüfen.',
      'Measured: approx. {0} mm long. The printer cannot measure the width – please check the roll width.',

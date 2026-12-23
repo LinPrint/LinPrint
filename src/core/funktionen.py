@@ -4,6 +4,11 @@
 
 # Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
 WHATS_NEW = {
+    "2.1.3": [
+        "Handy: letzte Druckaufträge kompakt – eine Zeile pro Auftrag, nach Tagen gruppiert, Einzelheiten beim Antippen",
+        "Handy: Statistik „Arbeitsplätze / PCs“ als übersichtliche Karten, nichts wird mehr umgebrochen oder überlagert",
+        "Statistik: Testdrucke von der Statusseite stehen klar als „Statusseite“ statt „(status)“",
+    ],
     "2.1.2": [
         "Neue Rolle: LinPrint schlägt das passende Format vor und stellt nichts mehr von selbst um – ein Klick auf „Übernehmen“, danach kommt nach dem Testdruck keine Meldung mehr",
         "Rolle 51 × 25 mm (880199-025D) im Katalog",

@@ -301,7 +301,9 @@ def it():
              'Diagnose-Export, Tickets und „Infos kopieren“ enthalten nie Druckinhalte. Greift der IT-Dienstleister per Fernwartung oder RMM '
              'auf das Gerät zu, ist er Auftragsbearbeiter der Praxis (Vertrag zur Auftragsbearbeitung, Berufsgeheimnis Art. 321 StGB). '
              'Details: <code>docs/DATENSCHUTZ.md</code>.</p>')
-    h.append('<h2 class="pb">14. Neu in 2.0.10 bis 2.1.2</h2>' + table(["Thema", "Was LinPrint macht"], [
+    h.append('<h2 class="pb">14. Neu in 2.0.10 bis 2.1.3</h2>' + table(["Thema", "Was LinPrint macht"], [
+        ["Handy-Ansicht (2.1.3)", "Letzte Druckaufträge als kompakte Liste (antippen für Einzelheiten), Statistik „Arbeitsplätze / PCs“ als Karten. "
+         "Testdrucke von der Statusseite heissen dort „Statusseite“."],
         ["Neue Rolle übernehmen (2.1.2)", "LinPrint misst die Länge und schlägt alle passenden Rollen vor, umgestellt wird erst mit „Übernehmen“. "
          "Die Breite kann der Zebra nicht messen – bei zwei Rollen gleicher Länge das Format von Hand wählen. Danach kommt beim Testdruck keine Meldung mehr."],
         ["Rollenwechsel sicher (2.1.1)", "Mit Zebra und Rollen-Erkennung fragt LinPrint alle 5 s nach – jedes Öffnen der Klappe fällt auf. "
@@ -338,7 +340,7 @@ def it():
              'nur mit schriftlicher Erlaubnis. Zebra, ZPL und Link-OS sind Marken der Zebra Technologies Corp.; Raspberry Pi ist eine Marke der '
              'Raspberry Pi Ltd. Details: <code>docs/RECHTLICHES.md</code>.</p>')
     h.append('<h2 class="pb">16. Vorschau: LinPrint für Windows</h2>'
-             '<p>Geplant ab Version 2.1.3 für Windows 10 und 11 (x64): Installation per .msi (einfach oder erweitert), LinPrint als Windows-Dienst, '
+             '<p>Geplant ab Version 2.1.4 für Windows 10 und 11 (x64): Installation per .msi (einfach oder erweitert), LinPrint als Windows-Dienst, '
              'Tray-Symbol mit Schnelloptionen (Status, Statusseite, Weboberfläche, Testdruck, Fernwartung, Infos kopieren, Dienst neu starten). '
              'Danach als winget-Paket <code>LinPrint.LinPrint</code>.</p>' + shot("209-windows-vorschau", "Entwurf des Windows-Installers – kann sich noch ändern."))
     return "".join(h)

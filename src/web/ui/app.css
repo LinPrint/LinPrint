@@ -404,7 +404,7 @@ input.tfac{font-size:22px;letter-spacing:.2em;text-align:center;width:220px;max-
 .card .btns{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}.card .btns>button,.card .btns>a.btn{margin:0}
 @media(max-width:899px){.card .btns>button,.card .btns>a.btn{flex:0 1 auto}}
 /* Punkt 59: Letzte Druckaufträge scrollen ab etwa 25 Einträgen */
-.jscroll{max-height:1060px;border:1px solid var(--line);border-radius:8px}@media(max-width:700px){.rscroll.jscroll{max-height:75vh}.rscroll.jscroll tr:nth-child(n+12):not(:has(th)){display:grid}}
+.jscroll{max-height:1060px;border:1px solid var(--line);border-radius:8px}@media(max-width:700px){.rscroll.jscroll{display:none}}
 .uh .uhs{max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:8px}.uh p.uhs{padding:8px 10px;margin:6px 0}
 #dbgn-card .dnin textarea{width:100%;box-sizing:border-box;resize:vertical}
 #dbgn-card .dnhd{display:flex;align-items:center;gap:12px;margin:18px 0 8px;flex-wrap:wrap}#dbgn-card .dnhd b{font-size:13px;color:var(--mute);font-weight:600}
@@ -555,3 +555,26 @@ table.keys td{padding:6px 10px 6px 0;border:0}table.keys kbd{font:12px ui-monosp
 input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 1000px var(--card) inset!important;-webkit-text-fill-color:var(--ink)!important;caret-color:var(--ink);transition:background-color 9999s}
 input:autofill{background:var(--card)!important;color:var(--ink)!important}
 input:focus{border-color:var(--acc)}
+/* 2.1.3: Statistik „Arbeitsplätze / PCs“ als Karten (Handy, schmale Fenster) und Aufträge als kompakte Liste (Handy) */
+#stats .cc,#jobs .jl{display:none}
+@container (max-width:1050px){#stats .cc{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:10px;align-items:start}#stats .cc+.tw{display:none}}
+#stats .ck{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--soft);min-width:0;box-sizing:border-box}
+.ck .h{display:flex;align-items:center;gap:10px}.ck .h .t{min-width:0;flex:1}.ck .h b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ck .h .s{font-size:12.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ck .h button{flex:none;min-height:36px;padding:4px 12px;font-size:13px}
+.ck .ico{width:36px;height:36px;border-radius:9px;background:var(--accbg);color:var(--acc);display:grid;place-items:center;flex:none}.ck .ico .ic{width:19px;height:19px;margin:0}
+.ck .k{display:grid;grid-template-columns:auto auto 1fr;gap:4px 22px;margin:12px 0 8px}.ck .k span{font-size:11.5px;color:var(--mute);display:block}.ck .k b{font-size:17px;font-variant-numeric:tabular-nums}.ck .k>div:last-child{text-align:right}.ck .k>div:last-child b{font-size:14px;font-weight:500;line-height:23px;white-space:nowrap}
+#stats .ck .meter{width:100%;max-width:none;margin:0 0 10px;background:var(--line);border-radius:9px;overflow:hidden}
+.ck .r{display:grid;grid-template-columns:78px minmax(0,1fr);gap:5px 10px;font-size:13.5px;border-top:1px solid var(--line);padding-top:9px}.ck .r>span{color:var(--mute);font-size:12.5px}.ck .r>div{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ck .pr{display:flex;justify-content:space-between;gap:10px}.ck .pr span{overflow:hidden;text-overflow:ellipsis}.ck .pr b{font-variant-numeric:tabular-nums}
+@media(max-width:700px){#jobs .jl{display:block}}
+#jobs .jday{font-size:12.5px;font-weight:600;color:var(--mute);padding:14px 2px 6px}#jobs .jday:first-child{padding-top:2px}
+#jobs .jgrp{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--soft)}
+#jobs .jgrp details{border:0;border-top:1px solid var(--line);margin:0;padding:0;background:none;border-radius:0}#jobs .jgrp details:first-child{border-top:0}
+#jobs .jgrp summary{display:grid;grid-template-columns:40px minmax(0,1fr) auto 10px;align-items:center;gap:8px;padding:11px 12px 11px 10px;margin:0;list-style:none;cursor:pointer;min-height:46px;box-sizing:border-box;font-size:13.5px}
+#jobs .jgrp summary::-webkit-details-marker{display:none}#jobs .jgrp summary::before,#jobs .jgrp summary::after{content:none!important}
+#jobs .jz{font-variant-numeric:tabular-nums;color:var(--mute)}#jobs .jp{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+#jobs .jc{font-size:11.5px;font-weight:600;padding:3px 8px;border-radius:99px;white-space:nowrap}.jc.ok{background:var(--okbg);color:var(--ok)}.jc.warn{background:var(--warnbg);color:var(--warnink)}.jc.bad{background:var(--badbg);color:var(--bad)}
+#jobs .jv{width:7px;height:7px;box-sizing:border-box;border:solid var(--mute);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}#jobs details[open] .jv{transform:translateY(2px) rotate(-135deg)}
+#jobs .jd{padding:0 12px 12px 58px;font-size:13.5px}#jobs .jd dl{display:grid;grid-template-columns:58px minmax(0,1fr);gap:4px 10px;margin:0}#jobs .jd dt{color:var(--mute);font-size:12.5px}#jobs .jd dd{margin:0;overflow-wrap:anywhere}#jobs .jd .btns{margin-top:10px}#jobs .jd select{width:auto}
+/* Text scrollte im Spalt zwischen Kopfzeile und Reitern durch */
+@media(max-width:899px){body.pages #pgtabs{box-shadow:0 -4px 0 var(--bg)}}
