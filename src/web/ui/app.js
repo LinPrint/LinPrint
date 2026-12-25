@@ -74,13 +74,13 @@ function setTR(strings){TR={};TRP=[];for(const k in (strings||{})){const n=norm(
  TRP.sort((a,b)=>b[0].source.length-a[0].source.length)}
 function tr1(k,d){if(TR[k]!=null)return TR[k];if(d>3)return null;
  for(const [re,v] of TRP){const m=k.match(re);if(m)return v.replace(/\{(\d)\}/g,(_,i)=>{const x=m[+i+1],y=tr1(x,d+1);return y==null?x:y})}
- for(const sep of [" · "," – ",", "]){if(k.includes(sep)){const ps=k.split(sep),tp=ps.map(p=>tr1(p,d+1));if(tp.some(x=>x!=null))return ps.map((p,i)=>tp[i]==null?p:tp[i]).join(sep)}}
+ for(const sep of [" · "," → "," – ",", "]){if(k.includes(sep)){const ps=k.split(sep),tp=ps.map(p=>tr1(p,d+1));if(tp.some(x=>x!=null))return ps.map((p,i)=>tp[i]==null?p:tp[i]).join(sep)}}
  return null}
 function T(s){if(LANG==="de"||!s)return s;const m=String(s).match(/^(\s*)([\s\S]*?)(\s*)$/),k=norm(m[2]);if(!k)return s;const r=tr1(k,0);return r==null?s:m[1]+r+m[3]}
 function trNode(n){if(n.parentElement&&SKIP.has(n.parentElement.tagName))return;const v=T(n.nodeValue);if(v!==n.nodeValue)n.nodeValue=v}
 function trTree(r){if(LANG==="de"||!r)return;if(r.nodeType===3)return trNode(r);if(r.nodeType!==1||SKIP.has(r.tagName))return;
  const w=document.createTreeWalker(r,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode())trNode(n);
- for(const e of [r,...r.querySelectorAll("[placeholder],[title]")])for(const a of ["placeholder","title"]){const v=e.getAttribute&&e.getAttribute(a);if(v){const x=T(v);if(x!==v)e.setAttribute(a,x)}}}
+ for(const e of [r,...r.querySelectorAll("[placeholder],[title],[aria-label]")])for(const a of ["placeholder","title","aria-label"]){const v=e.getAttribute&&e.getAttribute(a);if(v){const x=T(v);if(x!==v)e.setAttribute(a,x)}}}
 function labelTables(root){(root.querySelectorAll?[...(root.tagName==="TABLE"?[root]:[]),...root.querySelectorAll("table")]:[]).forEach(tb=>{
  const hs=[...tb.querySelectorAll("tr:first-child th")].map(h=>T(h.textContent.trim()));if(!hs.length)return;
  tb.querySelectorAll("tr").forEach(r=>[...r.children].forEach((c,i)=>{if(c.tagName==="TD"&&c.dataset.label!==(hs[i]||""))c.dataset.label=hs[i]||""}))})}
@@ -89,7 +89,7 @@ new MutationObserver(ms=>{for(const m of ms)m.addedNodes.forEach(n=>{if(n.nodeTy
 new MutationObserver(ms=>{if(LANG==="de")return;for(const m of ms){if(m.type==="characterData")trNode(m.target);
  else if(m.type==="attributes"){const v=m.target.getAttribute(m.attributeName),x=T(v);if(v&&x!==v)m.target.setAttribute(m.attributeName,x)}
  else m.addedNodes.forEach(trTree)}})
- .observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["placeholder","title"]});
+ .observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["placeholder","title","aria-label"]});
 const _confirm=window.confirm.bind(window);window.confirm=m=>_confirm(T(m));
 function setLang(l){document.cookie=`linprint_lang=${l};path=/;max-age=31536000;SameSite=Strict${location.protocol==="https:"?";Secure":""}`;location.reload()}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -115,7 +115,8 @@ function tags(n){const d=S.defaults;return (n===d.label?`<span class="badge on">
 /* Link zur Weboberfläche des Druckers (LinPrint erkennt https/Port selbst, siehe printer_web_url) */
 function webLink(name){const o=(S&&S.overview||[]).find(x=>x.name===name);return o&&o.web?`<div class="small"><a href="${esc(o.web)}" target="_blank" rel="noopener" style="color:var(--acc)" title="${esc(T("Viele Drucker nutzen ein eigenes Zertifikat – eine Warnung im Browser beim ersten Öffnen ist normal."))}">${esc(T("Druckeroberfläche"))} ↗</a></div>`:""}
 function labWarn(n,big){const w=(S.label_warn||{})[n];if(!w)return"";const t=T("Etikettenformat passt nicht")+": "+T("Portal")+" "+w.portal+" · "+T("Drucker")+" "+w.label;
- return big?`<div class="alert" style="margin-top:10px">${esc(t)} – ${esc(T(w.action||""))}. <a href="#" onclick='openZebra(${J(n)});return false'>${esc(T("Etikettengrösse …"))}</a></div>`:`<div class="small warn-t" title="${esc(t)}">${esc(T("Etikettenformat passt nicht"))}</div>`}
+ return big?`<div class="alert" style="margin-top:10px">${esc(t)} – ${esc(T(w.action||""))}.${isUser()?"":` <a href="#" onclick='openZebra(${J(n)});return false'>${esc(T("Etikettengrösse …"))}</a>`}</div>`:`<div class="small warn-t" title="${esc(t)}">${esc(T("Etikettenformat passt nicht"))}</div>`}
+const isUser=()=>!!(S&&S.role==="user");/* 2.1.6: Rolle „Benutzer“ */
 /* 2.0.7 (Punkt 60): Drucker mit Problem rot wie auf Übersicht und Statusseite; passende Aktion zuerst */
 const pLight=p=>["Available","Printing"].includes(p.status)?"ok":p.status?"bad":"warn";
 function rawRow(p){const n=J(p.name);const where=p.conn==="usb"?`USB ${esc(p.device)}`:`${esc(p.ip)}:${esc(p.port)}`;const lt=pLight(p),paused=/Pausiert/.test(p.status_text||"")&&p.language==="zpl";
@@ -331,7 +332,8 @@ async function load(){S=await api("/ui/api/state");idleSet(S.idle_left);L=Object
  if(LANG!==S.lang){LANG=S.lang;setTR(L.strings);document.documentElement.lang=LANG;
   trTree(document.body);document.title=T("LinPrint – Druckerverwaltung")}
  applyLang();
- $("u-name").textContent=S.login?S.user:T("Menü");$("b-acc").style.display=$("b-out").style.display=S.login?"":"none";
+ $("u-name").textContent=S.login?S.display_name||S.user:T("Menü");$("b-acc").style.display=$("b-out").style.display=S.login?"":"none";
+ document.body.classList.toggle("ruser",S.role==="user");if(S.must_change)setTimeout(pwForce,300);
  tabStatus();catInfo();$("ver").textContent=T("Version")+" "+S.version;if(typeof ui202==="function")ui202();
  const sv=S.service,on=sv.active==="active",noAuto=autoOff();
  $("svc-chip").textContent=T(noAuto?"Autostart aus":on?"Dienst aktiv":"Dienst: "+sv.active);
@@ -405,7 +407,7 @@ function autoDlg(){const sv=S.service||{},cmd=sv.active==="unbekannt"?"sudo linp
 // Ansichtswahl: ein Drucker → einfach, mehrere → erweitert. Eine Umschaltung von Hand gilt, bis sich das ändert
 // (z.B. ein zweiter Drucker dazukommt).
 function autoMode(){const n=S?S.raw.length:0,dv=(S&&S.default_view)||"auto";return dv==="advanced"?dv:(n<=1?"simple":"advanced")}  // "simple" (Standard bis 1.7) = auto
-function getMode(){let m="",at="";try{m=localStorage.getItem("lp-mode")||"";at=localStorage.getItem("lp-mode-n")||""}catch(e){}
+function getMode(){if(S&&S.role==="user")return "simple";/* 2.1.6: Rolle Benutzer = vereinfachte Ansicht */let m="",at="";try{m=localStorage.getItem("lp-mode")||"";at=localStorage.getItem("lp-mode-n")||""}catch(e){}
  const many=S&&S.raw.length>1;if(m&&at!==""&&(at==="many")!==!!many)m="";return m||autoMode()}
 function showMode(){const simple=getMode()==="simple";document.body.classList.toggle("simple",simple);
  $("b-mode").querySelectorAll("button").forEach(b=>{const on=(b.dataset.m==="simple")===simple;b.classList.toggle("on",on);
@@ -437,7 +439,7 @@ function renderSingle(){const p=S.raw[0],o=S.single,n=J(p.name),zpl=p.language==
  $("simple").innerHTML=`<div class="one">
  <div class="hero"><div class="lamp ${cls}" title="${esc(p.status_text)}"></div><div class="tx">
   <div class="nm">Etikettendrucker ${esc(p.name)}</div><div class="big st ${esc(p.status)} lt-${cls||"ok"}">${esc(big)}</div><p class="hint">${esc(h)}</p>
-  <div class="meta">${esc(p.model||"Zebra")} · ${where}${o.web?` · <a href="${esc(o.web)}" target="_blank" rel="noopener">Website des Druckers</a>`:""}</div></div></div>${labWarn(p.name,true)}
+  <div class="meta">${esc(p.model||"Zebra")} · ${where}${o.web&&!isUser()?` · <a href="${esc(o.web)}" target="_blank" rel="noopener">Website des Druckers</a>`:""}</div></div></div>${labWarn(p.name,true)}
  ${st?`<div class="alert ${cls==="bad"?"bad":""}" style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">${(typeof ILLU!=="undefined"&&ILLU[p.illu])?`<span class="illu-s">${ILLU[p.illu]}</span>`:""}<div style="flex:1;min-width:220px"><b>So beheben Sie das:</b><ol class="steps">${st.map(s=>`<li>${esc(s)}</li>`).join("")}</ol></div></div>`:""}
  <div class="bigbtns"><button class="pri" onclick='testPrint(${n},"${zpl?"zpl":"pdf"}")'>Testetikett drucken</button>
   ${zpl?`<button onclick='simpleAct(${n},"calibrate")'>Kalibrieren</button>`:""}
@@ -500,7 +502,7 @@ function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Eti
  if(S.raw.length===1&&S.single){$("sum").innerHTML="";renderSingle();return renderRecent()}
  if(!S.raw.length&&!S.system.length){$("sum").innerHTML="";$("simple").innerHTML=`<div class="one"><div class="hero"><div class="lamp bad"></div><div class="tx"><div class="big bad">Noch kein Drucker</div>
   <p class="hint">${esc(T(S.pi?"Zebra-Drucker einschalten und mit dem Netzwerk oder per USB mit dem Pi verbinden, dann suchen.":"Zebra-Drucker einschalten und mit dem Netzwerk oder per USB mit diesem Gerät verbinden, dann suchen."))}</p></div></div>
-  <div class="bigbtns"><button class="pri" onclick="simpleSearch()">Drucker suchen</button><button onclick="openAdd({suggest:'raw'})">Manuell hinzufügen</button></div></div>`;return renderRecent()}
+  ${isUser()?`<p class="hint">${esc(T("Drucker richtet ein Administrator ein."))}</p>`:`<div class="bigbtns"><button class="pri" onclick="simpleSearch()">Drucker suchen</button><button onclick="openAdd({suggest:'raw'})">Manuell hinzufügen</button></div>`}</div>`;return renderRecent()}
  const all=sortPs([...S.raw,...S.system].map(p=>({...p,kind:kindOf(p)}))),id=x=>x,sv=S.service.active;
  $("sum").innerHTML=sumHTML(all,S.queue.length,S.today,id,`<span>Dienst <b>${sv==="active"||sv==="unbekannt"?"aktiv":esc(sv)}</b></span>`);
  $("simple").innerHTML=`<div class="tiles" style="margin-top:12px">${all.map(p=>{const n=J(p.name),raw=p.type!=="system",zpl=p.language==="zpl";
@@ -627,7 +629,7 @@ function zLater(){cancelAnimationFrame(zFit.r);zFit.r=requestAnimationFrame(zFit
 addEventListener("resize",zLater);new MutationObserver(zLater).observe(document.body,{attributes:true,attributeFilter:["class"]});
 // ---- Audit-Log ----
 let AUD="";
-const AUD_TXT={LOGIN:"Angemeldet",LOGIN_FAILED:"Fehlversuch",LOGOUT:"Abgemeldet",LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_AUTH_FAILED:"Konsole: Passwort falsch",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
+const AUD_TXT={USER_CREATED:"Benutzer angelegt",USER_DELETED:"Benutzer gelöscht",FORBIDDEN:"Zugriff verweigert",LOGIN:"Angemeldet",LOGIN_FAILED:"Fehlversuch",LOGOUT:"Abgemeldet",LOGS_EXPORTED:"Logs exportiert",CONSOLE_OPEN:"Konsole geöffnet",CONSOLE_AUTH_FAILED:"Konsole: Passwort falsch",CONSOLE_EXIT:"Konsole beendet",CONSOLE_COMMAND:"Konsolen-Befehl",PRINT_JOB:"Druckauftrag",USER_UPDATED:"Konto geändert",PRINTER_CREATED:"Drucker angelegt",PRINTER_DELETED:"Drucker entfernt",
  PRINTER_UPDATED:"Drucker geändert",STATION_SAVED:"Arbeitsplatz gespeichert",STATION_DELETED:"Arbeitsplatz entfernt",SETTINGS_CHANGED:"Einstellung geändert",
  QUEUE_ACTION:"Warteschlange",BACKUP_CREATED:"Sicherung erstellt",BACKUP_RESTORED:"Sicherung wiederhergestellt",UPDATE_INSTALLED:"Update installiert",UPDATE_STARTED:"Update gestartet",UPDATE_ROLLEDBACK:"Update zurückgerollt",SERVICE_RESTART:"LinPrint neu gestartet",TICKET_SENT:"Ticket gesendet",NETWORK_CHANGE:"Netzwerk geändert",NETWORK_CONFIRMED:"Netzwerk bestätigt",CERT_CA_ENABLED:"Eigene Zertifizierungsstelle aktiviert",CERT_CA_DISABLED:"Zurück auf bisheriges Zertifikat",CERT_RENEWED:"Zertifikat erneuert",PC_RENAME:"PC benannt",PC_ASSIGN:"PC zugeordnet",PC_IGNORE:"PC ignoriert",PC_UNIGNORE:"PC wieder erfasst",PC_REMOVE:"PC entfernt",DEVICE_REBOOT:"Gerät neu gestartet"};
 function audDetails(e){const d=e.details||{};if(e.category==="PRINT")
@@ -949,7 +951,7 @@ const NAV=[["Übersicht",[["ov-card","Übersicht","home"],["top-grid","Dienst & 
  ["Statusseite",[["spg-card","Einstellungen","status"],["spv-card","Vorschau","eye"]],"status",3],
  ["Support",[["tk-card","Ticket","ticket"],["sup-card","Betreut von","bld"]],"ticket",3],
  ["Funktionen",[["fx-card","Funktionen","sliders"]],"sliders",4],
- ["Sicherheit",[["sec-card","Sicherheit","lock"]],"lock",4],
+ ["Sicherheit",[["sec-card","Sicherheit","lock"],["usr-card","Benutzerkonten","user"]],"lock",4],
  ["E-Mail & Meldungen",[["mail-card","E-Mail-Versand","mail"],["al-card","Benachrichtigungen","bell"]],"mail",4],   /* 2.0.7 (Punkt 61) */
  ["Netzwerk",[["net-card","Netzwerk","net"]],"net",4],
  ["Update",[["upd-card","Update","refresh"]],"refresh",5],
@@ -962,7 +964,7 @@ const navHid=i=>NAV[i][4]===1||(NAV[i][4]==="dbg"&&!(S&&S.debug));
 const NAV_SEP=[3,5,8,12,17];
 const NAV_HELP=["Alle Drucker auf einen Blick · Dienst, Autostart, Standarddrucker","Etikettendrucker · Büro-Drucker (CUPS) · Drucker suchen",
  "Letzte Drucke · erneut drucken · Vorschau · wartende Aufträge oben","Arbeitsplätze (welcher PC druckt wohin) · PCs mit MAC und Rechnername","Heute und zu gestern · pro Drucker und Arbeitsplatz · Zebra-Zähler · Export",
- "Stammdaten der Praxis","Statusseite ohne Login · Hinweis · Logo · Vorschau","Support-Ticket · Ticket-Empfänger · Betreut von · Fernwartung","Funktionen ein/aus · Wartung (Update & Neustart) · NinjaOne · Action1 · Checkmk · Uptime Kuma","Sicherheits-Check · Login · Konsole · gehärteter Modus",
+ "Stammdaten der Praxis","Statusseite ohne Login · Hinweis · Logo · Vorschau","Support-Ticket · Ticket-Empfänger · Betreut von · Fernwartung","Funktionen ein/aus · Wartung (Update & Neustart) · NinjaOne · Action1 · Checkmk · Uptime Kuma","Sicherheits-Check · Login · Benutzer · Konsole · gehärteter Modus",
  "SMTP-Server · Test-E-Mail · Benachrichtigungen (E-Mail, Webhook)","IP-Adresse · Ports · Firewall","Update · Versionswahl · Rollback","Sicherung herunterladen · wiederherstellen",
  "HTTPS-Zertifikat · Eigene CA · auf PCs verteilen","Diagnose · Logs · Systemlog","Version · Gerät · Lizenz · Dokumente · Betreut von",
  "Notizen · Logs senden · Mitschnitt · Werkzeuge (nur im Debugging-Modus)"];
@@ -1180,7 +1182,63 @@ async function tfaReq(v){if(v&&!S.tfa.enabled)return toast(T("Zuerst 2FA für da
 async function tfaDays(sel){const v=+sel.value,o=S.tfa.trust_days,lab=x=>x?T("{0} Tage").replace("{0}",x):T("Aus");
  if(!await cfChange("Zwei-Faktor-Anmeldung",[["„Diesem Gerät vertrauen“",lab(o),lab(v)]])){sel.value=o;return}
  try{const r=await api("/ui/api/2fa/settings",{trust_days:v});S.tfa=r.tfa;tfaMark();toast(T("Gespeichert"))}catch(e){sel.value=o;toast(e.message,false)}}
-let TFA_FORCED=false;function tfaForce(){if(S&&S.tfa&&S.tfa.setup_needed&&!TFA_FORCED&&S.login){TFA_FORCED=true;tfaDlg(true).finally(()=>{TFA_FORCED=false})}}
+let TFA_FORCED=false;function tfaForce(){if(S&&!S.must_change&&S.tfa&&S.tfa.setup_needed&&!TFA_FORCED&&S.login){TFA_FORCED=true;tfaDlg(true).finally(()=>{TFA_FORCED=false})}}
+/* ---- 2.1.6 (Punkt 36): Benutzer und Rollen ---- */
+let USR=null;const ROLE={admin:"Administrator",user:"Benutzer"};
+async function usrLoad(){try{USR=await api("/ui/api/users");usrRender()}catch(e){$("usr").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+function usrRender(){if(!USR)return;$("usr").innerHTML=table(USR.users,u=>{const n=J(u.user),fix=u.main||u.me;
+  return `<tr><td><b>${esc(u.user)}</b>${u.name?`<div class="small">${esc(u.name)}</div>`:""}${u.me?` <span class="badge">${esc(T("Sie"))}</span>`:""}</td>
+  <td><span class="badge${u.role==="admin"?" on":""}">${esc(T(ROLE[u.role]))}</span>${u.main?` <span class="small">${esc(T("Hauptkonto"))}</span>`:""}</td>
+  <td>${u.locked?`<span class="st bad">${esc(T("gesperrt"))}</span>`:u.must_change?`<span class="st warn">${esc(T("Passwort noch nicht geändert"))}</span>`:`<span class="st ok">${esc(T("aktiv"))}</span>`}${u.tfa?`<div class="small">${esc(T("2FA aktiv"))}</div>`:""}</td>
+  <td class="small">${u.last_login?esc(new Date(u.last_login).toLocaleString(LOC(),{dateStyle:"short",timeStyle:"short"})):"–"}</td>
+  <td class="act">${fix?(u.me?`<button onclick="openAccount()">${esc(T("Passwort ändern"))}</button>`:""):`<button onclick='usrDlg(${n})'>${esc(T("Bearbeiten"))}</button> ${more(`<button onclick='usrAct(${n},"password")'>${esc(T("Neues Passwort…"))}</button>
+   ${u.tfa?`<button onclick='usrAct(${n},"2fa_reset")'>${esc(T("2FA zurücksetzen…"))}</button>`:""}<button onclick='usrAct(${n},"${u.locked?"unlock":"lock"}")'>${esc(T(u.locked?"Entsperren":"Sperren…"))}</button><button class="del" onclick='usrAct(${n},"delete")'>${esc(T("Löschen…"))}</button>`)}`}</td></tr>`},
+  [T("Benutzer"),T("Rolle"),T("Status"),T("Zuletzt angemeldet")])}
+function usrDlg(name){const u=name?USR.users.find(x=>x.user===name):null;
+ const d=cfOpen(`<h3>${esc(T(u?"Benutzer bearbeiten":"Benutzer anlegen"))}</h3><div class="bd"><div class="form" style="padding:0">
+  <label>${esc(T("Benutzername"))}<input id="us-n" class="${u?"":"focus"}" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(u?u.user:"")}"${u?" readonly":""}></label>
+  <label>${esc(T("Anzeigename (optional)"))}<input id="us-l" maxlength="60" autocomplete="off" value="${esc(u?u.name:"")}"></label>
+  <label>${esc(T("Rolle"))}<select id="us-r">${Object.entries(ROLE).reverse().map(([k,v])=>`<option value="${k}"${(u?u.role:"user")===k?" selected":""}>${esc(T(v))}</option>`).join("")}</select></label></div>
+  ${u?"":`<p class="small">${esc(T("LinPrint erzeugt ein Passwort und zeigt es einmal an. Bei der ersten Anmeldung muss es geändert werden."))}</p>`}<div id="us-e" class="ferr"></div></div>
+  <div class="ft"><button onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="pri" id="us-go">${esc(T(u?"Speichern":"Anlegen"))}</button></div>`);
+ const go=async()=>{const b=$("us-go"),n=$("us-n").value.trim();if(!n){$("us-e").textContent=T("Benutzername fehlt");return}b.disabled=true;
+  try{const r=await api("/ui/api/users/"+(u?"save":"add"),{user:n,name:$("us-l").value,role:$("us-r").value});await usrLoad();if(u){d.close();toast(T("Gespeichert"))}else usrPw(n,r.password,true)}
+  catch(e){b.disabled=false;$("us-e").textContent=T(e.message)}};
+ $("us-go").onclick=go;$("us-n").onkeydown=$("us-l").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();go()}}}
+function usrPw(n,pw,neu){cfOpen(`<h3>${esc(T(neu?"Benutzer angelegt":"Neues Passwort"))}</h3><div class="bd">
+  <div class="kv" style="align-items:center"><span>${esc(T("Benutzername"))}</span><span class="inl"><code>${esc(n)}</code><button class="small" onclick='copyTxt(${J(n)},this)'>${esc(T("Kopieren"))}</button></span>
+  <span>${esc(T("Passwort"))}</span><span class="inl"><code style="font-size:15px">${esc(pw)}</code><button class="small" onclick='copyTxt(${J(pw)},this)'>${esc(T("Kopieren"))}</button></span></div>
+  <div class="alert warn" style="margin-top:12px">${esc(T("Dieses Passwort wird nur jetzt angezeigt. Bitte persönlich weitergeben – bei der ersten Anmeldung muss es geändert werden."))}</div></div>
+  <div class="ft"><button class="pri" onclick="$('cf-dlg').close()">${esc(T("Fertig"))}</button></div>`)}
+const USR_ACT={password:["Neues Passwort","Das bisherige Passwort gilt nicht mehr, und der Benutzer wird überall abgemeldet.","Neues Passwort erzeugen"],
+ "2fa_reset":["2FA zurücksetzen","Danach genügt das Passwort, bis der Benutzer 2FA neu einrichtet – z.B. wenn das Handy verloren ging.","Zurücksetzen"],
+ lock:["Benutzer sperren","Der Benutzer wird sofort abgemeldet und kann sich nicht mehr anmelden. Das Konto bleibt erhalten.","Sperren"],
+ delete:["Benutzer löschen","Das Konto wird endgültig gelöscht. Einträge im Protokoll bleiben.","Löschen"]};
+async function usrAct(n,a){const t=USR_ACT[a];if(t&&!await cfAsk(t[0],`<p style="margin-top:0"><b>${esc(n)}</b></p><p>${esc(T(t[1]))}</p>`,t[2],a!=="password",true))return;
+ try{const r=await api("/ui/api/users/"+(a==="unlock"?"lock":a),{user:n,on:a==="lock"});await usrLoad();if(a==="password")usrPw(n,r.password);else toast(T("Gespeichert")+": "+n)}catch(e){toast(e.message,false)}}
+/* Erste Anmeldung mit einem Einmal-Passwort: zuerst ein eigenes setzen */
+function pwForce(){if(!S||!S.must_change||$("cf-dlg").open&&$("pf-go"))return;
+ const d=cfOpen(`<h3>${esc(T("Eigenes Passwort setzen"))}</h3><div class="bd"><p style="margin-top:0">${esc(T("Willkommen bei LinPrint. Bitte ersetzen Sie das erhaltene Passwort durch ein eigenes – danach geht es weiter."))}</p>
+  <form class="form" style="padding:0" onsubmit="return false"><input type="text" autocomplete="username" value="${esc(S.user)}" hidden>
+  <label>${esc(T("Erhaltenes Passwort"))}<input id="pf-c" class="focus" type="password" autocomplete="current-password"></label>
+  <label>${esc(T("Neues Passwort (mindestens 8 Zeichen)"))}<input id="pf-n" type="password" autocomplete="new-password"></label>
+  <label>${esc(T("Wiederholen"))}<input id="pf-w" type="password" autocomplete="new-password"></label></form><div id="pf-e" class="ferr"></div></div>
+  <div class="ft"><button onclick="location='/logout'">${esc(T("Abmelden"))}</button><button class="pri" id="pf-go">${esc(T("Speichern"))}</button></div>`);
+ d.oncancel=e=>{if(S.must_change)e.preventDefault()};
+ const go=async()=>{const b=$("pf-go");b.disabled=true;try{await api("/ui/api/account",{current:$("pf-c").value,password:$("pf-n").value,password2:$("pf-w").value});S.must_change=false;d.close();toast(T("Passwort gespeichert"));load()}
+  catch(e){b.disabled=false;$("pf-e").textContent=T(e.message)}};
+ $("pf-go").onclick=go;["pf-c","pf-n","pf-w"].forEach(i=>$(i).onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();go()}})}
+/* ---- 2.1.6 (Punkt 38): Werkseinstellung ---- */
+function facDlg(){const li=["Alle Drucker und Standarddrucker","Alle Einstellungen, Benachrichtigungen und Überwachung","Weitere Benutzer","Arbeitsplätze und PCs","Statistik, letzte Drucke und Meldungen","Praxis-Stammdaten und Statusseite mit Logo"];
+ const d=cfOpen(`<h3>${esc(T("Auf Werkseinstellung zurücksetzen"))}</h3><div class="bd"><b>${esc(T("Wird gelöscht:"))}</b><ul style="margin:6px 0 12px;padding-left:20px;line-height:1.6">${li.map(x=>`<li>${esc(T(x))}</li>`).join("")}</ul>
+  <div class="alert ok">${esc(T("Bleibt: IP-Adresse, Ports, Hauptkonto mit Passwort und 2FA, Protokoll und Sicherungen."))}</div>
+  <label class="chk" style="margin-top:12px"><input type="checkbox" id="fa-c"> <span>${esc(T("Auch Zertifikate neu erzeugen"))}<br><span class="small">${esc(T("Alle PCs müssen das Zertifikat danach neu importieren."))}</span></span></label>
+  <div class="form" style="padding:0;margin-top:12px"><label>${esc(T("Zum Bestätigen Ihr Passwort"))}<input id="fa-p" class="focus" type="password" autocomplete="current-password"></label>
+  ${S.tfa&&S.tfa.enabled?`<label>${esc(T("2FA-Code"))}<input id="fa-2" inputmode="numeric" autocomplete="one-time-code" maxlength="11"></label>`:""}</div><div id="fa-e" class="ferr"></div></div>
+  <div class="ft"><button onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="del" id="fa-go">${esc(T("Zurücksetzen"))}</button></div>`,true);
+ const go=async()=>{const b=$("fa-go");b.disabled=true;try{await api("/ui/api/factory_reset",{password:$("fa-p").value,code:($("fa-2")||{}).value||"",certs:$("fa-c").checked});d.close();toast(T("Zurückgesetzt – LinPrint startet neu"));setTimeout(()=>location.reload(),7000)}
+  catch(e){b.disabled=false;$("fa-e").textContent=T(e.message)}};
+ $("fa-go").onclick=go;$("fa-p").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();go()}}}
 /* ---- 2.0.7: Wartung (Systemupdate + Neustart) ---- */
 let MT=null,MT_POLL=0;const MT_DAYS={mon:"Montag",tue:"Dienstag",wed:"Mittwoch",thu:"Donnerstag",fri:"Freitag",sat:"Samstag",sun:"Sonntag"};
 const fmtDT=v=>{if(!v)return"–";const d=new Date(v);return d.toLocaleString(LANG==="en"?"en-GB":"de-CH",{weekday:"short",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})};
@@ -1308,7 +1366,7 @@ async function capList(){const e=$("dbg-capl");if(!e)return;let r={items:[]};try
 let CAP_T=0;const setCapture=m=>{if(Date.now()-CAP_T<2500)return Promise.resolve();CAP_T=Date.now();return capDo(m)};
 const capDo=m=>act(()=>api("/ui/api/capture",{minutes:m}),m?T("Mitschnitt läuft – jetzt im Portal drucken")+" ("+m+" Min.)":T("Mitschnitt beendet")).then(()=>{loadLogs();if(typeof dbgPage==="function"&&S.debug)dbgPage()});
 // ---- Konto ----
-function openAccount(){$("a-user").value=S.user;$("a-cur").value=$("a-pw").value=$("a-pw2").value="";pwStrength();adlg.showModal()}
+function openAccount(){$("a-user").value=S.user;$("a-user").readOnly=!S.main_account;$("a-user").title=S.main_account?"":T("Den Benutzernamen kann nur ein Administrator ändern (neu anlegen).");$("a-cur").value=$("a-pw").value=$("a-pw2").value="";pwStrength();adlg.showModal()}
 async function saveAccount(){try{await api("/ui/api/account",{user:$("a-user").value,current:$("a-cur").value,password:$("a-pw").value,password2:$("a-pw2").value});adlg.close();toast("Konto gespeichert");load()}catch(e){toast(e.message,false)}}
 // ---- Zebra ----
 let ZN="";
@@ -1553,14 +1611,14 @@ const SMALL=()=>!matchMedia("(min-width:1200px)").matches;
 $("b-mode").addEventListener("click",e=>{const b=e.target.closest("button");if(b&&!b.classList.contains("on"))toggleMode()});
 /* ---- Seitenmodus (erweiterte Ansicht, alle Bildschirme): links/unten gewählt = eine Seite mit Reitern ---- */
 function pgOn(){return !document.body.classList.contains("simple")}
-function pgLoad(id){const L={"doc-card":()=>loadDoctor().catch(()=>{}),"info-card":loadInfo,"net-card":loadNet,"pc-card":loadPcs,"log-card":loadLogs,
+function pgLoad(id){const L={"doc-card":()=>loadDoctor().catch(()=>{}),"info-card":loadInfo,"net-card":loadNet,"pc-card":loadPcs,"log-card":loadLogs,"usr-card":()=>usrLoad(),
   "dbgn-card":()=>{dbgLoad();dbgPage()},"dbgl-card":dbgPage,"dbgc-card":dbgPage,"dbgt-card":dbgPage,"fx-card":()=>loadMaint().catch(()=>{})};
  if(L[id])L[id]();if(["sc-card","rmm-card","ca-card","tls-card","sec-card","fx-card"].includes(id))loadSec()}
 function pgFind(sel){if(sel&&/^g\d+$/.test(sel)&&NAV[+sel.slice(1)])return [+sel.slice(1),null,null];
  const el=sel&&$(sel);if(el){for(let g=0;g<NAV.length;g++)for(const [x] of NAV[g][1]){const c=$(x);if(x===sel)return [g,x,null];if(c&&c.contains(el))return [g,x,sel]}}
  return [0,null,null]}
 /* Reiter, die gerade nicht gelten: Büro-Drucker (CUPS) erst, wenn unter Funktionen eingeschaltet */
-function navOff(id){return id==="sys-card"&&!(S&&S.cups&&S.cups_enabled)}
+function navOff(id){return (id==="sys-card"&&!(S&&S.cups&&S.cups_enabled))||(id==="usr-card"&&!(S&&S.users_on))}
 function pgTab(g,id){let m={};try{m=JSON.parse(localStorage.getItem("lp-tab")||"{}")}catch(e){}
  if(id===undefined)return NAV[g][1].some(x=>x[0]===m[g]&&!navOff(x[0]))?m[g]:NAV[g][1].find(x=>!navOff(x[0]))[0];m[g]=id;try{localStorage.setItem("lp-tab",JSON.stringify(m))}catch(e){}}
 let PG_CUR=null,PG_G=0;
@@ -1651,7 +1709,7 @@ function palItems(){const R=[],seen=new Set(),add=(t,sub,ico,go,kw)=>{t=String(t
    add(tx,T(l)+(it.length>1?" › "+T(tl):""),"sliders",()=>{pgShow(id,true);setTimeout(()=>palFlash(e),150)})})}));
  return R}
 let PAL={sel:0,list:[],all:[]};
-function palOpen(){if(!S||document.body.classList.contains("simple"))return;if(typeof closeMenus==="function")closeMenus();let d=$("pal");
+function palOpen(){if(!S||isUser()||document.body.classList.contains("simple"))return;if(typeof closeMenus==="function")closeMenus();let d=$("pal");
  if(!d){d=document.createElement("dialog");d.id="pal";d.setAttribute("aria-label",T("Suchen"));
   d.innerHTML=`<div class="pi">${ic("search")}<input id="pal-q" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${esc(T("Menü, Einstellungen, Drucker, PCs, Befehle …"))}" aria-label="${esc(T("Suchen"))}"><button type="button" class="pesc" onclick="$('pal').close()" title="${esc(T("Schliessen"))} (Esc)">Esc</button></div><div id="pal-l" role="listbox"></div><div class="pf">↑↓ ${esc(T("auswählen"))} · Enter ${esc(T("öffnen"))} · Esc ${esc(T("schliessen"))}</div>`;
   document.body.appendChild(d);const q=$("pal-q");q.oninput=()=>{PAL.sel=0;palRender()};
@@ -1704,7 +1762,7 @@ function ntGo(id,printer){ntToggle(false);if(String(id).startsWith("labfmt:"))re
 function mediaBtns(n){const m=(S.media_suggest||{})[n];if(!m)return"";const C=m.choices||[];
  /* 2.1.2: ein Knopf pro passender Rolle, der wahrscheinlichste zuerst – der Klick übernimmt */
  const mm=x=>esc(x.replace("x"," × "))+" mm",one=C.length?C:[{roll:m.roll,part:""}];
- return one.map((c,i)=>`<button class="small${i?"":" pri"}" onclick='mediaTake(${J(n)},${i})'>${i?"":esc(T("Übernehmen"))+": "}${mm(c.roll)}${c.part?" · "+esc(c.part):""}</button>`).join(" ")+` <button class="small" onclick='mediaDlg(${J(n)})'>${esc(T("Anpassen …"))}</button>`}
+ return one.map((c,i)=>`<button class="small${i?"":" pri"}" onclick='mediaTake(${J(n)},${i})'>${i?"":esc(T("Übernehmen"))+": "}${mm(c.roll)}${c.part?" · "+esc(c.part):""}</button>`).join(" ")+(isUser()?"":` <button class="small" onclick='mediaDlg(${J(n)})'>${esc(T("Anpassen …"))}</button>`)}
 function mediaBanner(){const L=Object.entries((S&&S.media_suggest)||{});
  const h=L.map(([n,m])=>`<div class="alert warn msug-i"><b>${esc(T("Neue Rolle bei {0}").replace("{0}",n))}: ${esc(T("ca. {0} mm lang").replace("{0}",m.h))}</b>
   <span class="small">${esc(T("Eingestellt: {0} mm. LinPrint passt die Etiketten bis dahin selbst an.").replace("{0}",m.current.split(",").slice(0,2).join(" × ")))}</span>
@@ -1808,6 +1866,8 @@ function fxConfirm(){const rows=Object.keys(PEND).map(k=>{const f=S.features.fin
   return `<tr><td>${esc(T(f.label))}</td><td class="o">${esc(T(f.on?"Ein":"Aus"))}</td><td class="a">→</td><td class="n${PEND[k]?"":" off"}">${esc(T(PEND[k]?"Ein":"Aus"))}</td></tr>`}).join("");
  const notes=[];if(PEND.retry)notes.push(T("Nachdrucken: Aufträge warten höchstens 5 Minuten, ältere werden verworfen."));
  if(PEND.status_actions)notes.push(T("Testetikett und „Fortsetzen“ sind dann ohne Anmeldung möglich."));
+ if(PEND.multi_user)notes.push(T("Weitere Konten legen Sie danach unter Sicherheit → Benutzerkonten an. Ihr heutiges Konto bleibt das Hauptkonto und ist immer Administrator."));
+ if(PEND.multi_user===false)notes.push(T("Alle Benutzer ausser dem Hauptkonto werden sofort abgemeldet. Ihre Konten bleiben gespeichert und sind nach dem Einschalten wieder da."));
  if(PEND.web_ui)notes.push(T("Die Weboberfläche wird eingeschaltet, der Dienst startet kurz neu."));
  cfOpen(`<h3>${esc(T("Änderungen bestätigen"))}</h3><div class="bd"><table>${rows}</table>${notes.length?`<div class="hint">${notes.map(esc).join("<br>")}</div>`:""}</div>
  <div class="ft"><button class="focus" onclick="$('cf-dlg').close()">${esc(T("Abbrechen"))}</button><button class="pri" onclick="fxApply()">${esc(T("Bestätigen"))}</button></div>`)}
@@ -2087,7 +2147,7 @@ $("con-out").addEventListener("click",()=>{if(!getSelection().toString())$("con-
 
 /* ---- Nach einem Update: Fenster „Was ist neu“ mit „Seite neu laden“ ---- */
 let V_PAGE=null,WN_SHOWN=false;
-function whatsNew(){if(!S||WN_SHOWN)return;if(V_PAGE===null)V_PAGE=S.version;
+function whatsNew(){if(!S||WN_SHOWN||S.role==="user"||S.must_change)return;if(V_PAGE===null)V_PAGE=S.version;
  let seen=null;try{seen=localStorage.getItem("lp-seen-ver")}catch(e){}
  const stale=S.version!==V_PAGE,fresh=seen&&seen!==S.version;
  const first=!seen;   /* Punkt 2: auch nach der Installation (erster Aufruf) ein Fenster mit Infos */
@@ -2108,5 +2168,5 @@ function ui202(){whatsNew();ntRender();if(!document.activeElement.closest("#fx")
  $("con-p").innerHTML=CON.job?"":conPrompt();
  if(document.body.classList.contains("pages")!==pgOn())pgShow(location.hash.slice(1)||"g0")}
 
-showTheme();load().then(()=>{loadLogs();loadAudit().catch(()=>{});loadStats().catch(()=>{});renderUpdate(false).catch(()=>{});poll().catch(()=>{})}).catch(e=>toast(e.message,false));
+showTheme();load().then(()=>{if(isUser())return;/* nur für Administratoren */loadLogs();loadAudit().catch(()=>{});loadStats().catch(()=>{});renderUpdate(false).catch(()=>{});poll().catch(()=>{})}).catch(e=>toast(e.message,false));
 setInterval(()=>{if(document.hidden)return;/* 2.0.7: im Hintergrund nicht abfragen */if(!dlg.open&&!zdlg.open&&!adlg.open&&!sdlg.open&&!pdlg.open&&!$("cf-dlg").open&&!$("fs-dlg").open&&!document.activeElement.closest("#queue,#jobs,form,.card input,.card select,#con"))load().catch(()=>{})},8000);

@@ -24,9 +24,15 @@ RESET_KEEP = {("security", "web_user"), ("security", "web_password_hash"), ("sec
               ("general", "config_version"), ("update", "repo"), ("update", "channel"), ("features", "debug_mode")}
 
 
-def config_reset(cfg, parts, user="-"):
+def factory_reset(cfg, user="-", certs=False):
+    """2.1.6 (Punkt 38): Werkseinstellung – alles ausser IP/Netzwerk, Ports und Hauptkonto (sonst wäre das Gerät nicht mehr erreichbar).
+    Zertifikate nur auf Wunsch: danach müssen alle PCs neu importieren. Protokoll und Sicherungen bleiben."""
+    return config_reset(cfg, [p for p in RESET_PARTS if p != "certs" or certs], user, factory=True)
+
+
+def config_reset(cfg, parts, user="-", factory=False):
     """Ausgewählte Teile auf den Zustand einer Neuinstallation zurücksetzen. Vorher automatische Sicherung."""
-    if not cfg.getbool("features", "debug_mode"):
+    if not factory and not cfg.getbool("features", "debug_mode"):
         raise PrintError("Zurücksetzen ist nur im Debugging-Modus möglich (sudo linprint feature debug_mode on)")
     parts = [p for p in parts if p in RESET_PARTS]
     if not parts:
@@ -45,7 +51,7 @@ def config_reset(cfg, parts, user="-"):
                 if ((sec, k) not in RESET_KEEP and not (sec == "printers" and k in ("label", "document"))
                         and not (sec == "general" and k in ("site_name", "logo_type"))):   # gehören zur Statusseite
                     cfg.set(sec, k, str(v))
-        cfg.set("features", "debug_mode", "true")
+        cfg.set("features", "debug_mode", "false" if factory else "true")
     if "statuspage" in parts:
         for k, v in (DEFAULTS.get("status") or {}).items():
             cfg.set("status", k, str(v))
@@ -74,24 +80,78 @@ def config_reset(cfg, parts, user="-"):
         cfg.set("security", "cert_mode", "self")
         for p in (cfg.cert_file, os.path.join(os.path.dirname(cfg.cert_file), "server.key")) + tuple(ca_paths(cfg)):
             rm(p)
+    if factory:
+        users_clear(cfg)
+        for f in BACKUP_FILES:   # z. B. Auswahl der Windows-Drucker
+            if f.startswith("config/windows-"):
+                rm(os.path.join(cfg.root, f))
     cfg.save()
-    log_audit(cfg, user, "ADMIN", "CONFIG_RESET", {"parts": parts, "backup": os.path.basename(backup or "")})
+    log_audit(cfg, user, "ADMIN", "CONFIG_RESET", {"factory": factory, "parts": parts, "backup": os.path.basename(backup or "")})
     log.warning("Konfiguration zurückgesetzt (%s) von %s – Sicherung: %s", ", ".join(parts), user, backup)
     return {"parts": parts, "backup": os.path.basename(backup or "")}
 
 
 #@plattform neustart.py
 #@plattform cups_befehle.py
+def cmd_user_account(cfg, args):
+    """2.1.6 (Punkt 36): weitere Benutzer in der Shell – gleiche Regeln wie in der Weboberfläche."""
+    what, name = args.what, "" if args.action == "status" else args.action
+    if what == "list":
+        for u in users_list(cfg):
+            print(f"  {u['user']:<24} {ROLES.get(u['role'], u['role']):<14} {'2FA' if u['tfa'] else '–':<4} {(u['last_login'] or '')[:16].replace('T', ' '):<17}"
+                  + (u["name"] or "") + (color("33", " gesperrt") if u["locked"] else "") + (color("2", " Hauptkonto") if u["main"] else ""))
+        if not users_on(cfg):
+            print(color("2", "  „Mehrere Benutzer“ ist aus – nur das Hauptkonto kann sich anmelden (sudo linprint feature multi_user on)"))
+        return
+    if os.environ.get("LINPRINT_CONSOLE"):
+        raise SystemExit("Benutzer bitte unter Sicherheit → Benutzerkonten oder direkt am Gerät verwalten – nicht in der Web-Konsole.")
+    need_root(f"user {what}")
+    if not name:
+        raise SystemExit(f"Benutzername fehlt: sudo linprint user {what} NAME")
+    try:
+        if what == "add":
+            pw = user_add(cfg, name, args.label or "", args.role or "user")
+        elif what == "role":
+            cur = next((u for u in users_load(cfg) if u["user"] == name), {})
+            user_update(cfg, name, cur.get("name", "") if args.label is None else args.label, args.role or cur.get("role", "user"))
+        elif what == "password":
+            pw = user_reset_password(cfg, name)
+        elif what in ("lock", "unlock"):
+            user_lock(cfg, name, what == "lock")
+        elif what == "delete":
+            if not args.yes and input(f"  Zum Bestätigen den Benutzernamen „{name}“ eintippen: ").strip() != name:
+                raise SystemExit("Abgebrochen – nichts verändert.")
+            user_delete(cfg, name)
+    except PrintError as e:
+        raise SystemExit(str(e))
+    log_audit(cfg, actor(), "ADMIN", {"add": "USER_CREATED", "delete": "USER_DELETED"}.get(what, "USER_UPDATED"), {"user": name, "action": what})
+    ok(f"Benutzer „{name}“: " + {"add": "angelegt", "role": "gespeichert", "password": "neues Passwort", "lock": "gesperrt", "unlock": "entsperrt", "delete": "gelöscht"}[what])
+    if what in ("add", "password"):
+        print(f"  Passwort: {color('1', pw)}   (gilt einmal – muss bei der Anmeldung geändert werden)")
+    if what == "add" and not users_on(cfg):
+        warn("„Mehrere Benutzer“ ist noch aus: sudo linprint feature multi_user on")
+
+
 def cmd_user(cfg, args):
     """2.0.8 (Punkt 82): 2FA in der Shell. Einrichten und Zurücksetzen nur direkt am Gerät bzw. per SSH."""
     admin = cfg.get("security", "web_user", "")
+    if args.what != "2fa":
+        return cmd_user_account(cfg, args)
+    if args.action not in ("status", "setup", "codes", "reset"):
+        raise SystemExit("linprint user 2fa status|setup|codes|reset [Benutzername]")
     name = args.name or admin
-    if args.action != "status" and name != admin:
-        raise SystemExit(f"Unbekanntes Konto „{name}“ – Admin-Konto ist „{admin or '–'}“")
-    st = tfa_status(cfg)
+    if name != admin and name not in {u["user"] for u in users_load(cfg)}:
+        raise SystemExit(f"Unbekanntes Konto „{name}“ – alle Konten: linprint user 2fa status")
+    st = tfa_status(cfg, name)
+    if args.action == "status" and not args.name and users_load(cfg):   # 2.1.6: alle Konten
+        print(color("1", "Benutzer") + ("" if users_on(cfg) else color("33", "  („Mehrere Benutzer“ ist aus – nur das Hauptkonto kann sich anmelden)")))
+        for u in users_list(cfg):
+            print(f"  {u['user']:<24} {ROLES.get(u['role'], u['role']):<14} {'2FA' if u['tfa'] else '–':<4}"
+                  + (" gesperrt" if u["locked"] else "") + (" · Hauptkonto" if u["main"] else ""))
+        print()
     if args.action == "status":
         print(color("1", "Zwei-Faktor-Anmeldung"))
-        print(f"  {admin or '–':<16} {color('32', 'aktiv') if st['enabled'] else color('33', 'nicht eingerichtet')}"
+        print(f"  {name or '–':<16} {color('32', 'aktiv') if st['enabled'] else color('33', 'nicht eingerichtet')}"
               + (f" · seit {st['since'][:10]} · {st['codes_left']} Notfallcodes übrig" if st["enabled"] else ""))
         print(f"  Pflicht: {'ja' + (' (gehärteter Modus)' if st['hardened'] else '') if st['required'] else 'nein'}"
               f" · Gerät vertrauen: {str(st['trust_days']) + ' Tage' if st['trust_days'] else 'aus'}")
@@ -105,14 +165,14 @@ def cmd_user(cfg, args):
     if args.action == "setup":
         if st["enabled"]:
             raise SystemExit("2FA ist bereits eingerichtet. Neu einrichten: zuerst sudo linprint user 2fa reset")
-        s = tfa_setup_start(cfg)
-        print(color("1", f"\n  2FA einrichten für „{admin}“") + "\n  Mit der Authenticator-App scannen:\n")
+        s = tfa_setup_start(cfg, name)
+        print(color("1", f"\n  2FA einrichten für „{name}“") + "\n  Mit der Authenticator-App scannen:\n")
         print(qr_terminal(s["uri"]))
         print(f"\n  Oder Schlüssel eingeben: {color('1', s['secret'])}\n")
         for _ in range(3):
             code = input("  Code aus der App (6 Ziffern): ").strip()
             try:
-                codes = tfa_setup_finish(cfg, code, actor())
+                codes = tfa_setup_finish(cfg, code, actor(), name)
                 break
             except PrintError as e:
                 print(color("31", "  " + str(e)))
@@ -127,17 +187,17 @@ def cmd_user(cfg, args):
     if args.action == "codes":
         if not st["enabled"]:
             raise SystemExit("2FA ist nicht eingerichtet")
-        codes = tfa_new_recovery(cfg, actor())
+        codes = tfa_new_recovery(cfg, actor(), name)
         ok("Neue Notfallcodes – die alten sind ungültig:")
         for i in range(0, 10, 2):
             print(f"    {codes[i]}    {codes[i + 1]}")
         return
     if args.action == "reset":
-        print(color("1;31", f"\n  ⚠  2FA für „{admin}“ zurücksetzen – danach Anmeldung nur mit Passwort,"
+        print(color("1;31", f"\n  ⚠  2FA für „{name}“ zurücksetzen – danach Anmeldung nur mit Passwort,"
                              "\n     bis 2FA neu eingerichtet ist." + (" 2FA ist Pflicht: Einrichtung bei der nächsten Anmeldung." if st["required"] else "")))
-        if not args.yes and input(f"  Zum Bestätigen den Benutzernamen „{admin}“ eintippen: ").strip() != admin:
+        if not args.yes and input(f"  Zum Bestätigen den Benutzernamen „{name}“ eintippen: ").strip() != name:
             raise SystemExit("Abgebrochen – nichts verändert.")
-        tfa_reset(cfg, actor(), "zurückgesetzt (Shell)")
+        tfa_reset(cfg, actor(), "zurückgesetzt (Shell)", name)
         ok("2FA zurückgesetzt")
 
 

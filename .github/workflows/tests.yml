@@ -54,3 +54,25 @@ jobs:
           sudo linprint -q doctor || true
           sudo apt-get purge -y linprint
           test ! -e /opt/linprint
+
+  # 2.1.6: Weboberfläche mit WebKit (iPhone, iPad, Desktop) und mit echtem Safari
+  webkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q playwright && python -m playwright install --with-deps webkit
+      - run: python -u tests/browser_safari.py webkit
+  safari:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q selenium && sudo safaridriver --enable
+      - run: python -u tests/browser_safari.py safari

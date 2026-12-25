@@ -2788,3 +2788,162 @@ class V215WindowsTests(V214WindowsTests):
             self.assertEqual(w.win_chosen(), ["Brother Labor"])
         finally:
             w._win_printers, w.cups_available, w.SERVE_CFG[0], w._linux_discover = orig
+
+
+class V216UserTests(Base):
+    """Punkt 36: mehrere Benutzer mit Rollen – Schutz im Server, nicht nur in der Oberfläche."""
+
+    def setUp(self):
+        super().setUp()
+        import threading
+        lp.set_account(self.cfg, "admin", "Haupt-1234")
+        self.cfg.set("network", "https_enabled", "false"); self.cfg.save()
+        h = type("W", (lp.WebHandler,), {"cfg": self.cfg})
+        srv = lp.make_server("127.0.0.1", 0, h); self.port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+
+    def req(self, tok, method, path, body=None):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        h = {"Cookie": f"linprint_session={tok}"}
+        if body is not None:
+            h["Content-Type"] = "application/json"
+        c.request(method, path, body=None if body is None else json.dumps(body), headers=h)
+        r = c.getresponse(); d = r.read(); c.close()
+        try:
+            return r.status, json.loads(d)
+        except ValueError:
+            return r.status, {}
+
+    def on(self):
+        self.cfg.set("features", "multi_user", "true"); self.cfg.save()
+
+    def test_off_by_default(self):
+        self.assertFalse(lp.users_on(self.cfg))
+        t = lp.make_session(self.cfg, "admin")
+        self.assertEqual(self.req(t, "POST", "/ui/api/users/add", {"user": "anna"})[1]["ok"], False)
+        pw = lp.user_add(self.cfg, "anna")
+        self.assertIsNone(lp.user_login(self.cfg, "anna", pw))     # Schalter aus → kein Login
+        self.on(); self.assertTrue(lp.user_login(self.cfg, "anna", pw))
+        s = lp.make_session(self.cfg, "anna"); self.assertEqual(lp.check_session(self.cfg, s), "anna")
+        self.cfg.set("features", "multi_user", "false"); self.assertIsNone(lp.check_session(self.cfg, s))
+        self.assertEqual(lp.check_session(self.cfg, t), "admin")
+
+    def test_store(self):
+        self.on(); pw = lp.user_add(self.cfg, "Anna", "Anna Muster")
+        with open(lp.users_path(self.cfg), encoding="utf-8") as f:
+            raw = f.read()
+        self.assertNotIn(pw, raw); self.assertEqual(os.stat(lp.users_path(self.cfg)).st_mode & 0o777, 0o600)
+        self.assertNotIn("hash", json.dumps(lp.users_list(self.cfg)))
+        for bad in ("anna", "ADMIN", "-", "a|b", "x", "", "a b"):
+            self.assertRaises(lp.PrintError, lp.user_add, self.cfg, bad)
+        self.assertRaises(lp.PrintError, lp.user_add, self.cfg, "ok1", "", "root")
+        for f in (lp.user_delete, lp.user_reset_password):
+            self.assertRaises(lp.PrintError, f, self.cfg, "admin")
+        self.assertRaises(lp.PrintError, lp.user_lock, self.cfg, "admin", True)
+        self.assertIsNone(lp.user_login(self.cfg, "gibtsnicht", "x")); self.assertIsNone(lp.user_login(self.cfg, "Anna", ""))
+
+    def test_sessions_end(self):
+        self.on(); lp.user_add(self.cfg, "a1"); lp.user_add(self.cfg, "a2")
+        s1, s2 = lp.make_session(self.cfg, "a1"), lp.make_session(self.cfg, "a2")
+        self.assertIsNone(lp.check_session(self.cfg, base64.urlsafe_b64encode(base64.urlsafe_b64decode(s1).replace(b"a1", b"a2", 1)).decode()))
+        lp.user_reset_password(self.cfg, "a1")
+        self.assertIsNone(lp.check_session(self.cfg, s1)); self.assertEqual(lp.check_session(self.cfg, s2), "a2")
+        lp.user_lock(self.cfg, "a2", True); self.assertIsNone(lp.check_session(self.cfg, s2))
+        lp.user_lock(self.cfg, "a2", False); self.assertEqual(lp.check_session(self.cfg, s2), "a2")
+        lp.user_delete(self.cfg, "a2"); self.assertIsNone(lp.check_session(self.cfg, s2))
+
+    def test_first_password(self):
+        self.on(); pw = lp.user_add(self.cfg, "anna"); t = lp.make_session(self.cfg, "anna")
+        self.assertTrue(self.req(t, "GET", "/ui/api/state")[1]["must_change"])
+        st, r = self.req(t, "POST", "/ui/api/test", {"printer": "x"}); self.assertEqual((st, r.get("must_change")), (403, True))
+        self.assertFalse(self.req(t, "POST", "/ui/api/account", {"current": pw, "password": pw, "password2": pw})[1]["ok"])
+        self.assertTrue(self.req(t, "POST", "/ui/api/account", {"user": "admin2", "current": pw, "password": "Neues-9876", "password2": "Neues-9876"})[1]["ok"])
+        self.assertTrue(lp.user_login(self.cfg, "anna", "Neues-9876")); self.assertEqual(self.cfg.get("security", "web_user"), "admin")
+        self.assertTrue(lp.user_login(self.cfg, "admin", "Haupt-1234")); self.assertIsNone(lp.check_session(self.cfg, t))
+
+    def test_role_default_deny(self):
+        """Jeder Pfad im Quelltext ausser den erlaubten muss für „Benutzer“ 403 liefern."""
+        self.on(); lp.user_add(self.cfg, "anna"); lp.user_set_password(self.cfg, "anna", "Neues-9876")
+        t = lp.make_session(self.cfg, "anna")
+        src = open(lp.__file__, encoding="utf-8").read()
+        paths = {p for p in re.findall(r'"(/ui/api/[a-z0-9_/]+?)/?"', src)}
+        self.assertGreater(len(paths), 60)
+        before = open(self.cfg.path, encoding="utf-8").read() if hasattr(self.cfg, "path") else ""
+        for p in sorted(paths):
+            if p not in lp.USER_POST:
+                st, r = self.req(t, "POST", p, {}); self.assertEqual(st, 403, p); self.assertTrue(r.get("forbidden"), p)
+            if p not in lp.USER_GET:
+                st, _ = self.req(t, "GET", p); self.assertEqual(st, 403, p)
+        for p, d in (("/ui/api/zebra/action", {"action": "reset"}), ("/ui/api/queue", {"action": "clear"}), ("/ui/api/queue", {"action": "delete"}),
+                     ("/ui/api/preview", {"data": "x"}), ("/ui/api/printers/label", {"name": "Labor", "fit": "fixed", "fix": "1,1,1,1"}),
+                     ("/ui/api/users/add", {"user": "x1", "role": "admin"}), ("/ui/api/features", {"changes": {"web_console": True}})):
+            self.assertEqual(self.req(t, "POST", p, d)[0], 403, p)
+        for p in ("//ui/api/users", "/ui/api/users/", "/ui/api/../api/users", "/ui/api/state/../users", "/ui/API/users"):
+            self.assertIn(self.req(t, "GET", p)[0], (403, 404), p)
+        if before:
+            self.assertEqual(open(self.cfg.path, encoding="utf-8").read(), before)
+        self.assertEqual([u["user"] for u in lp.users_load(self.cfg)], ["anna"])
+
+    def test_state_filtered(self):
+        self.on(); self.cfg.set("security", "api_allow", "10.99.0.0/16"); self.cfg.save()
+        lp.user_add(self.cfg, "anna"); lp.user_set_password(self.cfg, "anna", "Neues-9876")
+        a = self.req(lp.make_session(self.cfg, "admin"), "GET", "/ui/api/state")[1]
+        u = self.req(lp.make_session(self.cfg, "anna"), "GET", "/ui/api/state")[1]
+        self.assertEqual((a["role"], u["role"], a["main_account"], u["main_account"]), ("admin", "user", True, False))
+        self.assertEqual(set(a), set(u)); self.assertNotIn("10.99.0.0", json.dumps(u))
+
+    def test_admin_api(self):
+        self.on(); t = lp.make_session(self.cfg, "admin")
+        r = self.req(t, "POST", "/ui/api/users/add", {"user": "chef", "role": "admin", "name": "Chef"})[1]
+        self.assertTrue(r["ok"]); lp.user_set_password(self.cfg, "chef", "Neues-9876")
+        c = lp.make_session(self.cfg, "chef")
+        self.assertEqual(self.req(c, "GET", "/ui/api/users")[0], 200)
+        for a in ("lock", "delete", "password", "save", "2fa_reset"):
+            self.assertFalse(self.req(c, "POST", "/ui/api/users/" + a, {"user": "admin", "on": True, "role": "user"})[1]["ok"], a)
+            self.assertFalse(self.req(c, "POST", "/ui/api/users/" + a, {"user": "chef", "on": True, "role": "user"})[1]["ok"], a)
+        self.assertFalse(self.req(c, "POST", "/ui/api/features", {"changes": {"multi_user": False}})[1]["ok"]); self.assertTrue(lp.users_on(self.cfg))
+        self.assertTrue(self.req(t, "POST", "/ui/api/users/save", {"user": "chef", "role": "user"})[1]["ok"])
+        self.assertEqual(self.req(c, "GET", "/ui/api/users")[0], 403)      # Rolle gilt sofort
+        log_ = json.dumps(lp.read_audit(self.cfg, "", 50)) if lp.read_audit(self.cfg, "", 50) else ""
+        self.assertNotIn(r["password"], log_)
+
+    def test_2fa_per_user(self):
+        self.on(); lp.user_add(self.cfg, "anna")
+        sec = lp.tfa_setup_start(self.cfg, "anna")["secret"].replace(" ", "")
+        lp.tfa_setup_finish(self.cfg, lp.totp(sec, int(time.time() // 30)), "anna", "anna")
+        self.assertTrue(lp.tfa_enabled(self.cfg, "anna")); self.assertFalse(lp.tfa_enabled(self.cfg)); self.assertFalse(lp.tfa_enabled(self.cfg, "admin"))
+        p = lp.tfa_path(self.cfg, "anna"); lp.user_delete(self.cfg, "anna"); self.assertFalse(os.path.exists(p))
+
+    def test_factory_reset(self):
+        self.on(); lp.user_add(self.cfg, "anna"); t = lp.make_session(self.cfg, "admin")
+        self.cfg.save_manual_printers([{"name": "Labor", "conn": "network", "ip": "127.0.0.9", "port": "9100", "language": "zpl", "dpi": "203"}])
+        orig = lp.do_restart; lp.do_restart = lambda *a, **k: "ok"
+        try:
+            self.assertFalse(self.req(t, "POST", "/ui/api/factory_reset", {"password": "falsch"})[1]["ok"]); self.assertTrue(self.cfg.manual_printers())
+            r = self.req(t, "POST", "/ui/api/factory_reset", {"password": "Haupt-1234"})[1]
+        finally:
+            lp.do_restart = orig
+        self.assertTrue(r["ok"], r); self.assertTrue(r["backup"])
+        c = lp.Config(self.cfg.root)
+        self.assertEqual((c.manual_printers(), lp.users_load(c), lp.users_on(c)), ([], [], False))
+        self.assertTrue(lp.user_login(c, "admin", "Haupt-1234")); self.assertFalse(c.getbool("features", "debug_mode"))
+
+
+class V216WindowsTests(V214WindowsTests):
+    def test_installer_ports(self):
+        """Ports aus dem Setup: übernehmen, wenn gewählt – unveränderte Vorgaben und Unsinn ändern nichts."""
+        w = self.w; cfg = w.Config(tempfile.mkdtemp()); w.ensure_layout(cfg)
+        g = lambda: ",".join(cfg.get("network", k) for k in ("api_port_http", "api_port_https", "web_port_http", "web_port_https"))
+        self.assertTrue(w.installer_ports(cfg, "28598,28599,28600,28601")); self.assertEqual(g(), "28598,28599,28600,28601")
+        for v in ("33598,33599,33600,33601", "", None, "1,2,3,4", "28598,28598,28600,28601", "28598,28599,28600", "a,b,c,d", "99999,28599,28600,28601"):
+            self.assertFalse(w.installer_ports(cfg, v), v); self.assertEqual(g(), "28598,28599,28600,28601")
+
+    def test_factory_and_users(self):
+        w = self.w; cfg = w.Config(tempfile.mkdtemp()); w.ensure_layout(cfg)
+        w.set_account(cfg, "admin", "Haupt-1234"); cfg.set("features", "multi_user", "true"); cfg.save()
+        w.user_add(cfg, "anna"); w._win_choice_save(cfg, []) if hasattr(w, "_win_choice_save") else None
+        w.factory_reset(cfg, "admin")
+        self.assertEqual((w.users_load(cfg), w.users_on(cfg)), ([], False))
+        self.assertTrue(w.user_login(cfg, "admin", "Haupt-1234"))

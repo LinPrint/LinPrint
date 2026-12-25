@@ -1,5 +1,7 @@
 #@plattform boot_system.py
 SHELL_EQUIV = {
+    "/ui/api/users/add": "user add", "/ui/api/users/save": "user role", "/ui/api/users/password": "user password", "/ui/api/users/2fa_reset": "user 2fa reset",
+    "/ui/api/users/lock": "user lock|unlock", "/ui/api/users/delete": "user delete", "/ui/api/factory_reset": "reset --factory",
     "/ui/api/account": "passwd", "/ui/api/alerts": "config set alerts.…", "/ui/api/backup": "backup create",
     "/ui/api/restore": "backup restore", "/ui/api/branding": "logo · config set general.site_name",
     "/ui/api/capture": "capture", "/ui/api/cert/ca": "cert ca · cert self", "/ui/api/cups/add": "add-cups",

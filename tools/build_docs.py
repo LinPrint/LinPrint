@@ -140,6 +140,7 @@ def praxis():
              '<li>Nennen Sie dem Support: welcher Drucker, was zeigt LinPrint, seit wann. Der Support kann ein Ticket direkt aus LinPrint senden.</li></ul>'
              '<div class="box">Bitte <b>keine Patientendaten</b> in Tickets oder E-Mails an den Support schreiben.</div>')
     h.append('<h2>7. Gut zu wissen</h2><ul>'
+             '<li>Hat Ihre IT mehrere Benutzer eingerichtet, sehen Sie mit der Rolle „Benutzer“ nur die einfache Ansicht: Zustand, Testetikett, nochmals drucken, neue Rolle übernehmen, kalibrieren. Beim ersten Anmelden setzen Sie ein eigenes Passwort.</li>'
              '<li>„Nochmals drucken“ funktioniert nur ca. 10 Minuten – danach ist der Inhalt aus Datenschutzgründen gelöscht.</li>'
              '<li>Etiketten und Seiten (Büro-Drucker) werden getrennt gezählt.</li>'
              '<li>Die Statusseite zeigt keine Inhalte und keine Patientendaten – sie darf auf einem Bildschirm am Empfang laufen.</li>'
@@ -256,6 +257,10 @@ def it():
              '<li>Jede Änderung in der Weboberfläche mit Bestätigungsfenster und Eintrag im Audit-Log (Diagnose → Logs, Export als CSV).</li>'
              '<li><b>Uhrzeit-Prüfung</b>: Abweichung zu NTP/GitHub/Browser erscheint in der Glocke und in der Diagnose.</li></ul>'
              + shot("seccheck", "Sicherheitscheck."))
+    h.append('<h3>Mehrere Benutzer (ab 2.1.6)</h3><p>Einschalten unter Funktionen → Mehrere Benutzer, verwalten unter Sicherheit → Benutzerkonten. '
+             'Administrator: alles. Benutzer: Zustand und Aufträge sehen, Testetikett, nochmals drucken, neue Rolle übernehmen, kalibrieren. '
+             'Das bisherige Konto bleibt Hauptkonto und immer Administrator. 2FA hat jede Person selbst.</p>'
+             '<pre>linprint user list\nsudo linprint user add anna --role user\nsudo linprint user password anna\nsudo linprint user lock anna\nsudo linprint user 2fa reset anna</pre>')
     h.append('<h2>8. Überwachung (RMM)</h2><p>Je ein Schalter, Standard aus; ist der Agent auf dem Pi installiert, wird der '
              'Schalter einmalig eingeschaltet. Gemeldet werden nur Zustände und Zähler.</p>'
              + table(["Werkzeug", "Was LinPrint tut", "Einrichtung"], [
@@ -275,6 +280,9 @@ def it():
              '<li>Manuelle Sicherung (Hardwaretausch): ' + c("sudo linprint backup create --encrypt") + ' / ' + c("restore DATEI") + '.</li>'
              '<li>Shell-Rückfragen [j/N]; ohne Terminal nur mit <code>--yes</code>.</li></ul>'
              + shot("update", "Update mit Kanal, Verlauf und Sicherungen."))
+    h.append('<h3>Werkseinstellung (ab 2.1.6)</h3><p>Unter Sicherung oder mit <code>sudo linprint reset --factory</code>. Löscht Drucker, Einstellungen, weitere Benutzer, '
+             'Arbeitsplätze, Statistik und Praxisdaten. IP-Adresse, Ports, Hauptkonto, Protokoll und Sicherungen bleiben; vorher wird automatisch gesichert. '
+             'Der Zebra selbst wird nicht zurückgesetzt.</p>')
     h.append('<h2>10. Support und Diagnose</h2>'
              '<ul><li><b>Support-Ticket</b> (Praxis → Support-Ticket): E-Mail an die Support-Adresse der Statusseite (oder '
              '<code>ticket.email</code>), vorausgefüllt mit Praxis-Stammdaten, optional Geräte-Infos, Diagnose, letzte Druckfehler. Shell: '

@@ -130,6 +130,9 @@
    <div class="btns" style="margin-top:12px"><button onclick="rmmSave()">Speichern …</button></div></section>
   <section class="card" id="sec-card"><h2>Sicherheit</h2>
    <p class="hint">Zugriff auf dieses Gerät. Änderungen werden gesammelt und gemeinsam bestätigt.</p><div id="fx-sec"></div><div id="tfa-sec"></div></section>
+  <section class="card" id="usr-card"><h2><span>Benutzerkonten</span><span class="sp"></span><button class="pri" onclick="usrDlg()">Benutzer anlegen…</button></h2>
+   <p class="hint"><b>Administrator</b>: alles. <b>Benutzer</b>: Druckerstatus und Aufträge sehen, Testetikett, nochmals drucken, neue Rolle übernehmen, kalibrieren – ohne Einstellungen.</p>
+   <div id="usr"><p class="empty">…</p></div></section>
   <section class="card" id="mail-card"><h2>E-Mail<span class="sp"></span></h2>
    <p class="hint">Über diesen Server verschickt LinPrint alle E-Mails: Benachrichtigungen, Support-Tickets und Debugging-Infos.</p>
    <div class="form" style="padding:0;max-height:none;margin-top:8px">
@@ -165,7 +168,10 @@
     <button class="pri" onclick="backup()">Sicherung herunterladen</button></div>
    <h4 style="margin-top:14px">Wiederherstellen</h4>
    <div class="row"><label>Sicherungsdatei<input id="rs-file" type="file" accept=".gz,.enc,.tar.gz"></label>
-    <label>Passwort<input id="rs-pw" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label><button class="del" onclick="restore()">Wiederherstellen</button></div></section>
+    <label>Passwort<input id="rs-pw" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></label><button class="del" onclick="restore()">Wiederherstellen</button></div>
+   <h4 style="margin-top:18px">Werkseinstellung</h4>
+   <p class="hint">Setzt LinPrint auf den Zustand einer Neuinstallation zurück, z.B. vor der Weitergabe des Geräts. IP-Adresse, Ports und das Hauptkonto bleiben. Vorher wird automatisch gesichert.</p>
+   <div class="btns" style="margin-top:8px"><button class="del" onclick="facDlg()">Auf Werkseinstellung zurücksetzen…</button></div></section>
   <section class="card" id="upd-card"><h2>Update<span class="sp"></span><button onclick="checkUpdate()">Jetzt prüfen</button></h2><div id="upd"></div></section>
  </div>
  <section class="card adv" id="tk-card"><h2>Support-Ticket</h2>

@@ -3,6 +3,7 @@ kopf.py
 core/hilfen.py
 core/konfiguration.py
 core/anmeldung.py
+core/benutzer.py
 zebra/verbindung.py
 core/drucker.py
 render/renderer.py

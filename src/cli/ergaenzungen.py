@@ -177,6 +177,23 @@ def ask(prompt, default=""):
 def cmd_reset(cfg, args):
     """2.0.5: wie „Konfiguration zurücksetzen“ in der Weboberfläche – IP/Netz, Ports und Admin-Konto bleiben immer."""
     need_root("Zurücksetzen")
+    if args.factory:   # 2.1.6 (Punkt 38)
+        print("  Werkseinstellung: löscht Drucker, Einstellungen, weitere Benutzer, Arbeitsplätze, Statistik, Praxis und Statusseite.")
+        print("  Bleibt: IP/Netzwerk, Ports, Hauptkonto mit Passwort, Protokoll und Sicherungen"
+              + ("." if args.certs else " sowie die Zertifikate (mit --certs neu erzeugen)."))
+        if not args.yes:
+            if not sys.stdin.isatty():
+                raise SystemExit("Ohne Terminal bitte mit --yes bestätigen.")
+            if input("  Zum Bestätigen „reset“ eintippen: ").strip().lower() != "reset":
+                return warn("Abgebrochen – nichts geändert.")
+        r = factory_reset(cfg, os.environ.get("SUDO_USER") or "root", args.certs)
+        ok(f"Zurückgesetzt – Sicherung vorher: backups/{r['backup']}")
+        if service_ids():
+            subprocess.run(["systemctl", "restart", "linprint"])
+            ok("LinPrint neu gestartet.")
+        else:
+            warn("Bitte LinPrint neu starten: linprint service restart")
+        return
     if not args.config:
         raise SystemExit("Bitte ausdrücklich angeben: sudo linprint reset --config [--printers --settings … | --all]")
     if not cfg.getbool("features", "debug_mode"):

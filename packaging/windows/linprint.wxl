@@ -7,7 +7,7 @@
   <String Id="SetupTypeDlgTypicalButton" Value="&amp;Einfach" />
   <String Id="SetupTypeDlgTypicalText" Value="Empfohlen: Standard-Ordner, Dienst startet automatisch, Ports 33598–33601, Tray-Symbol an." />
   <String Id="SetupTypeDlgCustomButton" Value="E&amp;rweitert" />
-  <String Id="SetupTypeDlgCustomText" Value="Ordner, Tray-Symbol, Startmenü und Handbücher selbst wählen. Ports später in der Weboberfläche." />
+  <String Id="SetupTypeDlgCustomText" Value="Ordner, Bestandteile und Ports selbst wählen. Das Setup prüft, ob die Ports frei sind." />
   <String Id="SetupTypeDlgCompleteButton" Value="&amp;Vollständig" />
   <String Id="SetupTypeDlgCompleteText" Value="Alles installieren, was dabei ist (wie „Einfach“, mit allen Bestandteilen)." />
 </WixLocalization>

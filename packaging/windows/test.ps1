@@ -19,6 +19,12 @@ $vc = @(Get-ChildItem C:\Windows\System32\vcruntime140*.dll, C:\Windows\System32
 foreach ($d in $vc) { takeown /f $d.FullName | Out-Null; icacls $d.FullName /grant "*S-1-5-32-544:F" | Out-Null; Rename-Item $d.FullName "$($d.Name).weg" }
 Ok "Ohne Visual-C++-Laufzeit" (-not (Test-Path C:\Windows\System32\vcruntime140.dll)) "$($vc.Count) Dateien beiseite"
 
+# 2.1.6: selbst gewählter, aber belegter oder ungültiger Port → Setup bricht ab, nichts bleibt zurück
+$belegt = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Any, 28443); $belegt.Start()
+$rc = Msi @("/i", "`"$msi`"", "PORT_WEBS=28443") "dist\port1.log"; $belegt.Stop()
+Ok "Belegter Port: Setup bricht ab" ($rc -eq 1603 -and (Select-String dist\port1.log -Pattern "belegt.*28443" -Quiet) -and -not (Test-Path $home_)) "Code $rc"
+$rc = Msi @("/i", "`"$msi`"", "PORT_WEBS=33600") "dist\port2.log"
+Ok "Port doppelt: Setup bricht ab" ($rc -eq 1603 -and -not (Get-Service LinPrint -ErrorAction Ignore)) "Code $rc"
 $rc = Msi @("/i", "`"$msi`"") "dist\install.log"
 Ok "Installation" ($rc -eq 0) "Code $rc"
 if ($rc -ne 0) { Select-String -Path dist\install.log -Pattern "return value 3|error|Fehler" | Select-Object -Last 25 | ForEach-Object { $_.Line }; exit 1 }
@@ -135,6 +141,25 @@ Ok "Dienst weg" (-not (Get-Service LinPrint -ErrorAction Ignore))
 Ok "Programmordner weg" (-not (Test-Path $home_))
 Ok "Firewall-Regel weg" (-not ((netsh advfirewall firewall show rule name=LinPrint) -match "33598"))
 Ok "Einstellungen bleiben" (Test-Path "$root\linprint.ini")
+# 2.1.6: neu installieren mit eigenen Ports
+$msi = (Get-ChildItem dist\LinPrint-*-x64.msi)[0].FullName; Rename-Item $root "$root.alt"
+$rc = Msi @("/i", "`"$msi`"", "PORT_API=28598", "PORT_APIS=28599", "PORT_WEB=28600", "PORT_WEBS=28601") "dist\ports.log"
+$web = "http://127.0.0.1:28600"
+Ok "Installation mit eigenen Ports" (($rc -eq 0) -and (Wait-For 120 { Up })) "Code $rc"
+Ok "HTTPS auf eigenem Port" ((curl.exe -sk -o NUL -w "%{http_code}" https://127.0.0.1:28601/login) -eq "200")
+Ok "Standard-Ports bleiben zu" (-not (Test-NetConnection 127.0.0.1 -Port 33601 -InformationLevel Quiet -WarningAction Ignore))
+Ok "Adresse für Tray, Startmenü und Zugangsdaten" ((Wait-For 20 { (Get-ItemProperty HKLM:\SOFTWARE\LinPrint).WebUrl -eq $web }) -and (Get-Content "$root\linprint-zugang.txt" -Raw) -match ":28601")
+Ok "Wert vom Setup nur einmal verwendet" (-not (Get-ItemProperty HKLM:\SOFTWARE\LinPrint).InstallPorts)
+Ok "Firewall-Regel mit eigenen Ports" (Wait-For 20 { (netsh advfirewall firewall show rule name=LinPrint) -match "28598" })
+$l = (New-Object -ComObject WScript.Shell).CreateShortcut("C:\ProgramData\Microsoft\Windows\Start Menu\Programs\LinPrint\LinPrint Weboberfläche.lnk")
+Ok "Startmenü ohne festen Port" ($l.Arguments -eq "--web" -and $l.TargetPath -match "LinPrintTray") "$($l.TargetPath) $($l.Arguments)"
+$rc = Msi @("/x", "`"$msi`"") "dist\ports-weg.log"; Ok "Wieder entfernt" ($rc -eq 0) "Code $rc"
+Remove-Item $root -Recurse -Force; Rename-Item "$root.alt" $root
+# Neu installieren ohne Angabe: frühere Einstellungen (andere Ports) bleiben
+(Get-Content "$root\linprint.ini" -Encoding utf8) -replace "^web_port_https\s*=.*", "web_port_https = 29601" | Set-Content "$root\linprint.ini" -Encoding utf8NoBOM
+$rc = Msi @("/i", "`"$msi`"") "dist\ports-alt.log"
+Ok "Frühere Ports bleiben bei Neuinstallation" (($rc -eq 0) -and (Wait-For 90 { (curl.exe -sk -o NUL -w "%{http_code}" https://127.0.0.1:29601/login) -eq "200" })) "Code $rc"
+$rc = Msi @("/x", "`"$msi`"") "dist\ports-weg2.log"; Ok "Am Schluss entfernt" ($rc -eq 0) "Code $rc"
 Get-ChildItem C:\Windows\System32\*.dll.weg | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace "\.weg$", "") }
 if ($script:bad) { Write-Host "$script:bad Fehler"; exit 1 }
 Write-Host "Alles in Ordnung"

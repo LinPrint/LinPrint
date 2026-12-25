@@ -430,6 +430,32 @@ def _registry_publish(cfg):
                 continue
 
 
+def installer_ports(cfg, value):
+    """Im Setup gewählte Ports übernehmen (2.1.6). Unveränderte Vorgaben ändern nie eine frühere Einstellung."""
+    keys = ("api_port_http", "api_port_https", "web_port_http", "web_port_https")
+    std = [DEFAULTS["network"][k] for k in keys]
+    want = [x.strip() for x in str(value or "").split(",")]
+    if len(want) != 4 or want == std or len(set(want)) != 4 or not all(re.fullmatch(r"\d{4,5}", x) and 1024 <= int(x) <= 65535 for x in want):
+        return False
+    for k, v in zip(keys, want):
+        cfg.set("network", k, v)
+    cfg.save()
+    log.info("Ports aus dem Setup übernommen: %s", ", ".join(want))
+    return True
+
+
+def _installer_ports_once(cfg):
+    """Wert aus der .msi genau einmal verwenden – danach gelten Änderungen in der Weboberfläche."""
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, REG_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+        try:
+            v = winreg.QueryValueEx(k, "InstallPorts")[0]
+        except FileNotFoundError:
+            return
+        installer_ports(cfg, v)
+        winreg.DeleteValue(k, "InstallPorts")
+
+
 def _first_start(cfg):
     """Zugang und Zertifikat beim ersten Start (unter Linux macht das der Installer)."""
     if cfg.getbool("security", "web_login") and not cfg.get("security", "web_password_hash"):
@@ -487,6 +513,10 @@ def serve(cfg, debug=False):
         setup_logging(cfg)
         shutil.rmtree(os.path.join(cfg.root, "tmp"), ignore_errors=True)   # Reste nach einem Absturz
         try:
+            _installer_ports_once(cfg)
+        except Exception as e:
+            log.error("Ports aus dem Setup: %s", e)
+        try:
             _first_start(cfg)
         except Exception as e:
             log.error("Ersteinrichtung: %s", e)
@@ -526,6 +556,10 @@ def cmd_uninstall(cfg, args):
                      f"Einstellungen und Statistik bleiben in {cfg.root}.")
 
 
+WHATS_NEW["2.1.6"] = WHATS_NEW["2.1.6"] + [
+    "Windows: Ports im Setup wählen, mit Prüfung, ob sie frei sind",
+    "Windows: Setup beendet Dienst und Tray-Symbol selbst, ohne Rückfrage",
+]
 WHATS_NEW["2.1.5"] = WHATS_NEW["2.1.5"][:2] + [
     "Windows: Zugangsdaten mit Kopieren-Knöpfen, Texte ohne „CUPS“ und „sudo“",
     "Windows: Büro-Drucker selbst auswählen – LinPrint übernimmt nicht mehr alle Drucker aus Windows, PDF24 und andere virtuelle erscheinen nicht",

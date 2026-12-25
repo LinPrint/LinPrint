@@ -111,6 +111,7 @@ CONFIG_DOCS = {
     "ticket.email": ("Support-Ticket: Empfänger-Adresse (leer = E-Mail des Supports auf der Statusseite)", "str", False),
     "cups.enabled": ("Büro-/Dokumentdrucker über CUPS (true/false) – einschalten mit: sudo linprint cups on", "bool", False),
 #@plattform? tray_option.py
+    "features.multi_user": ("Mehrere Benutzer mit Rollen in der Weboberfläche (true/false) – aus: nur das Hauptkonto", "bool", False),
     "features.debug_mode": ("Debugging-Modus: Notizen-Symbol in der Weboberfläche, ausführlicheres Log (true/false)", "bool", False),
     "features.pc_capture": ("PC-Erfassung: MAC und Rechnername für die PC-Liste (true/false)", "bool", False),
     "general.UI_LANGUAGE": ("Sprache der Weboberfläche: de, en, fr, it", "choice:de,en,fr,it", False),

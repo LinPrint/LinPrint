@@ -95,6 +95,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 <summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
+- [Neu in 2.1.6](#neu-in-216)
 - [Neu in 2.1.5](#neu-in-215)
 - [Neu in 2.1.4 (Windows-Vorschau)](#neu-in-214-windows-vorschau)
 - [Neu in 2.1.3](#neu-in-213)
@@ -130,6 +131,15 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 </details>
 
 ---
+
+## Neu in 2.1.6
+
+Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.6.md).
+
+- **Mehrere Benutzer mit Rollen** (Administrator, Benutzer), auf Wunsch einschaltbar unter Funktionen
+- **Werkseinstellung** unter Sicherung, mit Passwort und automatischer Sicherung vorher
+- **Übersetzungen** Englisch, Französisch und Italienisch geprüft und ergänzt
+- **Windows:** Ports im Setup wählen mit Prüfung, Installation über eine laufende Version ohne Rückfrage
 
 ## Neu in 2.1.5
 
@@ -244,8 +254,8 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.10.
 
 Für **Windows 10, Windows 11 und Windows Server ab 2016 (64 Bit)**. Zum Testen gedacht, noch nicht für den Einsatz in der Praxis.
 
-1. `LinPrint-2.1.5-x64.msi` aus dem [Release](https://github.com/LinPrint/LinPrint/releases/tag/v2.1.5) laden und doppelklicken. Die Datei ist noch nicht signiert: bei der SmartScreen-Warnung „Weitere Informationen“ → „Trotzdem ausführen“.
-2. „Einfach“ wählen und installieren.
+1. `LinPrint-2.1.6-x64.msi` aus dem [Release](https://github.com/LinPrint/LinPrint/releases/tag/v2.1.6) laden und doppelklicken. Die Datei ist noch nicht signiert: bei der SmartScreen-Warnung „Weitere Informationen“ → „Trotzdem ausführen“.
+2. „Einfach“ wählen und installieren. Mit „Erweitert“ lassen sich auch die Ports wählen.
 3. Startmenü → **LinPrint Zugangsdaten anzeigen**, dann unter `http://localhost:33600` anmelden.
 4. **Drucker suchen**, gefundene Zebra markieren und hinzufügen, oder mit der IP hinzufügen. Per USB: zuerst den ZDesigner-Treiber installieren.
 

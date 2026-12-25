@@ -31,6 +31,10 @@ Taste "{ENTER}"; Foto "2-lizenz" (Fenster)
 Taste "%s"; Foto "3-lizenz-angenommen" (Fenster)
 Taste "%w"; Foto "4-installationsart" (Fenster)
 Taste "%r"; Foto "5-erweitert" (Fenster)
+$belegt = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Any, 33601); $belegt.Start()
+Taste "%w"; Foto "6-ports-belegt" (Fenster)
+Taste "%w"; $d = [W]::FindWindow("MsiDialogCloseClass", [NullString]::Value); Foto "6b-meldung" $d; Taste "{ENTER}"; $belegt.Stop()
+Taste "%p"; Foto "6c-frei" (Fenster); Taste "{ENTER}"
 Taste "%w"; Foto "6-bereit" (Fenster)
 Taste "%i"; Start-Sleep 25; Foto "7-fertig" (Fenster)
 Foto "8-desktop" $null
@@ -38,6 +42,7 @@ Write-Host "BILD Prozesse: $((Get-Process LinPrintTray, msiexec -ErrorAction Ign
 Taste "%f"; Start-Sleep 12; Foto "9-nach-fertig" $null
 Write-Host "BILD Fenster danach: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.Name + ': ' + $_.MainWindowTitle }) -join ' | ')"
 $h = [W]::FindWindow([NullString]::Value, "LinPrint – Zugangsdaten"); if ($h -ne [IntPtr]::Zero) { Foto "10-zugangsdaten" $h; Write-Host "BILD Zugangsdaten-Fenster: $(([W]::Texte($h)) -replace "\w{4}-\w{4}-\w{4}-\w{4}", "***")" }
+# (Aktualisieren über die laufende Version mit sichtbaren Fenstern: ganz am Schluss)
 # Knöpfe „Kopieren“ wirklich drücken und die Zwischenablage mit der Datei vergleichen
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [Windows.Automation.AutomationElement]; $soll = Get-Content C:\ProgramData\LinPrint\linprint-zugang.txt -Raw -ErrorAction Ignore
@@ -48,3 +53,27 @@ foreach ($n in "Adresse", "Benutzer", "Passwort") {
   $w = [regex]::Match($soll, "${n}:\s+(\S+)").Groups[1].Value
   if ($w -and $ist -contains $w) { Write-Host "BILD kopieren ok: $n" } else { Write-Host "::error::kopieren stimmt nicht: $n ($($knopf.Count) Knöpfe)" }
 }
+
+# 2.1.6 (Punkt 42): neuere .msi über die laufende Version – ohne Rückfrage „Anwendungen konnten nicht geschlossen werden“
+if (-not (Get-Process LinPrintTray -ErrorAction Ignore)) { Start-Process "C:\Program Files\LinPrint\LinPrintTray.exe"; Start-Sleep 3 }
+Write-Host "BILD vor dem Aktualisieren: Dienst $((Get-Service LinPrint).Status), $((Get-Process LinPrintTray, python -ErrorAction Ignore).Name -join ', ')"
+$log = Join-Path (Resolve-Path dist).Path "upgrade-fenster.log"
+$m = Start-Process msiexec.exe -PassThru -ArgumentList "/i", "`"$((Resolve-Path dist\test-neuer.msi).Path)`"", "/norestart", "/l*v", "`"$log`""
+Start-Sleep 6; Taste "{ENTER}"; Foto "11-neu-lizenz" (Fenster); Taste "%s"; Taste "%w"; Foto "12-neu-art" (Fenster); Taste "%e"; Foto "13-neu-bereit" (Fenster); Taste "%i"
+Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices; using System.Collections.Generic;
+public class F { delegate bool E(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumWindows(E e, IntPtr l); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
+ public static IntPtr[] Msi() { var o = new List<IntPtr>(); EnumWindows((h, l) => { var b = new StringBuilder(80); GetClassName(h, b, 80); if (IsWindowVisible(h) && (b.ToString() == "MsiDialogCloseClass" || b.ToString() == "MsiDialogNoCloseClass" || b.ToString() == "#32770")) o.Add(h); return true; }, IntPtr.Zero); return o.ToArray(); } }
+"@
+$fertig = $false; $frage = ""
+for ($i = 0; $i -lt 120 -and -not $fertig -and -not $frage; $i++) {
+  Start-Sleep -Milliseconds 700; $alle = [F]::Msi()
+  foreach ($h in $alle) { $t = [W]::Texte($h); if ($t -match "Fertig stellen|&Fertig") { $fertig = $true }
+    if ($t -match "nicht alle|verwendet|geschlossen werden|Wiederholen|Ignorieren") { $frage = $t; Foto "14-rueckfrage" $h } }
+}
+Foto "15-neu-fertig" (Fenster)
+if ($fertig -and -not $frage) { Write-Host "BILD Aktualisieren ohne Rückfrage: ok" } else { Write-Host "::error::Aktualisieren mit Rückfrage oder nicht fertig: $frage" ; foreach ($h in [F]::Msi()) { Write-Host "BILD offen: $([W]::Texte($h))" } }
+Select-String -Path $log -Pattern "Info 1603|RESTART MANAGER|MsiRMFilesInUse|FilesInUse|MsiSystemRebootPending|ReplacedInUseFiles|3010|return value 3" | Select-Object -First 30 | ForEach-Object { Write-Host "BILD LOG $($_.Line)" }
+Taste "%f"; Start-Sleep 12
+Write-Host "BILD danach: Dienst $((Get-Service LinPrint).Status), Tray $([bool](Get-Process LinPrintTray -ErrorAction Ignore)), Version $(try { (Invoke-RestMethod http://127.0.0.1:33600/status/api -TimeoutSec 5).version } catch { '-' })"

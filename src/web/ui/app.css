@@ -592,3 +592,8 @@ dialog.fs{width:min(680px,96vw)}dialog.fs[open]{display:flex;flex-direction:colu
 .fs .ft{align-items:center;flex-wrap:wrap}.fs .fs-e{flex:1;color:var(--bad);min-width:0}
 @media(max-width:640px){dialog.fs{width:100vw;max-width:100vw;height:100dvh;margin:0}dialog.fs[open]{max-height:100dvh}.fs .bd{padding:14px}.fs .fs-h{padding:14px 14px 12px}
  .fs .fs-r{flex-wrap:wrap}.fs .fs-m{flex:1 1 100%}.fs .fs-n{width:100%}.fs .ft{padding:12px 14px}.fs .ft button{flex:1 1 auto}.fs .fs-e:empty{display:none}.fs .fs-e{flex:1 1 100%}}
+/* 2.1.6: Rolle „Benutzer“ – vereinfachte Ansicht ohne Verwaltung (gesperrt wird im Server, hier nur ausgeblendet) */
+body.ruser .seg:has(#b-mode),body.ruser #b-bell,body.ruser #b-con,body.ruser #b-dbg,body.ruser #upd-chip,body.ruser #simple-setup,body.ruser #b-about,body.ruser #simple .meta a,body.ruser #q-card .del{display:none!important}
+body.ruser #svc-chip{pointer-events:none}
+body.ruser #svc-chip.warn,body.ruser #ver{pointer-events:none;text-decoration:none}
+body.ruser #svc-chip.warn{display:none}

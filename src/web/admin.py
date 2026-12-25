@@ -1,5 +1,7 @@
 ADMIN_AUDIT = {  # Pfad der Weboberfläche → Aktion im Audit-Log
-    "/ui/api/account": "USER_UPDATED",
+    "/ui/api/account": "USER_UPDATED", "/ui/api/users/add": "USER_CREATED", "/ui/api/users/save": "USER_UPDATED",
+    "/ui/api/users/password": "USER_UPDATED", "/ui/api/users/2fa_reset": "USER_UPDATED", "/ui/api/users/lock": "USER_UPDATED",
+    "/ui/api/users/delete": "USER_DELETED", "/ui/api/factory_reset": "CONFIG_RESET",
     "/ui/api/printers/add": "PRINTER_CREATED", "/ui/api/cups/add": "PRINTER_CREATED", "/ui/api/ports": "SETTINGS_CHANGED",
     "/ui/api/printers/address": "PRINTER_UPDATED", "/ui/api/mail/test": "SETTINGS_CHANGED", "/ui/api/ticket/settings": "SETTINGS_CHANGED", "/ui/api/printers/label": "PRINTER_UPDATED",
     "/ui/api/printers/delete": "PRINTER_DELETED", "/ui/api/cups/delete": "PRINTER_DELETED", "/ui/api/printers/rename": "PRINTER_UPDATED",
@@ -187,11 +189,14 @@ class WebHandler(BaseHandler):
                 return self.send_json({"ok": False, "error": "login required"}, 401)
             stale = "linprint_session=" in self.headers.get("Cookie", "")
             return self.redirect("/login", self.cookie("", 0) if stale else None)
+        if user_role(self.cfg, user) != "admin" and not user_may(self.cfg, "GET", path):   # 2.1.6: alles andere nur für Administratoren
+            return self.send_json({"ok": False, "error": "Dafür braucht es Administratorrechte", "forbidden": True}, 403)
         if path == "/":
             return self.send_body(200, WEB_UI.replace("{{brand}}", brand_html(self.cfg)).replace("{{theme}}", ui_theme(self.cfg)).encode("utf-8"), "text/html; charset=utf-8",
                                   {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"})
         if path == "/ui/api/state":
-            return self.send_json(self.state(user))
+            st = self.state(user)
+            return self.send_json(st if st["role"] == "admin" else user_state(st))
         if path == "/ui/api/info":
             return self.send_json(device_info(self.cfg))
         if path == "/ui/api/console/poll":
@@ -250,6 +255,8 @@ class WebHandler(BaseHandler):
                                            "health": f"http://{primary_ip()}:{self.cfg.get('network', 'api_port_http')}/health"
                                            if self.cfg.getbool("network", "http_enabled") else
                                            f"https://{primary_ip()}:{self.cfg.get('network', 'api_port_https')}/health"}})
+        if path == "/ui/api/users":
+            return self.send_json({"on": users_on(self.cfg), "users": users_list(self.cfg, user), "roles": ROLES})
         if path == "/ui/api/pcs":
             return self.send_json({"pcs": pcs_list(self.cfg), "capture": self.cfg.getbool("features", "pc_capture"),
                                    "stations": [s["name"] for s in load_stations(self.cfg)]})
@@ -258,7 +265,7 @@ class WebHandler(BaseHandler):
         if path == "/ui/api/maintenance":
             return self.send_json(maint_info(self.cfg))
         if path == "/ui/api/2fa":
-            return self.send_json(tfa_status(self.cfg))
+            return self.send_json(tfa_status(self.cfg, user))
         if path == "/ui/api/maintenance/check":
             return self.send_json(maint_check_updates(self.cfg))
         if path == "/ui/api/cups/install":
@@ -377,8 +384,16 @@ class WebHandler(BaseHandler):
             data = json.loads(self.read_body().decode("utf-8") or "{}")
         except json.JSONDecodeError:
             return self.send_json({"ok": False, "error": "invalid json"}, 400)
-        if (user != "-" and tfa_required(self.cfg) and not tfa_enabled(self.cfg)
-                and not path.startswith("/ui/api/2fa") and path not in ("/ui/api/debug/browser", "/ui/api/lang", "/ui/api/theme")):
+        if not isinstance(data, dict):
+            return self.send_json({"ok": False, "error": "invalid json"}, 400)
+        if user_role(self.cfg, user) != "admin" and not user_may(self.cfg, "POST", path, data):   # 2.1.6
+            log.warning("Abgelehnt: %s darf %s nicht (Rolle Benutzer)", user, path)
+            log_audit(self.cfg, user, "ADMIN", "FORBIDDEN", {"path": path, "ip": self.client_ip}, "ERROR")
+            return self.send_json({"ok": False, "error": "Dafür braucht es Administratorrechte", "forbidden": True}, 403)
+        if (user_get(self.cfg, user) or {}).get("must_change") and path not in ("/ui/api/account", "/ui/api/debug/browser"):
+            return self.send_json({"ok": False, "error": "Bitte zuerst ein eigenes Passwort setzen", "must_change": True}, 403)
+        if (user != "-" and tfa_required(self.cfg) and not tfa_enabled(self.cfg, user)
+                and not path.startswith("/ui/api/2fa") and path not in ("/ui/api/debug/browser", "/ui/api/lang", "/ui/api/theme", "/ui/api/account")):
             # 2.0.8: 2FA ist Pflicht – erst einrichten, dann bedienen
             return self.send_json({"ok": False, "error": "Zwei-Faktor-Anmeldung ist Pflicht – bitte zuerst einrichten", "tfa_setup": True}, 403)
         action = ADMIN_AUDIT.get(path)
@@ -412,11 +427,9 @@ class WebHandler(BaseHandler):
         if fields.get("tfa"):
             return self.handle_login_code(fields)
         user, pw = fields.get("user", "").strip(), fields.get("password", "")
-        good_user = self.cfg.get("security", "web_user", "")
-        stored = self.cfg.get("security", "web_password_hash", "")
-        if good_user and stored and hmac.compare_digest(user, good_user) and check_password(pw, stored):
+        if user_login(self.cfg, user, pw):
             GUARD.success(self.client_ip)
-            if tfa_enabled(self.cfg) and not tfa_trusted(self.cfg, user, self.cookie_value("linprint_trust")):
+            if tfa_enabled(self.cfg, user) and not tfa_trusted(self.cfg, user, self.cookie_value("linprint_trust")):
                 tok = secrets.token_urlsafe(24)
                 now = time.time()
                 for k in [k for k, v in TFA_PENDING.items() if v[1] < now]:
@@ -448,7 +461,7 @@ class WebHandler(BaseHandler):
         wait = TFA_GUARD.blocked(user) or TFA_GUARD.blocked(self.client_ip)
         if wait:
             return self.login_page(f"Zu viele Fehlversuche – bitte {wait} Sekunden warten.", 429, tfa_token=tok)
-        how = tfa_verify(self.cfg, fields.get("code", ""))
+        how = tfa_verify(self.cfg, fields.get("code", ""), user) if user_get(self.cfg, user) else None
         if not how:
             TFA_GUARD.failed(user)
             TFA_GUARD.failed(self.client_ip)
@@ -469,6 +482,7 @@ class WebHandler(BaseHandler):
     def login_done(self, user, extra_cookies=(), how=""):
         log.info("Login: %s von %s%s", user, self.client_ip, f" ({how})" if how else "")
         self.audit_auth("LOGIN", user, {"2fa": how} if how else None)
+        user_seen(self.cfg, user)
         hours = int(self.cfg.get("security", "session_hours", "12"))
         return self.redirect("/", [self.cookie(make_session(self.cfg, user), hours * 3600), *extra_cookies])
 
@@ -510,7 +524,8 @@ class WebHandler(BaseHandler):
         page = (STATUS_HTML.replace("{{lang}}", lang).replace("{{brand}}", brand_html(self.cfg))
                 .replace("{{theme}}", ui_theme(self.cfg)).replace("{{login}}", login_btn)
                 .replace("{{support}}", support_html(self.cfg, t))
-                .replace("{{notice}}", notice_html(self.cfg, edit=bool(not self.status_only and self.current_user(touch=False)), t=t))
+                .replace("{{notice}}", notice_html(self.cfg, edit=bool(not self.status_only and self.current_user(touch=False)
+                                                                    and user_role(self.cfg, self.current_user(touch=False)) == "admin"), t=t))
                 .replace("{{footer}}", html.escape(f"LinPrint {VERSION}"   # 2.0.8 (Punkt 81): ohne Gerätenamen, mit ©
                                                    + (f" · {copyright_line()}" if self.cfg.getbool("status", "show_author") else ""))
                          + (f' · <a href="/handbuch" style="color:inherit">{html.escape(t("Anleitung (PDF)"))}</a>' if handbook_path(self.cfg) else ""))
@@ -572,7 +587,8 @@ class WebHandler(BaseHandler):
         jobs = history_jobs(self.cfg, 30)
         en, ac = service_state()
         return {"version": VERSION, "author": AUTHOR, "hostname": socket.gethostname(), "rootdir": self.cfg.root,
-                "user": user, "login": self.login_enabled(), "pi": is_raspberry_pi(),
+                "user": user, "login": self.login_enabled(), "role": user_role(self.cfg, user), "users_on": users_on(self.cfg),
+                "must_change": bool((user_get(self.cfg, user) or {}).get("must_change")), "main_account": bool((user_get(self.cfg, user) or {"main": True}).get("main")), "display_name": (user_get(self.cfg, user) or {}).get("name", ""), "pi": is_raspberry_pi(),
                 "cups": cups_available(), "lpadmin": bool(shutil.which("lpadmin")),
                 "cups_enabled": self.cfg.getbool("cups", "enabled"), "cups_packages": CUPS_PACKAGES,
                 "ticket_to": ticket_to(self.cfg), "smtp": bool(self.cfg.get("alerts", "smtp_host")),
@@ -627,7 +643,7 @@ class WebHandler(BaseHandler):
                 "single": single_printer_info(self.cfg, raw[0]) if len(raw) == 1 else None,
                 "features": features_state(self.cfg), "notices": NOTICES.current(self.cfg, printers),
                 "whats_new": WHATS_NEW.get(VERSION, []), "sizes": update_sizes(),
-                "web_console": web_console_on(self.cfg), "theme_default": ui_theme(self.cfg), "tfa": tfa_status(self.cfg),
+                "web_console": web_console_on(self.cfg), "theme_default": ui_theme(self.cfg), "tfa": tfa_status(self.cfg, user),
                 "copyright": copyright_line(),
                 "console_mode": self.cfg.get("general", "console_mode", "floating"),
                 "debug": self.cfg.getbool("features", "debug_mode"),
@@ -650,12 +666,23 @@ class WebHandler(BaseHandler):
             set_capture(self.cfg, minutes)
             return self.send_json({"ok": True})
         if path == "/ui/api/account":
-            if not check_password(str(data.get("current", "")), self.cfg.get("security", "web_password_hash", "")):
+            me = user_get(self.cfg, user) or user_get(self.cfg, self.cfg.get("security", "web_user")) or {}
+            wait = CON_GUARD.blocked(self.client_ip)
+            if wait:
+                raise ValueError(f"Zu viele Fehlversuche – bitte {wait} Sekunden warten.")
+            if not check_password(str(data.get("current", "")), me.get("hash", "")):
+                CON_GUARD.failed(self.client_ip)
                 raise ValueError("Aktuelles Passwort ist falsch")
-            new_user = str(data.get("user") or self.cfg.get("security", "web_user"))
+            new_user = str(data.get("user") or me["user"]) if me.get("main") else me["user"]   # nur das Hauptkonto lässt sich umbenennen
             new_pw = str(data.get("password", ""))
             if new_pw != str(data.get("password2", "")):
                 raise ValueError("Die neuen Passwörter stimmen nicht überein")
+            if not me.get("main"):
+                user_set_password(self.cfg, new_user, new_pw)
+                hours = int(self.cfg.get("security", "session_hours", "12"))
+                return self.send_json({"ok": True}, extra={"Set-Cookie": self.cookie(make_session(self.cfg, new_user), hours * 3600)})
+            if new_user.lower() in {u["user"].lower() for u in users_load(self.cfg)}:
+                raise ValueError(f"Benutzer „{new_user}“ gibt es bereits")
             set_account(self.cfg, new_user, new_pw)
             log.info("Admin-Konto geändert (%s) über die Weboberfläche", new_user)
             access_file_cleanup(self.cfg)
@@ -734,33 +761,33 @@ class WebHandler(BaseHandler):
         elif path == "/ui/api/cups/remove":
             result.update(cups_remove_start(self.cfg))
         elif path == "/ui/api/2fa/setup":
-            if tfa_enabled(self.cfg):
+            if tfa_enabled(self.cfg, user):
                 raise PrintError("2FA ist bereits eingerichtet – zuerst ausschalten oder neue Notfallcodes erzeugen")
-            result.update(tfa_setup_start(self.cfg))
+            result.update(tfa_setup_start(self.cfg, user))
         elif path == "/ui/api/2fa/enable":
-            result["codes"] = tfa_setup_finish(self.cfg, data.get("code", ""), user)
+            result["codes"] = tfa_setup_finish(self.cfg, data.get("code", ""), user, user)
         elif path in ("/ui/api/2fa/codes", "/ui/api/2fa/disable"):
             wait = TFA_GUARD.blocked(user)
             if wait:
                 raise PrintError(f"Zu viele Fehlversuche – bitte {wait} Sekunden warten.")
             if path == "/ui/api/2fa/disable" and tfa_required(self.cfg):
                 raise PrintError("2FA ist Pflicht (Sicherheit) und kann nicht ausgeschaltet werden")
-            if not tfa_verify(self.cfg, data.get("code", "")):
+            if not tfa_verify(self.cfg, data.get("code", ""), user):
                 TFA_GUARD.failed(user)
                 log_audit(self.cfg, user, "ADMIN", "SETTINGS_CHANGED", {"2fa": "Code falsch", "ip": self.client_ip}, "ERROR")
                 raise PrintError("Code falsch oder bereits verwendet")
             TFA_GUARD.success(user)
             if path == "/ui/api/2fa/codes":
-                result["codes"] = tfa_new_recovery(self.cfg, user)
+                result["codes"] = tfa_new_recovery(self.cfg, user, user)
             else:
-                tfa_reset(self.cfg, user, "ausgeschaltet")
+                tfa_reset(self.cfg, user, "ausgeschaltet", user)
         elif path == "/ui/api/2fa/forget":
-            tfa_forget_devices(self.cfg, user)
+            tfa_forget_devices(self.cfg, user, user)
         elif path == "/ui/api/2fa/settings":
             ch = {}
             if "required" in data:
                 v = bool(data["required"])
-                if v and not tfa_enabled(self.cfg):
+                if v and not tfa_enabled(self.cfg, user):
                     raise PrintError("Zuerst 2FA für das eigene Konto einrichten – sonst sperren Sie sich aus")
                 self.cfg.set("security", "2fa_required", "true" if v else "false")
                 ch["required"] = v
@@ -771,7 +798,7 @@ class WebHandler(BaseHandler):
                 ch["trust_days"] = int(data["trust_days"])
             self.cfg.save()
             log_audit(self.cfg, user, "ADMIN", "SETTINGS_CHANGED", {"2fa": ch})
-            result["tfa"] = tfa_status(self.cfg)
+            result["tfa"] = tfa_status(self.cfg, user)
         elif path == "/ui/api/maintenance":
             result["maintenance"] = maint_set(self.cfg, data, user)
         elif path == "/ui/api/maintenance/run":
@@ -784,6 +811,43 @@ class WebHandler(BaseHandler):
                 raise PrintError("Bestätigung fehlt – „reset“ eintippen")
             result.update(config_reset(self.cfg, [str(p) for p in (data.get("parts") or [])], user))
             result["restart"] = do_restart(self.cfg, "service", user, "reset")
+        elif path.startswith("/ui/api/users/"):   # 2.1.6 (Punkt 36), nur Administratoren
+            if not users_on(self.cfg):
+                raise PrintError("„Mehrere Benutzer“ ist ausgeschaltet (Funktionen)")
+            act, name = path.rsplit("/", 1)[1], str(data.get("user", "")).strip()
+            if act != "add" and name == user:
+                raise PrintError("Das eigene Konto lässt sich hier nicht ändern – dafür „Konto & Passwort“ verwenden")
+            if act == "add":
+                given = str(data.get("password") or "")
+                result.update(user=name, password=user_add(self.cfg, name, data.get("name"), data.get("role") or "user", given), given=bool(given))
+            elif act == "save":
+                user_update(self.cfg, name, data.get("name"), data.get("role"))
+            elif act == "password":
+                result.update(user=name, password=user_reset_password(self.cfg, name))
+            elif act == "2fa_reset":
+                _user_edit(self.cfg, name, lambda u: None)
+                tfa_reset(self.cfg, user, "zurückgesetzt", name)
+            elif act == "lock":
+                user_lock(self.cfg, name, data.get("on"))
+            elif act == "delete":
+                user_delete(self.cfg, name)
+            else:
+                return self.send_json({"ok": False, "error": "not found"}, 404)
+            log.warning("Benutzer %s: %s (%s)", name, act, user)
+        elif path == "/ui/api/factory_reset":   # 2.1.6 (Punkt 38)
+            wait = CON_GUARD.blocked(self.client_ip)
+            if wait:
+                raise PrintError(f"Zu viele Fehlversuche – bitte {wait} Sekunden warten.")
+            if self.login_enabled():
+                if not check_password(str(data.get("password") or ""), (user_get(self.cfg, user) or {}).get("hash", "")):
+                    CON_GUARD.failed(self.client_ip)
+                    raise PrintError("Passwort falsch")
+                if tfa_enabled(self.cfg, user) and not tfa_verify(self.cfg, data.get("code", ""), user):
+                    CON_GUARD.failed(self.client_ip)
+                    raise PrintError("Code falsch oder bereits verwendet")
+                CON_GUARD.success(self.client_ip)
+            result.update(factory_reset(self.cfg, user, bool(data.get("certs"))))
+            result["restart"] = do_restart(self.cfg, "service", user, "Werkseinstellung")
         elif path == "/ui/api/pcs":
             a = str(data.get("action", ""))
             p = pc_action(self.cfg, a, str(data.get("id", "")), str(data.get("value", "") or ""))
@@ -999,6 +1063,9 @@ class WebHandler(BaseHandler):
         elif path == "/ui/api/praxis":
             return self.send_json({"ok": True, "praxis": save_praxis(self.cfg, data)})
         elif path == "/ui/api/features":
+            mu = (data.get("changes") or {}).get("multi_user")
+            if mu is not None and not mu and not (user_get(self.cfg, user) or {"main": True}).get("main"):
+                raise ValueError("Ausschalten kann das nur das Hauptkonto – sonst sperren Sie sich selbst aus")
             result["applied"] = apply_features(self.cfg, data.get("changes") or {}, user)
             result["features"] = features_state(self.cfg)
         elif path == "/ui/api/statuspage":
@@ -1020,14 +1087,14 @@ class WebHandler(BaseHandler):
             if wait:   # 2.0.4: Sperre nach 5 Fehlversuchen wie beim Login (5 Minuten, pro IP)
                 return self.send_json({"ok": False, "error": f"Zu viele Fehlversuche – bitte {wait} Sekunden warten."}, 429)
             if self.login_enabled() and not check_password(str(data.get("password") or ""),
-                                                           self.cfg.get("security", "web_password_hash")):
+                                                           (user_get(self.cfg, user) or {}).get("hash", "")):
                 CON_GUARD.failed(self.client_ip)
                 log_audit(self.cfg, user, "ADMIN", "CONSOLE_AUTH_FAILED", {"ip": self.client_ip}, "ERROR")
                 return self.send_json({"ok": False, "error": "Passwort falsch"}, 403)
-            if self.login_enabled() and tfa_enabled(self.cfg):   # 2.0.8: Web-Konsole auch mit Code
+            if self.login_enabled() and tfa_enabled(self.cfg, user):   # 2.0.8: Web-Konsole auch mit Code
                 if not data.get("code"):
                     return self.send_json({"ok": False, "error": "Code aus der Authenticator-App fehlt", "need_code": True}, 403)
-                if not tfa_verify(self.cfg, data.get("code")):
+                if not tfa_verify(self.cfg, data.get("code"), user):
                     CON_GUARD.failed(self.client_ip)
                     log_audit(self.cfg, user, "ADMIN", "CONSOLE_AUTH_FAILED", {"ip": self.client_ip, "reason": "2FA-Code falsch"}, "ERROR")
                     return self.send_json({"ok": False, "error": "Code falsch oder bereits verwendet", "need_code": True}, 403)

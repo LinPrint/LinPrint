@@ -2,7 +2,7 @@
 # Sicherung und Wiederherstellung
 # --------------------------------------------------------------------------
 
-BACKUP_FILES = ["linprint.ini", "stats.json", "audit.db", "config/printer.conf", "config/stations.json", "config/praxis.json",
+BACKUP_FILES = ["linprint.ini", "config/benutzer.json", "stats.json", "audit.db", "config/printer.conf", "config/stations.json", "config/praxis.json",
                 "config/https/server.crt", "config/https/server.key", "config/logo"]
 
 
@@ -66,7 +66,7 @@ def restore_backup(cfg, data, password=""):
             tmp = path + ".restore"
             with open(tmp, "wb") as f:
                 f.write(content)
-            os.chmod(tmp, 0o600 if name.endswith(".key") else 0o640)
+            os.chmod(tmp, 0o600 if name.endswith((".key", "benutzer.json")) else 0o640)
             os.replace(tmp, path)
             own(path)
             restored.append(name)

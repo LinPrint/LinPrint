@@ -5,6 +5,11 @@
 # Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
 WHATS_NEW = {
 #@plattform? neu.py
+    "2.1.6": [
+        "Mehrere Benutzer: weitere Konten mit den Rollen Administrator und Benutzer – einschalten unter Funktionen, verwalten unter Sicherheit → Benutzerkonten",
+        "Werkseinstellung unter Sicherung: LinPrint zurücksetzen, vorher automatische Sicherung",
+        "Übersetzungen Englisch, Französisch und Italienisch geprüft und ergänzt",
+    ],
     "2.1.5": [
         "Drucker suchen in eigenem Fenster: Treffer erscheinen sofort, mehrere markieren und auf einmal hinzufügen",
         "Nach dem Ändern des Passworts werden die ersten Zugangsdaten gelöscht",
@@ -129,6 +134,8 @@ FEATURES = [
     # 2.0.7 (Punkt 55): Statusseite-Schalter stehen unter „Statusseite“, die Web-Konsole unter „Sicherheit“
     ("status_page", "general", "status_page", "Statusseite", "Statusseite ohne Login", "Startseite mit Ampel – nur Druckername und Zustand", "bool"),
     ("status_actions", "general", "status_actions", "Statusseite", "Aktionen auf der Statusseite", "Testetikett und „Fortsetzen“ ohne Anmeldung", "bool"),
+    ("multi_user", "features", "multi_user", "Sicherheit", "Mehrere Benutzer",
+     "Weitere Konten mit Rollen (Administrator, Benutzer) unter Sicherheit → Benutzerkonten. Aus = nur das Hauptkonto kann sich anmelden", "bool"),
     ("web_console", "security", "web_console", "Sicherheit", "Web-Konsole", "„>_“ oben rechts – nur LinPrint-Befehle, Passwort beim Öffnen", "bool"),
     ("reprint", "jobs", "reprint_minutes", "Drucken", "„Nochmals drucken“", "Letzte Aufträge 10 Min. im Arbeitsspeicher", "minutes"),
     ("portal_image", "printers", "portal_image", "Drucken", "Etiketten vom Befundportal als Bild drucken",

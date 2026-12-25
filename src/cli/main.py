@@ -48,6 +48,10 @@ Dokumentation: README.md  ·  LinPrint by Adrian Meier
 """
 
 CMD_HELP = {
+    "user": ("Konten der Weboberfläche: weitere Benutzer mit Rollen (erst nach „linprint feature multi_user on“) und Zwei-Faktor-Anmeldung.",
+             "  linprint user list\n  sudo linprint user add anna --role user --label \"Anna Muster\"\n"
+             "  sudo linprint user role anna --role admin\n  sudo linprint user password anna      (neues Einmal-Passwort)\n"
+             "  sudo linprint user lock anna · unlock anna · delete anna\n  sudo linprint user 2fa reset anna"),
     "reset": ("Setzt ausgewählte Teile der Konfiguration auf den Zustand einer Neuinstallation zurück – nur im "
               "Debugging-Modus, zum Testen. IP-Adresse/Netzwerk, Ports und das Admin-Konto mit Passwort bleiben immer. "
               "Vorher wird automatisch eine Sicherung unter backups/ angelegt.",
@@ -217,10 +221,12 @@ def build_parser():
     p.add_argument("--json", action="store_true", help="als JSON (z.B. für Überwachung)")
     p.add_argument("--check", action="store_true", help="eine Zeile + Exit-Code 0 OK / 1 Störung / 2 Dienst aus (NinjaOne)")
     p.add_argument("--motd", action="store_true", help=argparse.SUPPRESS)
-    p = add("user", "Admin-Konto: Zwei-Faktor-Anmeldung (2FA) anzeigen, einrichten, Notfallcodes, zurücksetzen")
-    p.add_argument("what", nargs="?", default="2fa", choices=["2fa"])
-    p.add_argument("action", nargs="?", default="status", choices=["status", "setup", "codes", "reset"])
-    p.add_argument("name", nargs="?", help="Benutzername (Standard: das Admin-Konto)")
+    p = add("user", "Konten: Zwei-Faktor-Anmeldung (2FA) anzeigen, einrichten, Notfallcodes, zurücksetzen")
+    p.add_argument("what", nargs="?", default="2fa", choices=["2fa", "list", "add", "role", "password", "lock", "unlock", "delete"])
+    p.add_argument("action", nargs="?", default="status", help="bei 2fa: status, setup, codes, reset – sonst der Benutzername")
+    p.add_argument("--role", choices=["admin", "user"], help="Rolle bei add/role")
+    p.add_argument("--label", default=None, help="Anzeigename bei add/role")
+    p.add_argument("name", nargs="?", help="Benutzername (Standard: das Hauptkonto)")
     p.add_argument("-y", "--yes", action="store_true", help="bei reset: ohne Rückfrage")
     p = add("maintenance", "Wartung: Systemupdate und Neustart nach Plan (Standard aus; Vorschlag Sonntag 02:00)")
     p.add_argument("action", nargs="?", default="show", choices=["show", "set", "run", "check", "log"])
@@ -325,7 +331,8 @@ def build_parser():
     p = add("sdcard", "SD-Karte schonen (Logs im Arbeitsspeicher)")
     p.add_argument("action", nargs="?", default="status", choices=["status", "on", "off"])
     p.add_argument("--force", action="store_true", help="auch auf SSD einschalten")
-    p = add("reset", "Konfiguration zurücksetzen (nur im Debugging-Modus)")
+    p = add("reset", "Zurücksetzen: Werkseinstellung (--factory) oder einzelne Teile (--config, nur im Debugging-Modus)")
+    p.add_argument("--factory", action="store_true", help="Werkseinstellung (auch ohne Debugging-Modus): alles ausser Netzwerk, Ports und Hauptkonto")
     p.add_argument("--config", action="store_true", help="Konfiguration zurücksetzen (Pflicht, Schutz vor Vertippen)")
     for k, v in RESET_PARTS.items():
         p.add_argument("--" + k, action="store_true", help=v)

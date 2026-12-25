@@ -49,6 +49,10 @@ def security_checks(cfg):
     add("2fa", "ok" if t_on else "warn", "Zwei-Faktor-Anmeldung (2FA)",
         ("aktiv" + (" · Pflicht" if tfa_required(cfg) else "")) if t_on else "Admin-Konto ohne 2FA – einrichten unter Konto → Zwei-Faktor-Anmeldung",
         "" if t_on else "tfa")
+    if users_on(cfg):   # 2.1.6
+        no = [u["user"] for u in users_list(cfg) if u["role"] == "admin" and not u["main"] and not u["locked"] and not u["tfa"]]
+        if no:
+            add("users_2fa", "warn", "Weitere Administratoren ohne 2FA", ", ".join(no))
     https_only = cfg.getbool("network", "https_enabled") and not cfg.getbool("network", "http_enabled")
     add("https", "ok" if https_only else "warn", "Nur HTTPS", "" if https_only else "HTTP-Ports sind offen", "security:https_only")
     allow = cfg.get("security", "api_allow")

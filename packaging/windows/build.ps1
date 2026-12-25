@@ -65,6 +65,11 @@ $opt = "/nologo", "/optimize+", "/platform:x64", "/codepage:65001", "/win32icon:
 & $csc $opt /target:exe "/out:$stage\bin\linprint-pdfprint.exe" /r:System.Drawing.dll "$src\pdfprint.cs" "$src\pdfium.cs" "$tmp\info.cs"; Check "pdfprint.cs"
 & $csc $opt /target:winexe "/out:$stage\LinPrintTray.exe" /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll "$src\tray.cs" "$tmp\info.cs"; Check "tray.cs"
 
+# 6b. Port-Prüfung für den Installer (C, ohne weitere Laufzeit)
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /O1 /MT /W3 /utf-8 /LD $src\ports.c /Fo$tmp\ports.obj /Fe$tmp\ports.dll /link /EXPORT:PortsPruefen /EXPORT:PortsStill msi.lib ws2_32.lib"; Check "ports.c"
+$portsAbs = (Resolve-Path "$tmp\ports.dll").Path
+
 # 7. Installer
 $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
 if (-not (Get-Command wix -ErrorAction Ignore)) { dotnet tool install --global wix --version $WIX; Check "WiX" }
@@ -72,9 +77,9 @@ wix extension add -g "WixToolset.UI.wixext/$WIX"; Check "WiX UI"
 wix extension add -g "WixToolset.Util.wixext/$WIX"; Check "WiX Util"
 $stageAbs = (Resolve-Path $stage).Path; $out = Join-Path (Resolve-Path dist).Path "LinPrint-$v-x64.msi"
 Push-Location $src
-wix build linprint.wxs -arch x64 -culture de-DE -loc linprint.wxl -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "Version=$v" -d "Stage=$stageAbs" -pdbtype none -o $out
+wix build linprint.wxs -arch x64 -culture de-DE -loc linprint.wxl -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "Version=$v" -d "Stage=$stageAbs" -d "Ports=$portsAbs" -pdbtype none -o $out
 $rc = $LASTEXITCODE
-if ($rc -eq 0) { wix build linprint.wxs -arch x64 -culture de-DE -loc linprint.wxl -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "Version=9.9.9" -d "Stage=$stageAbs" -pdbtype none -o (Join-Path $stageAbs "..\test-neuer.msi"); $rc = $LASTEXITCODE }
+if ($rc -eq 0) { wix build linprint.wxs -arch x64 -culture de-DE -loc linprint.wxl -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "Version=9.9.9" -d "Stage=$stageAbs" -d "Ports=$portsAbs" -pdbtype none -o (Join-Path $stageAbs "..\test-neuer.msi"); $rc = $LASTEXITCODE }
 Pop-Location; if ($rc -ne 0) { throw "WiX fehlgeschlagen" }
 
 # 8. Dateien für das Release

@@ -24,6 +24,7 @@ static class Program
     {
         Application.EnableVisualStyles();
         if (args.Length > 0 && args[0] == "--zugang") return Tray.ShowAccess();
+        if (args.Length > 0 && args[0] == "--web") return Tray.OpenWeb();
         bool first;
         using (new Mutex(true, "LinPrintTray", out first))
         {
@@ -237,6 +238,21 @@ class Tray : ApplicationContext
         }
         Application.Run(new AccessForm(adr, user, pw));
         return 0;
+    }
+
+    // Startmenü und Setup: Weboberfläche mit dem eingestellten Port öffnen; kurz nach der Installation auf den Dienst warten
+    public static int OpenWeb()
+    {
+        for (int i = 0; i < 60; i++)
+        {
+            Uri u;
+            if (Uri.TryCreate(Reg("WebUrl"), UriKind.Absolute, out u))
+                try { using (var c = new System.Net.Sockets.TcpClient()) { c.Connect(u.Host, u.Port); } Open(u.ToString()); return 0; }
+                catch (System.Net.Sockets.SocketException) { }
+            Thread.Sleep(1000);
+        }
+        MessageBox.Show("Die Weboberfläche ist nicht erreichbar. Läuft der Dienst „LinPrint Druckdienst“, und ist die Weboberfläche eingeschaltet?", "LinPrint", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return 1;
     }
 
     public static string WebUrl { get { return Reg("WebUrl"); } }
