@@ -1,4 +1,4 @@
-// Prüft im Installer, ob die vier Ports gültig und frei sind (2.1.6). Gebaut von build.ps1 mit dem C-Compiler auf GitHub.
+// Hilfen für den Installer (2.1.6): Ports prüfen, Tray-Symbol rechtzeitig beenden. Gebaut von build.ps1 mit dem C-Compiler auf GitHub.
 #define WIN32_LEAN_AND_MEAN
 #define UNICODE
 #define _UNICODE
@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <msi.h>
 #include <msiquery.h>
+#include <tlhelp32.h>
 #include <stdlib.h>
 #include <wchar.h>
 
@@ -66,5 +67,31 @@ UINT __stdcall PortsStill(MSIHANDLE h)
     int e, rc = pruefen(h, &e);
     if (rc == 1 || (rc == 2 && e)) { melden(h, INSTALLMESSAGE_ERROR); return ERROR_INSTALL_FAILURE; }
     if (rc) melden(h, INSTALLMESSAGE_INFO);
+    return ERROR_SUCCESS;
+}
+
+// Tray-Symbol und Zugangsdaten-Fenster schliessen, bevor Windows Installer nach benutzten Dateien sucht
+static BOOL CALLBACK zu(HWND w, LPARAM pid)
+{
+    DWORD p = 0; GetWindowThreadProcessId(w, &p);
+    if (p == (DWORD)pid) PostMessageW(w, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+
+UINT __stdcall TrayBeenden(MSIHANDLE h)
+{
+    PROCESSENTRY32W e; HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); (void)h;
+    if (s == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+    e.dwSize = sizeof e;
+    if (Process32FirstW(s, &e)) do {
+        HANDLE p;
+        if (_wcsicmp(e.szExeFile, L"LinPrintTray.exe")) continue;
+        EnumWindows(zu, (LPARAM)e.th32ProcessID);
+        p = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, e.th32ProcessID);
+        if (!p) { Sleep(1500); continue; }   // mit Administratorrechten geöffnet: schliesst sich über WM_CLOSE
+        if (WaitForSingleObject(p, 1500) != WAIT_OBJECT_0) { TerminateProcess(p, 0); WaitForSingleObject(p, 5000); }
+        CloseHandle(p);
+    } while (Process32NextW(s, &e));
+    CloseHandle(s);
     return ERROR_SUCCESS;
 }

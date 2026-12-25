@@ -67,7 +67,7 @@ $opt = "/nologo", "/optimize+", "/platform:x64", "/codepage:65001", "/win32icon:
 
 # 6b. Port-Prüfung für den Installer (C, ohne weitere Laufzeit)
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /O1 /MT /W3 /utf-8 /LD $src\ports.c /Fo$tmp\ports.obj /Fe$tmp\ports.dll /link /EXPORT:PortsPruefen /EXPORT:PortsStill msi.lib ws2_32.lib"; Check "ports.c"
+cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /O1 /MT /W3 /utf-8 /LD $src\ports.c /Fo$tmp\ports.obj /Fe$tmp\ports.dll /link /EXPORT:PortsPruefen /EXPORT:PortsStill /EXPORT:TrayBeenden msi.lib ws2_32.lib user32.lib"; Check "ports.c"
 $portsAbs = (Resolve-Path "$tmp\ports.dll").Path
 
 # 7. Installer

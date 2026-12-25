@@ -89,7 +89,9 @@
     <CustomAction Id="ZugangAuf" FileRef="TrayExe" ExeCommand="--zugang" Return="asyncNoWait" Impersonate="yes" />
     <CustomAction Id="PortsPruefen" BinaryRef="PortsDll" DllEntry="PortsPruefen" Return="check" />
     <CustomAction Id="PortsStill" BinaryRef="PortsDll" DllEntry="PortsStill" Return="check" />
+    <CustomAction Id="TrayBeenden" BinaryRef="PortsDll" DllEntry="TrayBeenden" Return="ignore" />
     <InstallExecuteSequence>
+      <Custom Action="TrayBeenden" Before="InstallValidate" />
       <Custom Action="PortsStill" Before="InstallInitialize" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &lt; 5" />
       <Custom Action="FirewallWeg" After="DeleteServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="TrayAuf" After="InstallFinalize" Condition="UILevel &gt; 3 AND &amp;Tray=3" />

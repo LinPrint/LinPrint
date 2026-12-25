@@ -261,10 +261,12 @@ class Tray : ApplicationContext
 // Zugangsdaten zum Kopieren (ab 2.1.5)
 class AccessForm : Form
 {
+    [DllImport("user32.dll")] static extern bool ChangeWindowMessageFilterEx(IntPtr h, uint msg, uint action, IntPtr p);
     readonly Label hint = new Label();
 
     public AccessForm(string adr, string user, string pw)
     {
+        HandleCreated += (s, e) => ChangeWindowMessageFilterEx(Handle, 0x0010, 1, IntPtr.Zero);   // WM_CLOSE: das Setup darf dieses Fenster schliessen
         Text = "LinPrint – Zugangsdaten"; Font = SystemFonts.MessageBoxFont; AutoScaleMode = AutoScaleMode.Font;
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink; BackColor = Color.White; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);

@@ -70,10 +70,11 @@ $fertig = $false; $frage = ""
 for ($i = 0; $i -lt 120 -and -not $fertig -and -not $frage; $i++) {
   Start-Sleep -Milliseconds 700; $alle = [F]::Msi()
   foreach ($h in $alle) { $t = [W]::Texte($h); if ($t -match "Fertig stellen|&Fertig") { $fertig = $true }
-    if ($t -match "nicht alle|verwendet|geschlossen werden|Wiederholen|Ignorieren") { $frage = $t; Foto "14-rueckfrage" $h } }
+    if ($t -match "nicht alle|verwendet|geschlossen werden|Wiederholen|Ignorieren") { $frage = $t; Foto "14-rueckfrage" $h
+        Get-Process | Where-Object { $_.Path -like "C:\Program Files\LinPrint\*" } | ForEach-Object { Write-Host "BILD hält Dateien: $($_.Name) $($_.Id) [$($_.MainWindowTitle)]" } } }
 }
 Foto "15-neu-fertig" (Fenster)
 if ($fertig -and -not $frage) { Write-Host "BILD Aktualisieren ohne Rückfrage: ok" } else { Write-Host "::error::Aktualisieren mit Rückfrage oder nicht fertig: $frage" ; foreach ($h in [F]::Msi()) { Write-Host "BILD offen: $([W]::Texte($h))" } }
-Select-String -Path $log -Pattern "Info 1603|RESTART MANAGER|MsiRMFilesInUse|FilesInUse|MsiSystemRebootPending|ReplacedInUseFiles|3010|return value 3" | Select-Object -First 30 | ForEach-Object { Write-Host "BILD LOG $($_.Line)" }
+Select-String -Path $log -Pattern "TrayBeenden|held in use|wird verwendet|wird von .* verwendet|Inst(all)?Validate|Info 1603|RESTART MANAGER|MsiRMFilesInUse|FilesInUse|MsiSystemRebootPending|ReplacedInUseFiles|3010|return value 3" | Select-Object -First 30 | ForEach-Object { Write-Host "BILD LOG $($_.Line)" }
 Taste "%f"; Start-Sleep 12
 Write-Host "BILD danach: Dienst $((Get-Service LinPrint).Status), Tray $([bool](Get-Process LinPrintTray -ErrorAction Ignore)), Version $(try { (Invoke-RestMethod http://127.0.0.1:33600/status/api -TimeoutSec 5).version } catch { '-' })"
