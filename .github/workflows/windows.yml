@@ -32,6 +32,13 @@ jobs:
       - name: Installer bauen
         shell: pwsh
         run: ./packaging/windows/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pruefen
+          retention-days: 3
+          path: |
+            dist/LinPrint-*-x64.msi
+            dist/test-neuer.msi
       - name: Installieren und prüfen
         shell: pwsh
         run: ./packaging/windows/test.ps1
@@ -59,3 +66,21 @@ jobs:
         with:
           name: protokolle
           path: dist/*.log
+  # 2.1.5: dieselbe .msi auch auf Windows Server 2022 prüfen (windows-latest ist Server 2025)
+  server2022:
+    needs: msi
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: pruefen
+          path: dist
+      - name: Installieren und prüfen
+        shell: pwsh
+        run: ./packaging/windows/test.ps1
