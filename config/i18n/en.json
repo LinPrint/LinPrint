@@ -1765,6 +1765,8 @@
   "Suche fehlgeschlagen": "Search failed",
   "Suche läuft …": "Searching …",
   "bereits eingerichtet": "already set up",
+  "Wird geprüft …": "Checking …",
+  "nicht verbunden": "not connected",
   "Neue .msi empfohlen": "New .msi recommended",
   "LinPrint {0} läuft, die Hilfsprogramme stammen aber noch aus Version {1}. Die neue .msi einfach darüber installieren – Einstellungen bleiben erhalten.": "LinPrint {0} is running, but the helper programs are still from version {1}. Simply install the new .msi over it – settings are kept.",
   "Zum Download auf GitHub": "Download on GitHub",

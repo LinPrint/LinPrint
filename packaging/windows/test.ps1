@@ -71,6 +71,20 @@ Write-Host "--- doctor"; & $cli -q doctor 2>&1 | Out-Host
 Write-Host "--- net"; & $cli -q net 2>&1 | Out-Host
 Write-Host "--- info"; & $cli -q info 2>&1 | Out-Host
 
+# 2.1.5: Drucker aus Windows nur auf Wunsch, Zebra-Treiber bei den Etikettendruckern
+Add-PrinterDriver -Name "Generic / Text Only" -ErrorAction Continue
+foreach ($n in "HP Buero", "PDF24", "ZDesigner ZD411-203dpi ZPL") { Add-Printer -Name $n -DriverName "Generic / Text Only" -PortName "LPT1:" -ErrorAction Continue }
+Start-Sleep 6
+$liste = & $cli -q cups status 2>&1 | Out-String; Write-Host $liste
+Ok "Windows-Drucker nicht von selbst übernommen" ($liste -match "HP Buero\s+.*nicht ausgewählt" -and $liste -notmatch "PDF24" -and $liste -notmatch "ZDesigner")
+$such = & $cli -q discover --no-scan 2>&1 | Out-String; Write-Host $such
+Ok "Suche bietet sie an, PDF24 nicht" ($such -match "HP Buero" -and $such -match "\[Zebra\]\s+ZDesigner" -and $such -notmatch "PDF24")
+& $cli -q add-cups "HP Buero" | Out-Host
+$liste = & $cli -q cups status 2>&1 | Out-String
+Ok "Ausgewählter Drucker ist da" ($liste -match "Windows\): .*Ein" -and $liste -match "HP Buero\s+Bereit")
+& $cli -q remove-printer "HP Buero" | Out-Host
+Ok "Entfernen lässt ihn in Windows" ((Get-Printer "HP Buero" -ErrorAction Ignore) -and ((& $cli -q cups status | Out-String) -match "nicht ausgewählt"))
+
 # Neustart und Absturz
 function LpPid { (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.ExecutablePath -like "$home_*" -and $_.CommandLine -match "linprint-start" }).ProcessId }
 $p1 = LpPid; & $cli -q service restart | Out-Host

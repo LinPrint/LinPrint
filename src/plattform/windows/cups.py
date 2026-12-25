@@ -7,11 +7,24 @@ def cups_name(name):
 
 
 def cups_add(name, uri, model="everywhere", description="", location=""):
-    raise PrintError("Unter Windows den Büro-Drucker in den Windows-Einstellungen einrichten – LinPrint zeigt ihn dann an")
+    """Einen in Windows eingerichteten Drucker für LinPrint auswählen (nichts wird in Windows geändert)."""
+    if name not in {p["name"] for p in win_offer()}:
+        raise PrintError(f"„{name}“ gibt es in Windows nicht – zuerst in den Windows-Einstellungen für alle Benutzer einrichten")
+    win_choose(name)
+    cfg = SERVE_CFG[0]
+    if cfg and not cfg.getbool("cups", "enabled"):
+        cfg.set("cups", "enabled", "true")
+        cfg.save()
+    return name
 
 
 def cups_remove(name):
-    raise PrintError("Unter Windows den Drucker in den Windows-Einstellungen entfernen")
+    """Nur aus LinPrint entfernen, der Drucker bleibt in Windows."""
+    win_choose(name, False)
+    cfg = SERVE_CFG[0]
+    if cfg and cfg.get("printers", "document") == name:
+        cfg.set("printers", "document", "")
+        cfg.save()
 
 
 def cups_drivers(query=""):

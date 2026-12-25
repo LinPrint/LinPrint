@@ -346,7 +346,7 @@ def it():
                   + ". Die Datei ist noch nicht signiert (SmartScreen-Warnung)."],
                  ["Anmelden", "Startmenü → LinPrint Zugangsdaten anzeigen (Administratorrechte), dann http://localhost:33600"],
                  ["Zebra", "Am besten per Netzwerk. Per USB über den ZDesigner-Treiber geht nur Drucken – kein Status, kein Erkennen der Rolle."],
-                 ["Büro-Drucker", "In Windows für alle Benutzer einrichten; nur für einen Benutzer verbundene Drucker sieht der Dienst nicht."],
+                 ["Büro-Drucker", "In Windows für alle Benutzer einrichten, dann in LinPrint unter „Drucker suchen“ markieren; nur für einen Benutzer verbundene Drucker sieht der Dienst nicht."],
                  ["Update", "Weboberfläche → Update, Kanal „Test“. Dienst-Starter, Tray und Hilfsprogramme kommen nur mit der .msi: bei „Neue .msi empfohlen“ darüber installieren."],
                  ["Prüfen", "Eingabeaufforderung als Administrator: " + c("linprint doctor") + ", " + c("linprint service restart")
                   + ". Logs: " + c("C:\\ProgramData\\LinPrint\\logs")],

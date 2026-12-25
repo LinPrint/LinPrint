@@ -90,8 +90,51 @@ def _win_printers(max_age=5):
     return out
 
 
-# virtuelle Drucker, die nie ein Ziel für Praxis-Dokumente sind
-_WIN_VIRTUAL = re.compile(r"(Microsoft (Print to PDF|XPS)|OneNote|Fax|Send To|An OneNote)", re.I)
+# virtuelle Drucker, die nie ein Ziel für Praxis-Dokumente sind (ein Dienst kann kein „Speichern unter“ zeigen)
+_WIN_VIRTUAL = re.compile(r"(PDF|\bXPS\b|OneNote|\bFax\b|Send To|Snagit|ImagePrinter|Journal|Remote ?desktop|umgeleitet|redirected)", re.I)
+_WIN_VIRTUAL_PORT = re.compile(r"^(PORTPROMPT:|FILE:|NUL:?|SHRFAX:|PXCL|TS\d+|\\\\\.\\pipe\\)", re.I)
+_WIN_ZEBRA = re.compile(r"(ZDesigner|Zebra|ZPL)", re.I)
+
+
+def _win_is_virtual(p):
+    return not p["name"] or bool(_WIN_VIRTUAL.search(p["name"]) or _WIN_VIRTUAL_PORT.search(p["port"]))
+
+
+def _win_is_zebra(p):
+    return bool(_WIN_ZEBRA.search(p["driver"] + " " + p["name"]))
+
+
+# 2.1.5 (Punkt 34): LinPrint benutzt nur Windows-Drucker, die jemand ausgewählt hat – nie einfach alle, die in Windows
+# noch eingetragen sind (auch alte aus einem anderen Netz)
+def win_choice_path():
+    return os.path.join(SERVE_CFG[0].root if SERVE_CFG[0] else find_root(), "config", "windows-drucker.json")
+
+
+def win_chosen():
+    data = _jread(win_choice_path())
+    return [str(n) for n in data] if isinstance(data, list) else []
+
+
+def win_choose(name, on=True):
+    names = [n for n in win_chosen() if n != name] + ([name] if on else [])
+    os.makedirs(os.path.dirname(win_choice_path()), exist_ok=True)
+    _jwrite(win_choice_path(), names)
+    _WIN_PRINTERS["time"] = 0
+
+
+def win_choice_init(cfg):
+    """Erster Start mit 2.1.5: nur übernehmen, was ausdrücklich als Dokumentdrucker eingestellt war."""
+    if os.path.exists(win_choice_path()):
+        return
+    own_ = {p["name"] for p in cfg.manual_printers()}
+    want = [cfg.get("printers", "document")] + [s.get("document") for s in load_stations(cfg)]
+    os.makedirs(os.path.dirname(win_choice_path()), exist_ok=True)
+    _jwrite(win_choice_path(), [n for n in dict.fromkeys(want) if n and n not in own_ and not _WIN_VIRTUAL.search(n)])
+
+
+def win_offer():
+    """Windows-Drucker, die im Suchfenster zur Auswahl stehen: ohne virtuelle und ohne Zebra (die gehören zu den Etiketten)."""
+    return [p for p in _win_printers() if not _win_is_virtual(p) and not _win_is_zebra(p)]
 
 
 def cups_available():
@@ -101,8 +144,10 @@ def cups_available():
 def cups_device_uris():
     if not cups_available():
         return {}
-    out = {}
+    out, chosen = {}, set(win_chosen())
     for p in _win_printers():
+        if p["name"] not in chosen:
+            continue
         if p["host"]:
             out[p["name"]] = f"socket://{p['host']}:9100"
         elif p["port"].upper().startswith("USB"):
@@ -116,17 +161,18 @@ def cups_printers():
     if not cups_available():
         return []
     text = {"Available": "Bereit", "Disabled": "Deaktiviert", "Printing": "Druckt"}
-    uris, res = cups_device_uris(), []
-    for p in sorted(_win_printers(), key=lambda x: x["name"].lower()):
-        if not p["name"] or _WIN_VIRTUAL.search(p["name"]):
-            continue
-        st = p["status"].lower()
-        s = "Printing" if "print" in st else ("Disabled" if st in ("paused", "offline", "error") else "Available")
-        res.append({"name": p["name"], "type": "system", "status": s, "status_text": text[s], "uri": uris.get(p["name"], "")})
+    uris, res, there = cups_device_uris(), [], {p["name"]: p for p in _win_printers()}
+    for name in sorted(win_chosen(), key=str.lower):
+        p = there.get(name)
+        st = p["status"].lower() if p else "weg"
+        s = "Printing" if "print" in st else ("Disabled" if st in ("paused", "offline", "error", "weg") else "Available")
+        res.append({"name": name, "type": "system", "status": s, "uri": uris.get(name, ""),
+                    "status_text": {"offline": "Nicht verbunden", "weg": "In Windows nicht mehr vorhanden"}.get(st, text[s])})
     return res
 
 
 def cups_default():
     if not cups_available():
         return ""
-    return next((p["name"] for p in _win_printers() if p["default"] and not _WIN_VIRTUAL.search(p["name"])), "")
+    chosen = set(win_chosen())
+    return next((p["name"] for p in _win_printers() if p["default"] and p["name"] in chosen), "")

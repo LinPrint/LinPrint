@@ -1962,6 +1962,8 @@ T = [
     ('Suche fehlgeschlagen', 'Search failed', 'Échec de la recherche', 'Ricerca non riuscita'),
     ('Suche läuft …', 'Searching …', 'Recherche en cours …', 'Ricerca in corso …'),
     ('bereits eingerichtet', 'already set up', 'déjà configurée', 'già configurata'),
+    ('Wird geprüft …', 'Checking …', 'Vérification …', 'Verifica in corso …'),
+    ('nicht verbunden', 'not connected', 'non connectée', 'non collegata'),
     ('Neue .msi empfohlen', 'New .msi recommended', 'Nouveau .msi recommandé', 'Nuovo .msi consigliato'),
     ('LinPrint {0} läuft, die Hilfsprogramme stammen aber noch aus Version {1}. Die neue .msi einfach darüber installieren – Einstellungen bleiben erhalten.',
      'LinPrint {0} is running, but the helper programs are still from version {1}. Simply install the new .msi over it – settings are kept.',

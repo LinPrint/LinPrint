@@ -1765,6 +1765,8 @@
   "Suche fehlgeschlagen": "Échec de la recherche",
   "Suche läuft …": "Recherche en cours …",
   "bereits eingerichtet": "déjà configurée",
+  "Wird geprüft …": "Vérification …",
+  "nicht verbunden": "non connectée",
   "Neue .msi empfohlen": "Nouveau .msi recommandé",
   "LinPrint {0} läuft, die Hilfsprogramme stammen aber noch aus Version {1}. Die neue .msi einfach darüber installieren – Einstellungen bleiben erhalten.": "LinPrint {0} fonctionne, mais les programmes auxiliaires datent encore de la version {1}. Installez simplement le nouveau .msi par-dessus – les réglages sont conservés.",
   "Zum Download auf GitHub": "Télécharger sur GitHub",

@@ -222,6 +222,7 @@ def check_update(cfg):
 # 2.1.5 (Punkt 31): Das Update in der Weboberfläche ersetzt nur linprint.py. Dienst-Starter, Tray, Hilfsprogramme und
 # Python kommen mit der .msi – hier steht, welche .msi diese Version mindestens braucht.
 MSI_MIN = "2.1.5"
+BACKUP_FILES.append("config/windows-drucker.json")
 
 
 def msi_outdated():
@@ -242,21 +243,53 @@ def _msi_notice():
                     "Die neue .msi einfach darüber installieren – Einstellungen bleiben erhalten.", "#upd-card")
 
 
+# --- Suche (2.1.5, Punkte 34 und 35): Drucker aus Windows zur Auswahl anbieten, nie von selbst übernehmen ------
+_linux_discover = discover
+
+
+def discover(cfg, subnets=None, scan=True, found=None, **kw):
+    chosen, office, hosts = set(win_chosen()), [], set()
+    for p in win_offer():
+        off = p["status"] == "Offline"
+        hosts.add(p["host"])
+        office.append({"key": "win:" + p["name"], "title": p["name"], "name": p["name"], "model": p["driver"], "host": p["host"], "ip": "",
+                       "conn": "windows", "ports": [], "sources": ["Windows"], "uris": {"windows": "winspool://" + p["port"]}, "label": False,
+                       "office": office_brand(p["driver"] + " " + p["name"]) or "Windows", "suggest": "windows", "win": p["name"],
+                       "note": "nicht verbunden" if off else "", "suggested_name": p["name"],
+                       "configured": p["name"] if p["name"] in chosen else ""})
+
+    def fix(e):
+        """Zebra über den Windows-Treiber: Anschluss nennen, wenn es nicht USB ist (LPT1: ist oft nur die Vorgabe des Treibers)."""
+        port = str(e.get("usb_id", "")).rpartition("|")[2]
+        if e.get("conn") == "usb-direct" and e.get("label") and not port.upper().startswith("USB"):
+            e["note"] = f"Windows-Anschluss {port} – bei USB in den Druckereigenschaften auf USB001 umstellen"
+        return e
+    show = lambda e: not (e.get("conn") == "usb-direct" and not e.get("label")) and not (e.get("ip") and e["ip"] in hosts and not e.get("label"))
+    if found:
+        for e in office:
+            found(e)
+    res = _linux_discover(cfg, subnets, scan, found=(lambda e: found(fix(e)) if show(e) else None) if found else None, **kw)
+    res = [fix(e) for e in res if show(e)]
+    return res if kw.get("gentle") else res + office   # Hintergrundsuche: keine Meldung für jeden alten Windows-Drucker
+
+
 # --- Texte (2.1.5, Punkt 28): Windows kennt kein CUPS und kein sudo ----------------------------------------
 _WIN_TEXT = [
     ("LinPrint druckt danach nicht mehr auf Büro-/Dokumentdrucker. CUPS bleibt installiert – die Warteschlangen bleiben erhalten und lassen sich jederzeit wieder einschalten.",
      "LinPrint druckt danach nicht mehr auf Büro-/Dokumentdrucker. Die Drucker bleiben in Windows eingerichtet."),
     ("LinPrint druckt nur auf Etikettendrucker. CUPS ist installiert.", "LinPrint druckt nur auf Etikettendrucker."),
     ("Noch kein Büro-/Dokumentdrucker. HP und Brother werden bei der Suche als Vorschlag angezeigt.",
-     "Noch kein Büro-/Dokumentdrucker. Drucker in den Windows-Einstellungen für alle Benutzer einrichten – danach erscheinen sie hier."),
+     "Noch kein Büro-/Dokumentdrucker ausgewählt. Über „Drucker auswählen“ die gewünschten Windows-Drucker markieren."),
+    ("Im Netz suchen", "Drucker auswählen"),
     ("{0} ist ein Büro-/Dokumentdrucker. Dafür braucht LinPrint CUPS – unter Drucker → Büro-/Dokumentdrucker einschalten bzw. installieren.",
-     "{0} ist ein Büro-/Dokumentdrucker. In den Windows-Einstellungen einrichten und hier unter Drucker → Büro-Drucker einschalten."),
+     "{0} ist ein Büro-/Dokumentdrucker. Zuerst in den Windows-Einstellungen für alle Benutzer einrichten, dann hier nochmals suchen und markieren."),
     ("PDF-Druck braucht einen normalen Drucker (CUPS) – Etikettendrucker drucken keine PDF.",
      "PDF-Druck braucht einen normalen Drucker – Etikettendrucker drucken keine PDF."),
     ("Kein Gerät unter /dev/usb/lp*. Drucker eingeschaltet und per USB verbunden?",
      "Kein USB-Drucker gefunden. Drucker eingeschaltet, per USB verbunden und ZDesigner-Treiber installiert?"),
     ("sudo linprint backup restore /opt/linprint/backups/…", r"linprint backup restore C:\\ProgramData\\LinPrint\\backups\\…"),
-    ("Die CUPS-Warteschlange wird gelöscht.", "Den Drucker in den Windows-Einstellungen entfernen."),
+    ("Die CUPS-Warteschlange wird gelöscht.", "Der Drucker wird nur aus LinPrint entfernt, in Windows bleibt er eingerichtet."),
+    ("CUPS-Drucker '", "Windows-Drucker '"),
     ("CUPS bewahrt Dokumente auf", "Windows bewahrt Dokumente auf"),
     ("Büro-Drucker (CUPS) meldet einen Fehler", "Büro-Drucker meldet einen Fehler"),
     ("Büro-Drucker (CUPS)", "Büro-Drucker (Windows)"), ("Büro-/Dokumentdrucker (CUPS)", "Büro-/Dokumentdrucker (Windows)"),
@@ -282,14 +315,24 @@ _WIN_I18N = {
         "Office/document printers are off – LinPrint only prints to label printers.",
         "Les imprimantes de bureau/documents sont désactivées – LinPrint n’imprime que sur les imprimantes d’étiquettes.",
         "Le stampanti da ufficio/documenti sono disattivate – LinPrint stampa solo su stampanti per etichette."),
-    "Noch kein Büro-/Dokumentdrucker. Drucker in den Windows-Einstellungen für alle Benutzer einrichten – danach erscheinen sie hier.": (
-        "No office/document printer yet. Set up the printer for all users in the Windows settings – it will then appear here.",
-        "Aucune imprimante de bureau/documents. Configurez-la pour tous les utilisateurs dans les paramètres Windows – elle apparaîtra ensuite ici.",
-        "Nessuna stampante da ufficio/documenti. Configurarla per tutti gli utenti nelle impostazioni di Windows – poi apparirà qui."),
-    "{0} ist ein Büro-/Dokumentdrucker. In den Windows-Einstellungen einrichten und hier unter Drucker → Büro-Drucker einschalten.": (
-        "{0} is an office/document printer. Set it up in the Windows settings and enable it here under Printers → Office printers.",
-        "{0} est une imprimante de bureau/documents. Configurez-la dans les paramètres Windows, puis activez-la ici sous Imprimantes → Imprimantes de bureau.",
-        "{0} è una stampante da ufficio/documenti. Configurarla nelle impostazioni di Windows e attivarla qui in Stampanti → Stampanti da ufficio."),
+    "Noch kein Büro-/Dokumentdrucker ausgewählt. Über „Drucker auswählen“ die gewünschten Windows-Drucker markieren.": (
+        "No office/document printer selected yet. Tick the Windows printers you want via “Select printers”.",
+        "Aucune imprimante de bureau/documents sélectionnée. Cochez les imprimantes Windows voulues via « Choisir des imprimantes ».",
+        "Nessuna stampante da ufficio/documenti selezionata. Selezionare le stampanti Windows desiderate con «Scegli stampanti»."),
+    "Drucker auswählen": ("Select printers", "Choisir des imprimantes", "Scegli stampanti"),
+    "Der Drucker wird nur aus LinPrint entfernt, in Windows bleibt er eingerichtet.": (
+        "The printer is only removed from LinPrint, it stays set up in Windows.",
+        "L’imprimante est retirée de LinPrint uniquement, elle reste configurée dans Windows.",
+        "La stampante viene rimossa solo da LinPrint, in Windows resta configurata."),
+    "Windows-Anschluss {0} – bei USB in den Druckereigenschaften auf USB001 umstellen": (
+        "Windows port {0} – for USB, change it to USB001 in the printer properties",
+        "Port Windows {0} – pour l’USB, passez à USB001 dans les propriétés de l’imprimante",
+        "Porta Windows {0} – per USB passare a USB001 nelle proprietà della stampante"),
+    "In Windows nicht mehr vorhanden": ("No longer present in Windows", "N’existe plus dans Windows", "Non più presente in Windows"),
+    "{0} ist ein Büro-/Dokumentdrucker. Zuerst in den Windows-Einstellungen für alle Benutzer einrichten, dann hier nochmals suchen und markieren.": (
+        "{0} is an office/document printer. First set it up for all users in the Windows settings, then search again here and tick it.",
+        "{0} est une imprimante de bureau/documents. Configurez-la d’abord pour tous les utilisateurs dans les paramètres Windows, puis relancez la recherche ici et cochez-la.",
+        "{0} è una stampante da ufficio/documenti. Configurarla prima per tutti gli utenti nelle impostazioni di Windows, poi cercare di nuovo qui e selezionarla."),
     "PDF-Druck braucht einen normalen Drucker – Etikettendrucker drucken keine PDF.": (
         "PDF printing needs a normal printer – label printers do not print PDFs.",
         "L’impression PDF nécessite une imprimante normale – les imprimantes d’étiquettes n’impriment pas les PDF.",
@@ -314,6 +357,7 @@ _WIN_TEXT.append(("auf einem Raspberry Pi, ohne Windows-Druckserver.", _ABOUT_WI
 _WIN_UI = [   # Knöpfe, die es unter Windows nicht gibt (CUPS installieren/entfernen, Warteschlangen anlegen)
     (r"""<button class="del" onclick="(?:\$\('cf-dlg'\)\.close\(\);)?cupsRemove\(\)">.*?</button>""", ""),
     (r"""<button class="pri" onclick='openAdd\(\{suggest:"cups"\}\)'>.*?</button>""", ""),
+    (r"""pgShow\('search-card',true\)">\$\{esc\(T\("Im Netz suchen"\)\)\}""", """startSearch()">${esc(T("Im Netz suchen"))}"""),
     (r"""<div class="hint">\$\{esc\(T\("Wird CUPS gar nicht mehr gebraucht.*?</div>""", ""),
     (r"""<label>(<input type="radio" name="kind" value="cups")""", r"""<label style="display:none">\1"""),
 ]
@@ -446,6 +490,10 @@ def serve(cfg, debug=False):
             _first_start(cfg)
         except Exception as e:
             log.error("Ersteinrichtung: %s", e)
+        try:
+            win_choice_init(cfg)
+        except Exception as e:
+            log.warning("Auswahl der Windows-Drucker: %s", e)
         access_file_cleanup(cfg)   # Passwort schon vor 2.1.5 geändert: erste Zugangsdaten nicht mehr anzeigen
         _msi_notice()
         threading.Thread(target=_wait_for_stop, name="stop", daemon=True).start()
@@ -468,7 +516,7 @@ def doctor(cfg):
     out.append({"level": "error" if miss else "ok", "check": "Hilfsprogramme",
                 "detail": ("fehlen: " + ", ".join(miss) + " – LinPrint mit der .msi neu installieren") if miss else "vollständig"})
     n = len([p for p in cups_printers()])
-    out.append({"level": "ok", "check": "Windows-Drucker", "detail": f"{n} gefunden · Büro-/Dokumentdruck "
+    out.append({"level": "ok", "check": "Windows-Drucker", "detail": f"{n} ausgewählt · Büro-/Dokumentdruck "
                 + ("an" if cfg.getbool("cups", "enabled") else "aus")})
     return out
 
@@ -480,6 +528,8 @@ def cmd_uninstall(cfg, args):
 
 WHATS_NEW["2.1.5"] = WHATS_NEW["2.1.5"][:2] + [
     "Windows: Zugangsdaten mit Kopieren-Knöpfen, Texte ohne „CUPS“ und „sudo“",
+    "Windows: Büro-Drucker selbst auswählen – LinPrint übernimmt nicht mehr alle Drucker aus Windows, PDF24 und andere virtuelle erscheinen nicht",
+    "Windows: Zebra mit ZDesigner-Treiber stehen bei den Etikettendruckern, auch wenn sie nicht an USB eingetragen sind",
     "Windows: klare Meldung, wenn es im Kanal keine Version gibt · Downgrade bleibt bestehen · Hinweis auf eine neue .msi",
 ]
 

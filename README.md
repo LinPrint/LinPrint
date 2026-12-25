@@ -137,7 +137,7 @@ Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.5.md).
 
 - **Drucker suchen in eigenem Fenster:** Balken und Schritte wie im Installer, Treffer erscheinen sofort, mehrere Drucker auf einmal hinzufügen
 - **Erste Zugangsdaten** werden nach dem Ändern des Passworts gelöscht
-- **Windows:** Zugangsdaten mit Kopieren-Knöpfen, klare Update-Meldungen, Downgrade bleibt bestehen, Hinweis auf eine neue .msi
+- **Windows:** Büro-Drucker selbst auswählen, Zugangsdaten mit Kopieren-Knöpfen, klare Update-Meldungen, Downgrade bleibt bestehen, Hinweis auf eine neue .msi
 
 ## Neu in 2.1.4 (Windows-Vorschau)
 

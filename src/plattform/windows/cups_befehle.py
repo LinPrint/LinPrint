@@ -8,13 +8,22 @@ def cmd_cups(cfg, args):
         ok("Büro-/Dokumentdrucker " + ("eingeschaltet" if a == "on" else "ausgeschaltet"))
         return
     print(f"Büro-/Dokumentdrucker (Windows): {color('32', 'Ein') if cfg.getbool('cups', 'enabled') else color('2', 'Aus')}")
+    chosen = set(win_chosen())
+    for p in win_offer():
+        if p["name"] not in chosen:
+            print(f"  {p['name']:<32} {color('2', 'nicht ausgewählt – linprint add-cups ' + chr(34) + p['name'] + chr(34))}")
     for p in cups_printers():
         print(f"  {p['name']:<32} {p['status_text']:<12} {color('2', p['uri'])}")
 
 
 def cmd_add_cups(cfg, args):
-    raise SystemExit("Unter Windows den Büro-Drucker in den Windows-Einstellungen einrichten (Treiber des Herstellers) – "
-                     "danach erscheint er in LinPrint:  linprint cups status")
+    need_root("add-cups")
+    name = cups_add(args.name, "")
+    cfg.set("cups", "enabled", "true")
+    if args.default:
+        cfg.set("printers", "document", name)
+    cfg.save()
+    ok(f"Windows-Drucker „{name}“ ausgewählt")
 
 
 def cmd_drivers(cfg, args):

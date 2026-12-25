@@ -667,7 +667,7 @@ class WebHandler(BaseHandler):
                                     str(data.get("device", "")), data.get("language", "zpl"), data.get("dpi", "auto"),
                                     data.get("usb_id", ""), data.get("model", ""))
             self._set_default(entry["name"], data.get("set_default"))
-            STATUS_CACHE["time"] = 0   # 2.1.5: neuer Drucker sofort in der Übersicht, nicht erst nach 15 s
+            printers_changed(self.cfg)
             result["printer"] = entry
         elif path == "/ui/api/debug/preview":
             result.update(text=debug_report(self.cfg, data.get("parts") or ["diag", "log", "notes"], bool(data.get("anon"))),
@@ -722,11 +722,12 @@ class WebHandler(BaseHandler):
                 if self.cfg.get("printers", k) == name:
                     self._set_default("", k)
             log.info("Drucker entfernt: %s", name)
-            STATUS_CACHE["time"] = 0
+            printers_changed(self.cfg)
         elif path == "/ui/api/cups/add":
             name = cups_add(str(data.get("name", "")), str(data.get("uri", "")).strip(),
                             data.get("model") or "everywhere", data.get("description", ""), data.get("location", ""))
             self._set_default(name, data.get("set_default"))
+            printers_changed(self.cfg)
             result["name"] = name
         elif path == "/ui/api/cups/install":
             result.update(cups_install_start(self.cfg))
@@ -834,6 +835,7 @@ class WebHandler(BaseHandler):
             result["target"] = tgt
         elif path == "/ui/api/cups/delete":
             cups_remove(str(data.get("name", "")))
+            printers_changed(self.cfg)
         elif path == "/ui/api/defaults":
             if "document" in data:
                 check_document_printer(self.cfg, data["document"] or "")

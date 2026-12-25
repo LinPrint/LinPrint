@@ -107,12 +107,16 @@ def _refresh_status(cfg):
     if not _STATUS_REFRESH.acquire(blocking=False):
         return
     try:
+        gen = STATUS_CACHE.get("gen", 0)
         printers = all_printers(cfg, check=True, zebra=True)
         try:
             roll_change_check(cfg, printers)
         except Exception as ex:   # Statusanzeige nie wegen des Rollenwechsels verlieren
             log.debug("Rollenwechsel-Prüfung: %s", ex)
-        STATUS_CACHE.update(printers=printers, time=time.time())
+        if gen == STATUS_CACHE.get("gen", 0):
+            STATUS_CACHE.update(printers=printers, time=time.time())
+        else:   # 2.1.5: Drucker während der Abfrage hinzugefügt/entfernt → Ergebnis gilt nicht, bald nochmals abfragen
+            STATUS_CACHE["time"] = 1
     finally:
         _STATUS_REFRESH.release()
         try:
@@ -124,6 +128,14 @@ def _refresh_status(cfg):
 def status_problem():
     """Hat ein Drucker gerade eine Störung? Dann fragt der Hintergrund öfter nach (Rollenwechsel schnell erkennen)."""
     return any(p.get("status") not in ("Available", "Idle", "Printing", None) for p in STATUS_CACHE["printers"])
+
+
+def printers_changed(cfg):
+    """2.1.5: Drucker hinzugefügt oder entfernt – die Liste stimmt sofort, der Zustand kommt mit der nächsten Abfrage."""
+    old = {p["name"]: p for p in STATUS_CACHE["printers"]}
+    new = [{"status": "Available", "status_text": "Wird geprüft …", **{k: v for k, v in old.get(p["name"], {}).items() if k.startswith("status")}, **p}
+           for p in all_printers(cfg, check=False)]
+    STATUS_CACHE.update(printers=new, gen=STATUS_CACHE.get("gen", 0) + 1, time=1)
 
 
 def cached_printers(cfg, max_age=40):

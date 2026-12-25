@@ -2667,6 +2667,24 @@ class V215Tests(unittest.TestCase):
         finally:
             lp.RUNNING_PORTS.clear(); lp.RUNNING_PORTS.update(old)
 
+    def test_new_printer_listed_at_once(self):
+        cfg = lp.Config(tempfile.mkdtemp()); lp.ensure_layout(cfg); old = dict(lp.STATUS_CACHE)
+        A = {"name": "A", "conn": "network", "ip": "127.0.0.1", "port": "1", "language": "zpl", "dpi": "203"}
+        try:
+            lp.STATUS_CACHE.update(printers=[{"name": "A", "status": "Unreachable", "status_text": "x"}], time=time.time())
+            cfg.save_manual_printers([A, dict(A, name="B")]); lp.printers_changed(cfg)
+            self.assertEqual([(p["name"], p["status"]) for p in lp.STATUS_CACHE["printers"]], [("A", "Unreachable"), ("B", "Available")])
+            orig = lp.all_printers   # Abfrage lief schon, als C dazukam: ihr altes Ergebnis zählt nicht
+            def slow(c, check=True, zebra=False):
+                r = orig(c, False, False)
+                if check:
+                    cfg.save_manual_printers([A, dict(A, name="C")]); lp.all_printers = orig; lp.printers_changed(cfg)
+                return r
+            lp.all_printers = slow; lp._refresh_status(cfg)
+            self.assertEqual([p["name"] for p in lp.STATUS_CACHE["printers"]], ["A", "C"])
+        finally:
+            lp.STATUS_CACHE.clear(); lp.STATUS_CACHE.update(old)
+
     def test_doctor_prints_info_level(self):
         orig = lp.doctor; lp.doctor = lambda cfg: [{"level": "info", "check": "Bonjour-Suche", "detail": "nicht installiert"}]
         try:
@@ -2736,3 +2754,37 @@ class V215WindowsTests(V214WindowsTests):
                 self.assertEqual(w.update_platform_info(cfg).get("msi", {}).get("installed"), exp)
         finally:
             w.INSTALL_DIR = orig
+
+    def test_windows_printers_only_when_chosen(self):
+        """Punkte 34/35: nichts von selbst übernehmen, virtuelle weg, Zebra an LPT1: zu den Etikettendruckern."""
+        w = self.w; root = tempfile.mkdtemp(); cfg = w.Config(root); w.ensure_layout(cfg)
+        P = lambda n, port, drv="", st="Normal", host="", d=False: {"name": n, "port": port, "driver": drv, "status": st, "host": host, "keep": False, "default": d}
+        wins = [P("NPI907259 (HP LaserJet CM1415fnw)", "WSD-fa4b", "HP LaserJet CM1415fnw", "Offline"), P("PDF-XChange Lite", "PXCL"), P("PDF24", "\\\\.\\pipe\\PDFPrint"),
+                P("ZDesigner ZD411-203dpi ZPL", "LPT1:", "ZDesigner ZD411-203dpi ZPL"), P("Zebra USB", "USB001", "ZDesigner ZD410"),
+                P("Brother Labor", "IP_10.0.0.9", "Brother HL-L2350DW", host="10.0.0.9", d=True), P("Fax", "SHRFAX:"), P("Etwas (umgeleitet 2)", "TS003")]
+        orig = (w._win_printers, w.cups_available, w.SERVE_CFG[0], w._linux_discover)
+        w._win_printers = lambda max_age=5: wins; w.cups_available = lambda: True; w.SERVE_CFG[0] = cfg
+        try:
+            w.win_choice_init(cfg)
+            self.assertEqual((w.cups_printers(), w.cups_device_uris(), w.cups_default()), ([], {}, ""))
+            seen = []; res = w.discover(cfg, scan=False, found=seen.append)
+            by = {e["title"]: e for e in res}
+            self.assertEqual(set(by), {"NPI907259 (HP LaserJet CM1415fnw)", "Brother Labor", "ZDesigner ZD411-203dpi ZPL", "ZDesigner ZD410"})
+            self.assertEqual({e["title"] for e in seen}, set(by))
+            self.assertEqual(by["NPI907259 (HP LaserJet CM1415fnw)"]["note"], "nicht verbunden")
+            z = by["ZDesigner ZD411-203dpi ZPL"]
+            self.assertTrue(z["label"]); self.assertEqual(z["suggest"], "raw"); self.assertIn("LPT1:", z["note"]); self.assertFalse(by["ZDesigner ZD410"].get("note"))
+            self.assertNotIn("Brother Labor", {e["title"] for e in w.discover(cfg, scan=False, gentle=True)})
+            self.assertRaises(w.PrintError, w.cups_add, "PDF24", "")
+            self.assertEqual(w.cups_add("Brother Labor", "windows"), "Brother Labor")
+            self.assertTrue(cfg.getbool("cups", "enabled")); self.assertEqual(w.cups_default(), "Brother Labor")
+            self.assertEqual([(p["name"], p["status_text"]) for p in w.cups_printers()], [("Brother Labor", "Bereit")])
+            self.assertEqual({e["title"]: e["configured"] for e in w.discover(cfg, scan=False)}["Brother Labor"], "Brother Labor")
+            w.cups_add("NPI907259 (HP LaserJet CM1415fnw)", ""); self.assertIn("Nicht verbunden", [p["status_text"] for p in w.cups_printers()])
+            wins.pop(0); self.assertIn("In Windows nicht mehr vorhanden", [p["status_text"] for p in w.cups_printers()])
+            cfg.set("printers", "document", "Brother Labor"); w.cups_remove("Brother Labor")
+            self.assertEqual(cfg.get("printers", "document"), ""); self.assertNotIn("Brother Labor", w.win_chosen())
+            os.remove(w.win_choice_path()); cfg.set("printers", "document", "Brother Labor"); w.win_choice_init(cfg)
+            self.assertEqual(w.win_chosen(), ["Brother Labor"])
+        finally:
+            w._win_printers, w.cups_available, w.SERVE_CFG[0], w._linux_discover = orig

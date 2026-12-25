@@ -20,9 +20,11 @@ def usb_device_id(dev):
 def usb_lp_devices():
     out = []
     for p in _win_printers():
-        if not p["port"].upper().startswith("USB"):
+        zebra = _win_is_zebra(p)
+        # 2.1.5 (Punkt 35): Zebra mit ZDesigner-Treiber an jedem lokalen Anschluss (auch LPT1:), übrige nur an USB.
+        # Zebra an einem Netzwerk-Anschluss findet die Netzwerksuche – dort kann LinPrint auch den Status lesen.
+        if _win_is_virtual(p) or not (p["port"].upper().startswith("USB") or (zebra and not p["host"] and not p["port"].upper().startswith("WSD"))):
             continue
-        zebra = bool(_ZEBRA_DRIVER.search(p["driver"] + " " + p["name"]))
         out.append({"mfg": "Zebra" if zebra else "", "model": p["driver"] or p["name"], "cmd": "ZPL" if zebra else "",
                     "serial": p["port"], "device": p["name"]})
     return out

@@ -1421,15 +1421,16 @@ async function fsClose(){if(FS&&FS.view==="add")return;const run=D&&D.running;cl
 const fsList=()=>[...D.results,...FS.extra.filter(e=>!D.results.some(d=>d.key===e.key))];
 const fsUris=d=>{const u=d.uris||{};return u.ipps||u.ipp||""};
 /* Haken möglich: Etikettendrucker direkt; Büro-Drucker nur mit eingeschaltetem CUPS und IPP. Alles andere über „Einrichten …“ */
-const fsKind=d=>d.configured?"":d.label&&d.suggest==="raw"?"raw":d.office&&S.lpadmin&&S.cups_enabled&&fsUris(d)?"cups":"";
-function fsName(d,i){if(FS.name[d.key]!=null)return FS.name[d.key];
+/* d.win: in Windows eingerichteter Drucker – nur auswählen, Name bleibt wie in Windows */
+const fsKind=d=>d.configured?"":d.win?"win":d.label&&d.suggest==="raw"?"raw":d.office&&S.lpadmin&&S.cups_enabled&&fsUris(d)?"cups":"";
+function fsName(d,i){if(d.win)return d.win;if(FS.name[d.key]!=null)return FS.name[d.key];
  const used=new Set([...allNames(),...Object.entries(FS.name).filter(x=>x[0]!==d.key).map(x=>x[1])].map(x=>x.toLowerCase())),b=d.suggested_name||"Drucker";
  let n=b,k=2;while(used.has(n.toLowerCase()))n=b+"_"+k++;return FS.name[d.key]=n}
-function fsRow(d){const k=fsKind(d);if(k&&FS.sel[d.key]===undefined)FS.sel[d.key]=k==="raw";
- const on=k&&FS.sel[d.key],J1=J(d.key),ad=d.ip||d.device||(d.conn==="usb"?"USB":""),how=d.device||/^usb/.test(d.conn||"")?"USB":T("Netzwerk");
- return `<div class="fs-r${d.configured?" off":""}"><label class="fs-m">${k?`<input type="checkbox"${on?" checked":""} onchange="fsSel(${J1},this.checked)">`:`<span class="fs-i">${ic(d.configured?"check":"printer")}</span>`}
-  <span class="fs-t"><b>${esc(d.title)}</b><span class="small">${esc(ad===how?how:how+" · "+ad)}${d.configured?` · ${esc(T("bereits eingerichtet"))}: ${esc(d.configured)}`:""}</span></span></label>
-  ${on?`<label class="fs-n"><span class="small">${esc(T("Name"))}</span><input maxlength="60" autocomplete="off" spellcheck="false" value="${esc(fsName(d))}" data-k="${esc(d.key)}" oninput="FS.name[this.dataset.k]=this.value;fsFoot()"></label>`:""}
+function fsRow(d){const k=fsKind(d);if(k&&FS.sel[d.key]===undefined)FS.sel[d.key]=k==="raw"&&!d.note;
+ const on=k&&FS.sel[d.key],J1=J(d.key),ad=d.win?d.office!=="Windows"?d.office:"Windows":d.ip||d.device||(d.conn==="usb"?"USB":""),how=d.win?"Windows":d.note&&d.device?"Windows":d.device||/^usb/.test(d.conn||"")?"USB":T("Netzwerk");
+ return `<div class="fs-r${d.configured||(d.win&&d.note)?" off":""}"><label class="fs-m">${k?`<input type="checkbox"${on?" checked":""} onchange="fsSel(${J1},this.checked)">`:`<span class="fs-i">${ic(d.configured?"check":"printer")}</span>`}
+  <span class="fs-t"><b>${esc(d.title)}</b><span class="small">${esc(ad===how?how:how+" · "+ad)}${d.note?` · ${esc(T(d.note))}`:""}${d.configured?` · ${esc(T("bereits eingerichtet"))}: ${esc(d.configured)}`:""}</span></span></label>
+  ${on&&k!=="win"?`<label class="fs-n"><span class="small">${esc(T("Name"))}</span><input maxlength="60" autocomplete="off" spellcheck="false" value="${esc(fsName(d))}" data-k="${esc(d.key)}" oninput="FS.name[this.dataset.k]=this.value;fsFoot()"></label>`:""}
   ${!k&&!d.configured?`<button onclick="fsSetup(${J1})">${esc(T("Einrichten …"))}</button>`:""}</div>`}
 function fsSel(k,v){FS.sel[k]=v;fsRender(true)}
 function fsSetup(k){const d=fsList().find(x=>x.key===k);fsClose();openAdd(d)}
@@ -1474,10 +1475,11 @@ async function fsAdd(){const todo=fsPicked().map(d=>({d,kind:fsKind(d),name:fsNa
   try{const def=t.kind==="raw"&&!S.defaults.label&&!todo.some(x=>x.def)?"label":"";
    if(t.kind==="raw"){const r=await api("/ui/api/printers/add",{name:t.name,conn:t.d.device?"usb":"network",ip:t.d.ip||"",port:t.d.raw_port||9100,device:t.d.device||"",usb_id:t.d.usb_id||"",model:t.d.model||"",language:"zpl",dpi:"auto",set_default:def});
     t.msg=r.printer.dpi+" dpi";t.def=def}
-   else{const r=await api("/ui/api/cups/add",{name:t.name,uri:fsUris(t.d),model:"everywhere",description:t.d.title||"",location:"",set_default:""});t.name=r.name||t.name}
+   else{const r=await api("/ui/api/cups/add",{name:t.name,uri:t.kind==="win"?"windows":fsUris(t.d),model:"everywhere",description:t.d.title||"",location:"",set_default:""});t.name=r.name||t.name}
    t.st="ok"}catch(e){t.st="bad";t.msg=e.message}
   i++}
- fsAddView(100,null);FS.view="done";try{await load()}catch(e){}fsDone()}
+ fsAddView(100,null);FS.view="done";fsDone();try{await load()}catch(e){}if(FS&&FS.view==="done"&&$("fs-dl"))$("fs-dl").innerHTML=fsDl()}
+const fsDl=()=>`${esc(T("Standard-Etikettendrucker"))}<select onchange="fsDef(this)">${opts(S.defaults.label,esc(T("– keiner –")),false)}</select>`;
 const fsStat=t=>`<div class="fs-r"><span class="fs-i ${t.st}">${t.st==="ok"?ic("check"):t.st==="bad"?ic("x"):t.st==="run"?"…":ic("printer")}</span><span class="fs-t"><b>${esc(t.name)}</b><span class="small">${esc(t.d.title)}${t.msg?" · "+esc(T(t.msg)):""}</span></span>`;
 function fsAddView(p,t){$("fs-top").innerHTML=fsHead(2);$("fs-bar").innerHTML=fsBar(Math.round(p),T("Drucker werden hinzugefügt"),t?t.name:"");$("fs-l").innerHTML=FS.res.map(x=>fsStat(x)+"</div>").join("");
  $("fs-ft").dataset.h="";$("fs-ft").innerHTML=`<button class="pri" disabled>${esc(T("Bitte warten …"))}</button>`}
@@ -1485,7 +1487,7 @@ function fsDone(){if(!FS)return;const ok=FS.res.filter(t=>t.st==="ok"),bad=FS.re
  $("fs-top").innerHTML=fsHead(3);
  $("fs-bar").innerHTML=fsBar(null,bad?T("{0} von {1} Druckern hinzugefügt").replace("{0}",ok.length).replace("{1}",FS.res.length):T(ok.length===1?"Drucker hinzugefügt":"Alle Drucker hinzugefügt"),bad?T("Fehler stehen beim Drucker."):T("LinPrint kann jetzt drucken."),bad?"bad":"ok");
  $("fs-l").innerHTML=FS.res.map(t=>fsStat(t)+(t.st==="ok"&&t.kind==="raw"?`<button onclick="fsTest(${J(t.name)},this)">${esc(T("Testetikett"))}</button>`:"")+"</div>").join("")
-  +(raw.length?`<label class="fs-d">${esc(T("Standard-Etikettendrucker"))}<select onchange="fsDef(this)">${opts(S.defaults.label,esc(T("– keiner –")),false)}</select></label>`:"");
+  +(raw.length?`<label class="fs-d" id="fs-dl"></label>`:"");
  $("fs-ft").innerHTML=`${bad?`<button onclick="fsRetry()">${esc(T("Fehlgeschlagene nochmals versuchen"))}</button>`:`<button onclick="startSearch()">${esc(T("Weitere suchen"))}</button>`}<button class="pri focus" onclick="fsClose()">${esc(T("Fertig"))}</button>`}
 function fsRetry(){const ok=new Set(FS.res.filter(t=>t.st==="ok").map(t=>t.d.key));ok.forEach(k=>FS.sel[k]=false);FS.view="list";$("fs-ft").dataset.h="";poll();fsRender(true)}
 async function fsTest(n,b){b.disabled=true;try{await api("/ui/api/test",{printer:n,type:"zpl"});b.textContent=T("Gesendet")+" ✓"}catch(e){toast(e.message,false)}b.disabled=false}
@@ -1511,7 +1513,8 @@ function setModels(list,sel){$("f-model").innerHTML=[{model:"everywhere",desc:"D
 async function drivers(){const q=$("f-dq").value.trim();if(!q)return;try{const r=await api("/ui/api/drivers?q="+encodeURIComponent(q));
  setModels(r.drivers,r.drivers[0]&&r.drivers[0].model);toast(r.drivers.length+" Treiber gefunden",!!r.drivers.length)}catch(e){toast(e.message,false)}}
 let ADD={};
-function openAdd(d){ADD=d||{};const cupsOk=S.lpadmin&&S.cups_enabled;
+async function winAdd(d){try{await api("/ui/api/cups/add",{name:d.win,uri:"windows"});toast("✓ "+T("Drucker hinzugefügt")+" – "+d.win);await load();poll()}catch(e){toast(e.message,false)}}
+function openAdd(d){ADD=d||{};if(ADD.win)return winAdd(ADD);const cupsOk=S.lpadmin&&S.cups_enabled;
  if(d.office&&!cupsOk&&d.suggest!=="raw")return cfAsk("Büro-/Dokumentdrucker",T("{0} ist ein Büro-/Dokumentdrucker. Dafür braucht LinPrint CUPS – unter Drucker → Büro-/Dokumentdrucker einschalten bzw. installieren.").replace("{0}",d.title),"Dorthin wechseln").then(o=>o&&pgShow("sys-card",true));
  const raw=d.suggest==="raw"||!cupsOk||(!(d.ip||d.uri)&&d.suggest!=="cups");
  document.querySelector(`input[name=kind][value=${raw?"raw":"cups"}]`).checked=true;

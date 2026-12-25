@@ -3,6 +3,8 @@
         raise PrintError(f"Drucker '{printer}' ist nicht eingerichtet")
     if not cfg.getbool("cups", "enabled"):
         raise PrintError(f"'{printer}' ist ein Büro-/Dokumentdrucker, diese sind ausgeschaltet (Funktionen → Büro-/Dokumentdrucker)")
+    if printer not in win_chosen():
+        raise PrintError(f"Windows-Drucker '{printer}' ist in LinPrint nicht ausgewählt (Drucker → Drucker suchen)")
     if printer not in {x["name"] for x in _win_printers(max_age=0)}:
         raise PrintError(f"Windows-Drucker '{printer}' nicht gefunden")
     if kind in ("zpl", "raw"):

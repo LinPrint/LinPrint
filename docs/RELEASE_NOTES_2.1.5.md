@@ -4,6 +4,8 @@
 - **[beide]** **Drucker suchen** öffnet ein eigenes Fenster im Stil des Installers, mit Balken und aktuellem Schritt. Gefundene Drucker erscheinen sofort, die Suche lässt sich abbrechen.
 - **[beide]** **Mehrere Drucker auf einmal hinzufügen:** neue Zebra sind schon markiert, den Namen kann man direkt anpassen. Am Schluss Standarddrucker wählen und Testetikett drucken.
 - **[beide]** Kein Drucker gefunden: Hilfe, IP-Adresse prüfen und „Manuell hinzufügen“ direkt im Fenster.
+- **[Windows]** **Büro-Drucker selbst auswählen:** LinPrint übernimmt nicht mehr alle Drucker, die in Windows eingetragen sind. Im Suchfenster markieren, welche LinPrint benutzen soll. Virtuelle Drucker (PDF24, PDF-XChange, Fax, OneNote …) erscheinen nicht, nicht verbundene sind gekennzeichnet. „Entfernen“ nimmt den Drucker nur aus LinPrint. **Nach dem Update ist die Liste leer**, ausser für bereits als Standard oder bei einem Arbeitsplatz eingetragene Dokumentdrucker.
+- **[Windows]** **Zebra mit ZDesigner-Treiber** stehen bei den Etikettendruckern, auch wenn der Treiber auf `LPT1:` statt USB eingestellt ist (mit Hinweis).
 - **[Windows]** **Zugangsdaten** in einem eigenen Fenster, jeder Wert mit „Kopieren“, dazu „Weboberfläche öffnen“.
 - **[Windows]** **Hinweis auf eine neue .msi**, wenn die Hilfsprogramme älter sind als LinPrint.
 
