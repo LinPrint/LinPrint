@@ -47,3 +47,5 @@ foreach ($n in "Adresse", "Benutzer", "Passwort") {
   $w = [regex]::Match($soll, "${n}:\s+(\S+)").Groups[1].Value
   if ($w -and $ist -contains $w) { Write-Host "BILD kopieren ok: $n" } else { Write-Host "::error::kopieren stimmt nicht: $n ($($knopf.Count) Knöpfe)" }
 }
+Write-Host "BILD Zwischenablage: Datei $($soll.Length) Zeichen, Werte $(($ist | ForEach-Object { "$_".Length }) -join ','), Fensterformate $([Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ','), Text $([Windows.Forms.Clipboard]::GetText().Length), Apartment $([Threading.Thread]::CurrentThread.GetApartmentState())"
+Write-Host "BILD danach: $([W]::Texte($h) -replace "\w{4}-\w{4}-\w{4}-\w{4}", "***")"
