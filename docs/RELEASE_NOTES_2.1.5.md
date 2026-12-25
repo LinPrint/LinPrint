@@ -8,6 +8,8 @@
 - **[Windows]** **Hinweis auf eine neue .msi**, wenn die Hilfsprogramme älter sind als LinPrint.
 
 ## Behoben
+- **[Windows]** **Weboberfläche nicht erreichbar auf frischen Windows-Servern:** Die Laufzeit-Bibliothek `vcruntime140.dll` fehlte. Dadurch entstand kein HTTPS-Zertifikat, und SVG-Etiketten liessen sich nicht umwandeln. Sie ist jetzt dabei.
+- **[beide]** Ist HTTPS nicht verfügbar, leitet LinPrint nicht mehr auf den geschlossenen Port weiter, die Weboberfläche bleibt über HTTP erreichbar.
 - **[beide]** Nach dem Ändern des Passworts in der Weboberfläche werden die ersten Zugangsdaten gelöscht. Unter Windows sofort, am Raspberry Pi beim nächsten Befehl mit `sudo linprint …`.
 - **[Linux]** `linprint doctor` stürzte ab, wenn `avahi-utils` nicht installiert ist.
 - **[Windows]** Im Kanal „Stabil“ kam die Meldung „Das Release enthält keine linprint.py“. Jetzt steht dort, dass es Windows-Versionen vorerst im Kanal „Test“ gibt, mit Knopf zum Wechseln. Neue Installationen stehen schon auf „Test“.

@@ -22,6 +22,7 @@ Invoke-WebRequest "https://www.python.org/ftp/python/$PYTHON/python-$PYTHON-embe
 Expand-Archive "$tmp\python.zip" "$stage\python"
 $sig = Get-AuthenticodeSignature "$stage\python\python.exe"
 if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "Python Software Foundation") { throw "Python-Signatur ungültig: $($sig.Status)" }
+Copy-Item "$stage\python\vcruntime140*.dll" "$stage\bin\"   # für openssl und resvg: auf frischen Windows-Servern nicht vorhanden
 Move-Item "$stage\python\LICENSE.txt" "$stage\lizenzen\Python.txt"
 
 # 3. PDFium und Stammzertifikate aus PyPI (feste Versionen mit Prüfsumme)

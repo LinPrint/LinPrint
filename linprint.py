@@ -8457,7 +8457,8 @@ class WebHandler(BaseHandler):
 
     def maybe_redirect_https(self):
         if (self.tls or not self.cfg.getbool("network", "https_enabled")
-                or not self.cfg.getbool("security", "web_redirect_https")):
+                or not self.cfg.getbool("security", "web_redirect_https")
+                or self.cfg.getint("network", "web_port_https") not in RUNNING_PORTS.get("Web", ())):   # 2.1.5: nie auf einen geschlossenen Port leiten
             return False
         host = self.headers.get("Host") or "localhost"
         if host.startswith("["):

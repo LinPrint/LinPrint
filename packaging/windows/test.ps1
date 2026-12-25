@@ -14,6 +14,11 @@ New-Item -ItemType Directory $root | Out-Null; 'VERSION = "99.0"' | Set-Content 
 net user lptest "Xy-12345-Test!" /add | Out-Null
 icacls $root /setowner lptest | Out-Null
 
+# Frischer Windows-Server: Visual-C++-Laufzeit fehlt (ab 2.1.5 geprüft – sonst kein Zertifikat, kein HTTPS, kein SVG-Druck)
+$vc = @(Get-ChildItem C:\Windows\System32\vcruntime140*.dll, C:\Windows\System32\msvcp140*.dll -ErrorAction Ignore)
+foreach ($d in $vc) { takeown /f $d.FullName | Out-Null; icacls $d.FullName /grant "*S-1-5-32-544:F" | Out-Null; Rename-Item $d.FullName "$($d.Name).weg" }
+Ok "Ohne Visual-C++-Laufzeit" (-not (Test-Path C:\Windows\System32\vcruntime140.dll)) "$($vc.Count) Dateien beiseite"
+
 $rc = Msi @("/i", "`"$msi`"") "dist\install.log"
 Ok "Installation" ($rc -eq 0) "Code $rc"
 if ($rc -ne 0) { Select-String -Path dist\install.log -Pattern "return value 3|error|Fehler" | Select-Object -Last 25 | ForEach-Object { $_.Line }; exit 1 }
@@ -116,6 +121,7 @@ Ok "Dienst weg" (-not (Get-Service LinPrint -ErrorAction Ignore))
 Ok "Programmordner weg" (-not (Test-Path $home_))
 Ok "Firewall-Regel weg" (-not ((netsh advfirewall firewall show rule name=LinPrint) -match "33598"))
 Ok "Einstellungen bleiben" (Test-Path "$root\linprint.ini")
+Get-ChildItem C:\Windows\System32\*.dll.weg | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace "\.weg$", "") }
 if ($script:bad) { Write-Host "$script:bad Fehler"; exit 1 }
 Write-Host "Alles in Ordnung"
 exit 0

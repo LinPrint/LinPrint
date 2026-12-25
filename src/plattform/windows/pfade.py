@@ -19,7 +19,8 @@ SERVICE_EXE = os.path.join(BIN_DIR, "linprint-service.exe")                # Die
 PDFPRINT_EXE = os.path.join(BIN_DIR, "linprint-pdfprint.exe")              # PDF an Windows-Drucker (PDFium)
 REG_KEY = r"SOFTWARE\LinPrint"                                             # Adresse und Schalter für das Tray-Symbol
 if os.name == "nt" and os.path.isdir(BIN_DIR):
-    os.environ["PATH"] = BIN_DIR + os.pathsep + os.environ.get("PATH", "")
+    # python\\ dazu: dort liegt vcruntime140.dll, die openssl und resvg brauchen (fehlt auf frischen Windows-Servern)
+    os.environ["PATH"] = os.pathsep.join([BIN_DIR, os.path.join(INSTALL_DIR, "python"), os.environ.get("PATH", "")])
     os.environ.setdefault("OPENSSL_CONF", os.path.join(BIN_DIR, "openssl.cnf"))
     if os.path.exists(os.path.join(BIN_DIR, "cacert.pem")):   # frisches Windows kennt evtl. das GitHub-Stammzertifikat nicht
         os.environ.setdefault("SSL_CERT_FILE", os.path.join(BIN_DIR, "cacert.pem"))

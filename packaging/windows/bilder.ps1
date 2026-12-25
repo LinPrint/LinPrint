@@ -4,7 +4,8 @@ Set-Location "$PSScriptRoot\..\.."
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
-public class W { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+public class W { [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r); public struct R { public int L, T, Ri, B; }
  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
  delegate bool E(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, E e, IntPtr l);
@@ -42,10 +43,8 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [Windows.Automation.AutomationElement]; $soll = Get-Content C:\ProgramData\LinPrint\linprint-zugang.txt -Raw -ErrorAction Ignore
 $knopf = $A::FromHandle($h).FindAll("Descendants", (New-Object Windows.Automation.PropertyCondition($A::NameProperty, "Kopieren")))
 if ($knopf.Count -eq 0) { $A::FromHandle($h).FindAll("Descendants", [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { Write-Host "BILD UIA: $($_.Current.ClassName) [$($_.Current.Name -replace "\w{4}-\w{4}-\w{4}-\w{4}", "***")]" } }
-$ist = foreach ($b in $knopf) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1; Get-Clipboard }
+$ist = foreach ($b in $knopf) { [void][W]::PostMessage([IntPtr]$b.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 1; Get-Clipboard }
 foreach ($n in "Adresse", "Benutzer", "Passwort") {
   $w = [regex]::Match($soll, "${n}:\s+(\S+)").Groups[1].Value
   if ($w -and $ist -contains $w) { Write-Host "BILD kopieren ok: $n" } else { Write-Host "::error::kopieren stimmt nicht: $n ($($knopf.Count) Knöpfe)" }
 }
-Write-Host "BILD Zwischenablage: Datei $($soll.Length) Zeichen, Werte $(($ist | ForEach-Object { "$_".Length }) -join ','), Fensterformate $([Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ','), Text $([Windows.Forms.Clipboard]::GetText().Length), Apartment $([Threading.Thread]::CurrentThread.GetApartmentState())"
-Write-Host "BILD danach: $([W]::Texte($h) -replace "\w{4}-\w{4}-\w{4}-\w{4}", "***")"

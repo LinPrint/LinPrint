@@ -2655,6 +2655,18 @@ class V215Tests(unittest.TestCase):
         finally:
             lp.discover = orig
 
+    def test_no_redirect_to_closed_https_port(self):
+        cfg = lp.Config(tempfile.mkdtemp()); got = []
+        h = type("H", (), {"tls": False, "cfg": cfg, "headers": {"Host": "127.0.0.1:33600"}, "path": "/", "redirect": lambda s, u: got.append(u)})()
+        old = dict(lp.RUNNING_PORTS)
+        try:
+            lp.RUNNING_PORTS.clear(); lp.RUNNING_PORTS["Web"] = [33600]
+            self.assertFalse(lp.WebHandler.maybe_redirect_https(h))
+            lp.RUNNING_PORTS["Web"] = [33600, 33601]
+            self.assertTrue(lp.WebHandler.maybe_redirect_https(h)); self.assertEqual(got, ["https://127.0.0.1:33601/"])
+        finally:
+            lp.RUNNING_PORTS.clear(); lp.RUNNING_PORTS.update(old)
+
     def test_doctor_prints_info_level(self):
         orig = lp.doctor; lp.doctor = lambda cfg: [{"level": "info", "check": "Bonjour-Suche", "detail": "nicht installiert"}]
         try:
