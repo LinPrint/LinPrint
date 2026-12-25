@@ -165,7 +165,8 @@ class Discovery:
     def __init__(self):
         self.lock = threading.Lock()
         self.state = {"running": False, "progress": 0, "total": 0, "results": [], "error": "",
-                      "started": None, "finished": None, "networks": []}
+                      "started": None, "finished": None, "networks": [], "step": ""}
+        self.run_id = 0   # 2.1.5: abgebrochene Suchen laufen still aus, ihre Ergebnisse zählen nicht mehr
 
     def snapshot(self, cfg=None):
         with self.lock:
@@ -184,28 +185,42 @@ class Discovery:
         with self.lock:
             if self.state["running"]:
                 return False
-            self.state.update(running=True, progress=0, total=0, results=[], error="",
+            self.run_id += 1
+            self.state.update(running=True, progress=0, total=0, results=[], error="", step="usb", background=False,
                               started=datetime.datetime.now().isoformat(timespec="seconds"), finished=None)
-        threading.Thread(target=self._run, args=(cfg, subnets, scan), name="discovery", daemon=True).start()
+        threading.Thread(target=self._run, args=(cfg, subnets, scan, self.run_id), name="discovery", daemon=True).start()
         return True
 
-    def _set(self, **kw):
+    def cancel(self):
+        """Suche abbrechen – bisher gefundene Drucker bleiben in der Liste."""
         with self.lock:
-            self.state.update(kw)
+            if self.state["running"]:
+                self.run_id += 1
+                self.state.update(running=False, step="", finished=datetime.datetime.now().isoformat(timespec="seconds"))
 
-    def _tick(self, n=1):
-        with self.lock:
-            self.state["progress"] += n
+    def _run(self, cfg, subnets, scan, rid):
+        def put(**kw):
+            with self.lock:
+                if rid == self.run_id:
+                    self.state.update(kw)
 
-    def _run(self, cfg, subnets, scan):
+        def tick(n=1):
+            with self.lock:
+                if rid == self.run_id:
+                    self.state["progress"] += n
+
+        def found(e):   # sofort anzeigen, nicht erst am Schluss
+            with self.lock:
+                if rid == self.run_id:
+                    self.state["results"] = [x for x in self.state["results"] if x["key"] != e["key"]] + [e]
         try:
-            self._set(results=discover(cfg, subnets, scan, progress=self._tick, total=lambda t: self._set(total=t),
-                                       networks=lambda n: self._set(networks=n)))
+            put(results=discover(cfg, subnets, scan, progress=tick, total=lambda t: put(total=t), networks=lambda n: put(networks=n),
+                                 found=found, cancelled=lambda: rid != self.run_id, step=lambda s: put(step=s)))
         except Exception as e:
             log.exception("Druckersuche fehlgeschlagen")
-            self._set(error=str(e))
+            put(error=str(e))
         finally:
-            self._set(running=False, finished=datetime.datetime.now().isoformat(timespec="seconds"))
+            put(running=False, step="", finished=datetime.datetime.now().isoformat(timespec="seconds"))
 
 
 DISCOVERY = Discovery()
@@ -380,9 +395,10 @@ def _wait_idle(gentle):
 
 
 def discover(cfg, subnets=None, scan=True, progress=lambda n=1: None, total=lambda t: None, networks=lambda n: None,
-             gentle=False):
-    """gentle=True (Hintergrundsuche): max. 32 parallel, kurze Timeouts, pausiert beim Drucken."""
-    results = {}
+             gentle=False, found=None, cancelled=lambda: False, step=lambda s: None):
+    """gentle=True (Hintergrundsuche): max. 32 parallel, kurze Timeouts, pausiert beim Drucken.
+    found(e): jeder Treffer sofort (2.1.5); cancelled(): True = abbrechen; step(s): usb, net oder info."""
+    results, early, early_jobs = {}, {}, []
     own_ips = set(local_ips())
 
     def merge(key, **kw):
@@ -412,13 +428,28 @@ def discover(cfg, subnets=None, scan=True, progress=lambda n=1: None, total=lamb
         merge(key, device=d["device"], usb_id=_usb_key(d), model=d.get("model") or "USB-Drucker",
               cmd=d.get("cmd", ""), mfg=d.get("mfg", ""), sources=["USB direkt"], conn="usb-direct",
               uris={"usbdev": d["device"]})
+        if found:
+            found(_finish(json.loads(json.dumps(results[key])), *_configured_index(cfg)))
 
-    with concurrent.futures.ThreadPoolExecutor(8) as side:
+    def preview(ip, ports):
+        """Treffer gleich abfragen und zeigen; die Angaben werden am Schluss wiederverwendet (keine zweite Abfrage)."""
+        try:
+            e = _enrich({"key": ip, "ip": ip, "ports": ports, "sources": ["Netzwerk-Scan"], "uris": {}, "conn": "network"})
+            early[ip] = json.loads(json.dumps(e))
+            if ports != [631] or e.get("snmp"):
+                found(_finish(e, *_configured_index(cfg)))
+        except Exception as x:
+            log.debug("Suche %s: %s", ip, x)
+
+    step("net" if tasks else "info")
+    with concurrent.futures.ThreadPoolExecutor(8) as side, concurrent.futures.ThreadPoolExecutor(16) as look:
         f_avahi = side.submit(avahi_discover)
         f_lpinfo = side.submit(lpinfo_devices if cups_on(cfg) else list)
         open_ports = collections.defaultdict(list)
         if tasks:
             def check(t):
+                if cancelled():
+                    return t, False
                 _wait_idle(gentle)
                 okp = tcp_reachable(t[0], t[1], 0.3 if gentle else 0.6)
                 progress()
@@ -427,6 +458,11 @@ def discover(cfg, subnets=None, scan=True, progress=lambda n=1: None, total=lamb
                 for (h, p), okp in ex.map(check, tasks):
                     if okp:
                         open_ports[h].append(p)
+                    if found and p == Discovery.PORTS[-1] and h in open_ports and not cancelled():
+                        early_jobs.append(look.submit(preview, h, list(open_ports[h])))
+        if cancelled():
+            return []
+        step("info")
         for h, ports in open_ports.items():
             merge(h, ip=h, ports=ports, sources=["Netzwerk-Scan"], conn="network", only631=ports == [631])
         for d in f_avahi.result():
@@ -459,8 +495,17 @@ def discover(cfg, subnets=None, scan=True, progress=lambda n=1: None, total=lamb
                     results[ip]["only631"] = False
         progress()
 
+    for ip, pre in early.items():   # schon abgefragt: Angaben übernehmen
+        e = results.get(ip)
+        if e is None:
+            continue
+        if LABEL_RE.search(str(pre.get("model", ""))) and not LABEL_RE.search(f"{e.get('model', '')} {e.get('name', '')}"):
+            e["model"] = pre["model"]
+        for k in ("model", "name", "host", "description", "snmp"):
+            if pre.get(k) and not e.get(k):
+                e[k] = pre[k]
     with concurrent.futures.ThreadPoolExecutor(8 if gentle else 32) as ex:
-        list(ex.map(_enrich, [e for e in results.values() if e.get("ip")]))
+        list(ex.map(_enrich, [e for e in results.values() if e.get("ip") and e["ip"] not in early]))
 
     conf_ips, conf_uris = _configured_index(cfg)
     out = []

@@ -2618,3 +2618,109 @@ class V214WindowsTests(unittest.TestCase):
         checks = self.w.doctor(cfg)
         self.assertFalse({"systemd", "Dienst-Benutzer"} & {c["check"] for c in checks})
         self.assertFalse([c for c in checks if c["level"] == "info"])
+
+
+class V215Tests(unittest.TestCase):
+    """2.1.5: Zugangsdatei nach dem Passwortwechsel, Suche mit Zwischenergebnissen/Abbruch, doctor ohne avahi."""
+
+    def test_access_file_removed_when_password_changed(self):
+        root = tempfile.mkdtemp(); cfg = lp.Config(root); f = os.path.join(root, "zugang.txt")
+        orig = lp.ACCESS_FILE; lp.ACCESS_FILE = f
+        try:
+            lp.set_account(cfg, "admin", "Gg5h-Test-1234")
+            with open(f, "w", encoding="utf-8") as h:
+                h.write("| Benutzer:  admin |\n| Passwort:  Gg5h-Test-1234 |\n")
+            self.assertFalse(lp.access_file_cleanup(cfg)); self.assertTrue(os.path.exists(f))
+            lp.set_account(cfg, "admin", "neues-Passwort-1")
+            self.assertTrue(lp.access_file_cleanup(cfg)); self.assertFalse(os.path.exists(f))
+            self.assertFalse(lp.access_file_cleanup(cfg))
+        finally:
+            lp.ACCESS_FILE = orig
+
+    def test_discovery_streams_and_cancels(self):
+        cfg = lp.Config(tempfile.mkdtemp()); d = lp.Discovery(); seen, go = [], threading.Event()
+        def fake(cfg, subnets, scan, progress, total, networks, found, cancelled, step):
+            total(3); step("net"); progress(); found({"key": "1", "title": "A"}); seen.append(1); go.wait(5)
+            seen.append(cancelled()); found({"key": "2", "title": "B"}); return [{"key": "3"}]
+        orig = lp.discover; lp.discover = fake
+        try:
+            self.assertTrue(d.start(cfg)); 
+            for _ in range(100):
+                if seen: break
+                time.sleep(0.02)
+            s = d.snapshot(); self.assertEqual([r["key"] for r in s["results"]], ["1"]); self.assertTrue(s["running"])
+            d.cancel(); self.assertFalse(d.snapshot()["running"]); go.set(); time.sleep(0.2)
+            self.assertEqual(seen, [1, True]); self.assertEqual([r["key"] for r in d.snapshot()["results"]], ["1"])
+            self.assertTrue(d.start(cfg)); time.sleep(0.3); self.assertEqual([r["key"] for r in d.snapshot()["results"]], ["3"])
+        finally:
+            lp.discover = orig
+
+    def test_doctor_prints_info_level(self):
+        orig = lp.doctor; lp.doctor = lambda cfg: [{"level": "info", "check": "Bonjour-Suche", "detail": "nicht installiert"}]
+        try:
+            with self.assertRaises(SystemExit) as e:
+                lp.cmd_doctor(None, type("A", (), {})())
+            self.assertEqual(e.exception.code, 0)
+        finally:
+            lp.doctor = orig
+
+    def test_msi_start_keeps_downgrade(self):
+        src = read(os.path.join(HERE, "..", "packaging", "windows", "linprint-start.py"))
+        d = tempfile.mkdtemp(); app = os.path.join(d, "app"); os.mkdir(app); ns = {"os": os, "re": re, "shutil": shutil}
+        ship, tgt = os.path.join(app, "linprint.py"), os.path.join(d, "linprint.py")
+        ns.update(ROOT=d, APP=app, SHIPPED=ship, TARGET=tgt)
+        exec(src[src.index("def version("):src.index("def guard(")], ns)
+        def put(p, v):
+            with open(p, "w") as f: f.write(f'VERSION = "{v}"\n')
+        ver = lambda: ns["version"](tgt)
+        put(ship, "2.1.6"); ns["install_files"](); self.assertEqual(ver(), (2, 1, 6))       # Neuinstallation
+        put(tgt, "2.1.5"); ns["install_files"](); self.assertEqual(ver(), (2, 1, 5))        # Downgrade im Browser bleibt
+        put(ship, "2.1.7"); ns["install_files"](); self.assertEqual(ver(), (2, 1, 7))       # neue .msi
+        put(tgt, "2.1.9"); put(ship, "2.1.8"); ns["install_files"](); self.assertEqual(ver(), (2, 1, 9))   # neuer als die .msi
+        with open(tgt, "w") as f: f.write("kaputt")
+        ns["install_files"](); self.assertEqual(ver(), (2, 1, 8))
+
+
+class V215WindowsTests(V214WindowsTests):
+    def _with(self, rels, fn):
+        w = self.w; orig = w._linux_http_get
+        w._linux_http_get = lambda url, limit=0, accept="": json.dumps(rels).encode()
+        try:
+            return fn()
+        finally:
+            w._linux_http_get = orig
+
+    def test_no_stable_windows_release(self):
+        w = self.w; cfg = w.Config(tempfile.mkdtemp())
+        self.assertEqual(w.update_channel(cfg), "test")
+        A = lambda *n: [{"name": x, "browser_download_url": "u/" + x} for x in n]
+        rels = [{"tag_name": "v99.1", "prerelease": True, "assets": A("linprint-windows.py")}, {"tag_name": "v98.0", "prerelease": False, "assets": A("linprint.py")}]
+        cfg.set("update", "channel", "stable")
+        u = dict(self._with(rels, lambda: w.check_update(cfg)))
+        self.assertTrue(u["switch_test"]); self.assertFalse(u["error"]); self.assertFalse(u["available"])
+        rels[1]["assets"] = A("linprint.py", "linprint-windows.py")
+        u = dict(self._with(rels, lambda: w.check_update(cfg)))
+        self.assertEqual((u["latest"], u["available"], u["switch_test"], u["url"]), ("98.0", True, False, "u/linprint-windows.py"))
+        cfg.set("update", "channel", "test")
+        self.assertEqual(self._with(rels, lambda: w.check_update(cfg))["latest"], "99.1")
+
+    def test_texts_without_cups_and_sudo(self):
+        w = self.w
+        self.assertNotIn("sudo linprint", w.WEB_UI); self.assertNotIn("(CUPS)", w.WEB_UI)
+        self.assertNotIn('onclick="cupsRemove()"', w.WEB_UI)
+        self.assertIn("Büro-Drucker (Windows)", w.WEB_UI)
+        self.assertIn("Büro-Drucker (Windows)", w.I18N_BUILTIN["en"])
+        self.assertIn("(Windows)", w.FEATURE_KEYS["cups"][4])
+        self.assertIn("sudo linprint", lp.WEB_UI)
+        self.assertEqual(str(w.PrintError("bitte mit sudo ausführen:  sudo linprint x")), "bitte als Administrator ausführen:  linprint x")
+
+    def test_msi_hint(self):
+        w = self.w; cfg = w.Config(tempfile.mkdtemp()); orig = w.INSTALL_DIR; w.INSTALL_DIR = tempfile.mkdtemp()
+        try:
+            self.assertEqual(w.update_platform_info(cfg), {})
+            os.mkdir(os.path.join(w.INSTALL_DIR, "app"))
+            for v, exp in (("2.1.4", "2.1.4"), (w.MSI_MIN, None)):
+                with open(os.path.join(w.INSTALL_DIR, "app", "linprint.py"), "w") as f: f.write(f'VERSION = "{v}"\n')
+                self.assertEqual(w.update_platform_info(cfg).get("msi", {}).get("installed"), exp)
+        finally:
+            w.INSTALL_DIR = orig

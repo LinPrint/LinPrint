@@ -11,6 +11,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -209,16 +210,79 @@ class Tray : ApplicationContext
 
     public static int ShowAccess()
     {
-        string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"LinPrint\linprint-zugang.txt");
-        string t; bool ok = true;
-        try { t = File.ReadAllText(f); }
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "LinPrint");
+        string t = null, user = "admin";
+        try
+        {
+            string f = Path.Combine(dir, "linprint-zugang.txt");
+            Directory.GetFiles(dir);   // ohne Administratorrechte: Zugriff verweigert
+            if (File.Exists(f)) t = File.ReadAllText(f);
+            string ini = Path.Combine(dir, "linprint.ini");
+            if (File.Exists(ini)) { var m = Regex.Match(File.ReadAllText(ini), @"(?m)^web_user\s*=\s*(\S+)"); if (m.Success) user = m.Groups[1].Value; }
+        }
         catch (UnauthorizedAccessException)
         {   // Startmenü: ohne Administratorrechte gestartet → nachfragen
             try { Elevate(Application.ExecutablePath, "--zugang"); } catch (Win32Exception) { }
             return 0;
         }
-        catch (IOException) { ok = false; t = "Keine Zugangsdaten vorhanden – das Passwort wurde bereits geändert oder die Datei gelöscht.\r\n\r\nNeu setzen (Eingabeaufforderung als Administrator):  linprint passwd"; }
-        MessageBox.Show(t, "LinPrint – Zugangsdaten", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        catch (IOException) { }
+        string pw = "", adr = Reg("WebUrl").Replace("127.0.0.1", Environment.MachineName);
+        if (t != null)
+        {
+            var p = Regex.Match(t, @"Passwort:\s+(\S+)"); if (p.Success) pw = p.Groups[1].Value;
+            var u = Regex.Match(t, @"Benutzer:\s+(\S+)"); if (u.Success) user = u.Groups[1].Value;
+            var a = Regex.Match(t, @"Adresse:\s+(\S+)"); if (a.Success) adr = a.Groups[1].Value;
+        }
+        Application.Run(new AccessForm(adr, user, pw));
         return 0;
+    }
+
+    public static string WebUrl { get { return Reg("WebUrl"); } }
+}
+
+// Zugangsdaten zum Kopieren (ab 2.1.5)
+class AccessForm : Form
+{
+    readonly Label hint = new Label();
+
+    public AccessForm(string adr, string user, string pw)
+    {
+        Text = "LinPrint – Zugangsdaten"; Font = SystemFonts.MessageBoxFont; AutoScaleMode = AutoScaleMode.Font;
+        FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+        AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink; BackColor = Color.White; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        var g = new TableLayoutPanel { ColumnCount = 3, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(16), Dock = DockStyle.Fill };
+        var head = new Label { Text = "Anmeldung an der Weboberfläche", AutoSize = true, Font = new Font(Font.FontFamily, Font.Size + 3, FontStyle.Bold), Margin = new Padding(3, 0, 3, 12) };
+        g.Controls.Add(head, 0, 0); g.SetColumnSpan(head, 3);
+        Row(g, 1, "Adresse", adr); Row(g, 2, "Benutzer", user);
+        if (pw != "") Row(g, 3, "Passwort", pw);
+        hint.AutoSize = true; hint.MaximumSize = new Size(460, 0); hint.Margin = new Padding(3, 12, 3, 12);
+        hint.Text = pw != "" ? "Bitte nach der ersten Anmeldung das Passwort ändern. Danach zeigt dieses Fenster es nicht mehr an."
+            : "Das Passwort wurde geändert und wird hier nicht mehr angezeigt.\r\nVergessen? Eingabeaufforderung als Administrator öffnen und neu setzen:  linprint passwd";
+        g.Controls.Add(hint, 0, 4); g.SetColumnSpan(hint, 3);
+        var b = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
+        var close = new Button { Text = "Schliessen", AutoSize = true }; close.Click += (s, e) => Close();
+        var open = new Button { Text = "Weboberfläche öffnen", AutoSize = true, Enabled = Tray.WebUrl != "" };
+        open.Click += (s, e) => {   // über den Explorer: der Browser startet dann ohne Administratorrechte
+            Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + Tray.WebUrl + "/\"");
+        };
+        b.Controls.Add(close); b.Controls.Add(open); g.Controls.Add(b, 0, 5); g.SetColumnSpan(b, 3);
+        Controls.Add(g); AcceptButton = open; CancelButton = close; ActiveControl = open;
+    }
+
+    void Row(TableLayoutPanel g, int r, string name, string value)
+    {
+        g.Controls.Add(new Label { Text = name, AutoSize = true, Anchor = AnchorStyles.Left }, 0, r);
+        var t = new TextBox { Text = value, ReadOnly = true, Width = 280, Font = new Font("Consolas", Font.Size + 1), Anchor = AnchorStyles.Left, AccessibleName = name };
+        t.Enter += (s, e) => t.SelectAll();
+        g.Controls.Add(t, 1, r);
+        var c = new Button { Text = "Kopieren", AutoSize = true, AccessibleName = name + " kopieren" };
+        c.Click += (s, e) =>
+        {
+            var d = new DataObject(DataFormats.UnicodeText, value);
+            if (name == "Passwort") d.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[4]));   // nicht in Verlauf und Cloud
+            try { Clipboard.SetDataObject(d, true, 5, 100); hint.Text = name + " kopiert – mit Ctrl+V einfügen."; }
+            catch (ExternalException) { hint.Text = "Zwischenablage ist gerade belegt – bitte nochmals versuchen."; }
+        };
+        g.Controls.Add(c, 2, r);
     }
 }

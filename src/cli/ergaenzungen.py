@@ -444,11 +444,12 @@ def cmd_doctor(cfg, args):
         with open(args.export, "w", encoding="utf-8") as f:
             f.write(diagnose_report(cfg))
         return ok(f"Diagnose gespeichert: {args.export}")
-    sym = {"ok": color("32", "✓"), "warn": color("33", "!"), "error": color("31", "✗")}
+    sym = {"ok": color("32", "✓"), "warn": color("33", "!"), "error": color("31", "✗"),
+           "info": color("2", "·")}   # 2.1.5: Hinweise ohne Mangel (z. B. avahi-utils nicht installiert)
     worst = "ok"
     print(color("1", f"LinPrint {VERSION} – Diagnose\n"))
     for c in doctor(cfg):
-        print(f" {sym[c['level']]} {c['check']:<26} {c['detail']}")
+        print(f" {sym.get(c['level'], '·')} {c['check']:<26} {c['detail']}")
         if c["level"] == "error" or (c["level"] == "warn" and worst == "ok"):
             worst = c["level"]
     sys.exit(1 if worst == "error" else 0)

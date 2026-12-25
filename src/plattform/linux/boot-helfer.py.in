@@ -243,6 +243,8 @@ def firstboot(bd):
 
 def boot():
     bd = boot_dir()
+    if os.path.exists("/root/linprint-zugang.txt") and os.path.exists(ROOT + "/linprint.py"):
+        run(LP + ["-q", "info"], 60)   # 2.1.5: löscht als root die ersten Zugangsdaten, wenn das Passwort geändert wurde
     try:
         firstboot(bd)
     except Exception as e:

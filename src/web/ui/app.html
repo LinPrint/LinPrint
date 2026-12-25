@@ -32,7 +32,7 @@
   <button onclick='qAct({action:"retry"})'>Alle jetzt senden</button><button class="del" onclick='cfAsk("Warteschlange leeren","Alle wartenden Aufträge werden gelöscht und nicht gedruckt.","Alle löschen",true).then(o=>o&&qAct({action:"clear"}))'>Alle löschen</button></h2>
   <p class="hint" id="q-hint"></p><div id="queue"></div></section>
  <section class="card simple-only" id="simple-card"><h2><span id="simple-title">Übersicht</span><span class="sp"></span><a class="small" id="st-link" href="/status" target="_blank" rel="noopener">Statusseite <i data-ic="ext"></i></a><button onclick="load()" title="Aktualisieren"><i data-ic="refresh"></i></button></h2>
-  <div id="sum"></div><div class="msug" id="msug-s"></div><div id="simple"></div><div id="simple-search"></div></section>
+  <div id="sum"></div><div class="msug" id="msug-s"></div><div id="simple"></div></section>
  <section class="card simple-only" id="simple-setup" style="display:none"><h2>Einrichtung</h2>
   <p class="hint">Das Wichtigste für eine Praxis mit einem Etikettendrucker. Alles Weitere unter „Erweitert“ (oben rechts).</p>
   <div class="setup" id="setup-btns"></div></section>
@@ -47,7 +47,6 @@
    <button onclick="probe()" data-t="check">Prüfen</button>
    <button onclick="openAdd({})" data-t="manualadd">Manuell hinzufügen…</button>
   </div>
-  <div class="bar" id="s-bar" style="display:none"><div></div></div>
   <div id="s-res"></div>
  </section>
  <section class="card adv" id="pv-card"><h2>Etikett prüfen &amp; drucken</h2>
@@ -287,6 +286,7 @@
 <div id="nt"></div>
 <div id="chg"><span class="chgt"><b id="chg-n"></b><span class="lst" id="chg-l"></span></span><span class="sp"></span><button onclick="fxDiscard()">Verwerfen</button><button class="pri" onclick="fxConfirm()">Übernehmen …</button></div>
 <dialog id="cf-dlg" class="cf"></dialog>
+<dialog id="fs-dlg" class="cf fs"></dialog>
 <div id="dbg" class="dbgw" hidden><div class="hd" ondblclick="dbgSize('min')"><b>Debugging-Notizen</b><span class="sp"></span><button title="Als Datei exportieren (mit Diagnose)" onclick="location='/ui/api/doctor/export'"><i data-ic="download"></i></button><button id="dbg-mn" title="Einklappen" aria-label="Einklappen" onclick="dbgSize('min')">▁</button><button id="dbg-mx" title="Vergrössern" aria-label="Vergrössern" onclick="dbgSize('max')">▢</button><button title="Schliessen" aria-label="Schliessen" onclick="dbgToggle(false)">×</button></div>
  <div class="bd"><p class="hint">Was beim Testen auffällt – mit Zeit und Benutzer gespeichert. Bitte <b>keine Patientendaten</b> notieren.</p>
  <textarea id="dbg-t" rows="3" maxlength="2000" placeholder="z.B. 10:42 Empfang: Etikett halb gedruckt, Rolle neu eingelegt"></textarea>

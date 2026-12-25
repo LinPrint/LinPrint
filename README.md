@@ -13,7 +13,7 @@ Zebra ZD410 · ZD411 · ZD421 · ZD621 · ZT · GK/GX · PDF · SVG · ZPL · HT
 
 *by Adrian Meier*
 
-📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.1.4.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.1.4.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.1.4.pdf)** · **[Release-Notizen 2.1.4](docs/RELEASE_NOTES_2.1.4.md)**
+📘 **[Handbuch für IT-Dienstleister (PDF)](docs/LinPrint_Handbuch_IT_2.1.5.pdf)** · **[Praxis-Handbuch (PDF)](docs/LinPrint_Praxis-Handbuch_2.1.5.pdf)** · **[Installation Pi (PDF)](docs/LinPrint_Installation_Pi_2.1.5.pdf)** · **[Release-Notizen 2.1.5](docs/RELEASE_NOTES_2.1.5.md)**
 
 🔒 [Datenschutz](docs/DATENSCHUTZ.md) · ⚖️ [Rechtliche Hinweise](docs/RECHTLICHES.md)
 
@@ -95,6 +95,7 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 <summary><b>Inhalt</b></summary>
 
 - [Auf einen Blick](#auf-einen-blick)
+- [Neu in 2.1.5](#neu-in-215)
 - [Neu in 2.1.4 (Windows-Vorschau)](#neu-in-214-windows-vorschau)
 - [Neu in 2.1.3](#neu-in-213)
 - [Neu in 2.1.2](#neu-in-212)
@@ -129,6 +130,14 @@ die Weboberfläche läuft unter `https://<pi>.local:33601`.
 </details>
 
 ---
+
+## Neu in 2.1.5
+
+Details in den [Release-Notizen](docs/RELEASE_NOTES_2.1.5.md).
+
+- **Drucker suchen in eigenem Fenster:** Balken und Schritte wie im Installer, Treffer erscheinen sofort, mehrere Drucker auf einmal hinzufügen
+- **Erste Zugangsdaten** werden nach dem Ändern des Passworts gelöscht
+- **Windows:** Zugangsdaten mit Kopieren-Knöpfen, klare Update-Meldungen, Downgrade bleibt bestehen, Hinweis auf eine neue .msi
 
 ## Neu in 2.1.4 (Windows-Vorschau)
 
@@ -235,10 +244,10 @@ Kurzfassung – alle Details in den [Release-Notizen](docs/RELEASE_NOTES_2.0.10.
 
 Für **Windows 10, Windows 11 und Windows Server ab 2016 (64 Bit)**. Zum Testen gedacht, noch nicht für den Einsatz in der Praxis.
 
-1. `LinPrint-2.1.4-x64.msi` aus dem [Release](https://github.com/LinPrint/LinPrint/releases/tag/v2.1.4) laden und doppelklicken. Die Datei ist noch nicht signiert: bei der SmartScreen-Warnung „Weitere Informationen“ → „Trotzdem ausführen“.
+1. `LinPrint-2.1.5-x64.msi` aus dem [Release](https://github.com/LinPrint/LinPrint/releases/tag/v2.1.5) laden und doppelklicken. Die Datei ist noch nicht signiert: bei der SmartScreen-Warnung „Weitere Informationen“ → „Trotzdem ausführen“.
 2. „Einfach“ wählen und installieren.
 3. Startmenü → **LinPrint Zugangsdaten anzeigen**, dann unter `http://localhost:33600` anmelden.
-4. Zebra unter **Drucker** suchen oder mit der IP hinzufügen. Per USB: zuerst den ZDesigner-Treiber installieren.
+4. **Drucker suchen**, gefundene Zebra markieren und hinzufügen, oder mit der IP hinzufügen. Per USB: zuerst den ZDesigner-Treiber installieren.
 
 | | Netzwerk | USB (ZDesigner-Treiber) |
 |---|---|---|
@@ -247,6 +256,7 @@ Für **Windows 10, Windows 11 und Windows Server ab 2016 (64 Bit)**. Zum Testen 
 | Rollenwechsel erkennen, Format vorschlagen | ja | nein, Format von Hand wählen |
 
 Befehle in der Eingabeaufforderung (als Administrator): `linprint doctor`, `linprint status`, `linprint service restart`.
+Updates: in der Weboberfläche, Kanal **Test**. Meldet LinPrint „Neue .msi empfohlen“, die neue .msi einfach darüber installieren.
 Einstellungen: `C:\ProgramData\LinPrint` · Entfernen: Einstellungen → Apps → LinPrint.
 
 ## Neu in 2.0.8

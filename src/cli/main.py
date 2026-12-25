@@ -751,6 +751,8 @@ def main(argv=None):
     resolve_printer_args(cfg, args)
     if args.cmd not in ("pkg", "uninstall", "run", "debug", "repair"):
         ensure_root_helpers(cfg)
+        if is_root():
+            access_file_cleanup(cfg)
     if (args.cmd not in ("run", "debug", "setup", "status", "service", "capture", "pkg") and not args.quiet
             and sys.stdout.isatty() and not os.environ.get("LINPRINT_NO_BANNER") and cfg.getbool("general", "cli_banner")):
         try:

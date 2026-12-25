@@ -157,6 +157,11 @@ def apply_update(cfg, report=None, user=""):
                            report=report, via="web", user=user)
 
 
+def update_platform_info(cfg):
+    """Zusätzliche Angaben für die Update-Seite je nach System (Windows: neue .msi nötig?)."""
+    return {}
+
+
 RELEASES_CACHE = {"t": 0, "list": []}
 
 

@@ -65,7 +65,7 @@ from email.policy import HTTP as HTTP_POLICY
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "2.1.4"
+VERSION = "2.1.5"
 APP = "linprint"
 NAME = "LinPrint"
 AUTHOR = "Adrian Meier"

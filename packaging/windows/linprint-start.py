@@ -68,14 +68,32 @@ def version(path):
         return ()
 
 
+def shipped_mark():
+    """Kennzeichen der mitgelieferten Datei: Version und Zeitpunkt der Installation."""
+    try:
+        return "%s %d" % (".".join(map(str, version(SHIPPED))), os.stat(SHIPPED).st_ctime)
+    except OSError:
+        return ""
+
+
 def install_files():
-    """Neuere Version aus der .msi übernehmen; eine per Update neuere Version bleibt."""
-    if version(SHIPPED) > version(TARGET):
+    """Neuere Version aus der .msi einmal übernehmen. Danach gilt, was in der Weboberfläche gewählt wird – auch ein
+    Downgrade unter die Version der .msi bleibt (ab 2.1.5), bis eine .msi neu installiert wird."""
+    mark, now = os.path.join(ROOT, "msi-version.txt"), shipped_mark()
+    try:
+        with open(mark, encoding="utf-8") as f:
+            seen = f.read().strip()
+    except OSError:
+        seen = ""
+    if not version(TARGET) or (seen != now and version(SHIPPED) > version(TARGET)):
         shutil.copyfile(SHIPPED, TARGET + ".tmp")
         os.replace(TARGET + ".tmp", TARGET)
         for old in (TARGET + ".bak", os.path.join(ROOT, "update-pending.json")):
             if os.path.exists(old):
                 os.remove(old)
+    if seen != now:
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(now)
     docs = os.path.join(APP, "docs")
     if os.path.isdir(docs):
         shutil.copytree(docs, os.path.join(ROOT, "docs"), dirs_exist_ok=True, copy_function=shutil.copyfile)

@@ -267,7 +267,8 @@ class WebHandler(BaseHandler):
                 check_update(self.cfg)
             return self.send_json({**UPDATE, "current": VERSION, "repo": self.cfg.get("update", "repo"),
                                    "history": update_history(self.cfg)[-30:][::-1], "backups": list_update_backups(self.cfg),
-                                   "risk": queue_risk(self.cfg), **installed_notes(self.cfg, q.get("check"))})
+                                   "risk": queue_risk(self.cfg), **installed_notes(self.cfg, q.get("check")),
+                                   **update_platform_info(self.cfg)})
         if path == "/ui/api/zebra":
             try:
                 return self.send_json(zebra_details(get_raw(self.cfg, q.get("name", ""))))
@@ -656,6 +657,7 @@ class WebHandler(BaseHandler):
                 raise ValueError("Die neuen Passwörter stimmen nicht überein")
             set_account(self.cfg, new_user, new_pw)
             log.info("Admin-Konto geändert (%s) über die Weboberfläche", new_user)
+            access_file_cleanup(self.cfg)
             hours = int(self.cfg.get("security", "session_hours", "12"))
             return self.send_json({"ok": True}, extra={"Set-Cookie": self.cookie(make_session(self.cfg, new_user), hours * 3600)})
         if path == "/ui/api/printers/add":
@@ -664,6 +666,7 @@ class WebHandler(BaseHandler):
                                     str(data.get("device", "")), data.get("language", "zpl"), data.get("dpi", "auto"),
                                     data.get("usb_id", ""), data.get("model", ""))
             self._set_default(entry["name"], data.get("set_default"))
+            STATUS_CACHE["time"] = 0   # 2.1.5: neuer Drucker sofort in der Übersicht, nicht erst nach 15 s
             result["printer"] = entry
         elif path == "/ui/api/debug/preview":
             result.update(text=debug_report(self.cfg, data.get("parts") or ["diag", "log", "notes"], bool(data.get("anon"))),
@@ -718,6 +721,7 @@ class WebHandler(BaseHandler):
                 if self.cfg.get("printers", k) == name:
                     self._set_default("", k)
             log.info("Drucker entfernt: %s", name)
+            STATUS_CACHE["time"] = 0
         elif path == "/ui/api/cups/add":
             name = cups_add(str(data.get("name", "")), str(data.get("uri", "")).strip(),
                             data.get("model") or "everywhere", data.get("description", ""), data.get("location", ""))
@@ -842,6 +846,8 @@ class WebHandler(BaseHandler):
                 parse_subnets(subnets)
             if not DISCOVERY.start(self.cfg, subnets, scan=data.get("scan", True)):
                 raise ValueError("Es läuft bereits eine Suche")
+        elif path == "/ui/api/discover/cancel":
+            DISCOVERY.cancel()
         elif path == "/ui/api/probe":
             result["device"] = probe_host(self.cfg, str(data.get("ip", "")))
         elif path == "/ui/api/queue":

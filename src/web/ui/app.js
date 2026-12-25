@@ -494,15 +494,7 @@ function changeAddr(){const p=S.raw[0];if(!p)return;if(p.conn==="usb")return toa
  $("ca-go").onclick=async()=>{const ip=$("ca-ip").value.trim(),port=$("ca-port").value.trim();if(!ip)return;const g=$("ca-go");g.disabled=true;g.textContent=T("Prüfe …");
   try{const r=await api("/ui/api/printers/address",{name:p.name,ip,port});d.close();toast(T("Adresse geändert")+": "+p.name+" → "+r.ip+":"+r.port,true);load()}
   catch(e){g.disabled=false;g.textContent=T("Prüfen & Speichern");toast(e.message,false)}}}
-function simpleSearch(){$("simple-search").innerHTML='<p class="hint" style="margin-top:14px">Suche läuft – Netzwerk und USB …</p>';startSearch()}
-function renderSimpleSearch(){const box=$("simple-search");if(!box||!document.body.classList.contains("simple")||!D||(!D.running&&!D.finished))return;
- const z=(D.results||[]).filter(d=>d.label||d.raw_port);
- box.innerHTML=`<h4 style="margin-top:16px">${D.running?"Suche läuft …":z.length+" Etikettendrucker gefunden"}</h4>`+(z.length?`<div class="setup">${z.map(d=>{const i=RES.indexOf(d);
-  return d.configured?`<button disabled>${ic("printer")}<span class="tx"><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · bereits eingerichtet</span></span></button>`
-   :`<button onclick="openAdd(RES[${i}])">${ic("printer")}<span class="tx"><b>${esc(d.title)}</b><span>${esc(d.ip||d.device||"")} · übernehmen…</span></span></button>`}).join("")}</div>`
-  :(D.running?"":'<p class="hint">Kein Etikettendrucker gefunden. Ist er eingeschaltet und am Netzwerk/USB? Sonst „Manuell hinzufügen“.</p>'))
- /* 2.0.4: sind schon Drucker eingerichtet, nur kurz „keine weiteren“ statt „0 gefunden“ */
- if(!D.running&&S.raw.length&&!z.filter(d=>!d.configured).length)box.innerHTML=`<p class="small" style="margin-top:14px">${esc(T("Keine weiteren Drucker gefunden."))}</p>`}
+function simpleSearch(){startSearch()}
 function renderSimple(){$("simple-title").textContent=S.raw.length===1?"Mein Etikettendrucker":"Übersicht";renderSetup();
  const b=S.branding||{};$("st-link").style.display=b.status_page?"":"none";
  if(S.raw.length===1&&S.single){$("sum").innerHTML="";renderSingle();return renderRecent()}
@@ -623,7 +615,6 @@ function swSet(id,on){const b=$(id);b.classList.toggle("is-on",on);b.setAttribut
 function brandAsk(k){const on=!BRAND[k],lab={status_page:"Statusseite ohne Login",status_actions:"Testetikett und „Fortsetzen“ ohne Login"}[k];
  cfAsk("Änderung bestätigen",`<table><tr><td>${esc(T(lab))}</td><td class="o">${esc(T(on?"Aus":"Ein"))}</td><td class="a">→</td><td class="n${on?"":" off"}">${esc(T(on?"Ein":"Aus"))}</td></tr></table>`,"Bestätigen",false,true)
  .then(o=>o&&brandSet({[k]:on}))}
-function goSearch(){try{localStorage.setItem("lp-mode","advanced")}catch(e){}showMode();setTimeout(()=>{const el=$("search-card");if(el)el.scrollIntoView({behavior:"smooth"});startSearch()},200)}
 const simpleAct=(n,a)=>act(async()=>{await api("/ui/api/zebra/action",{name:n,action:a});toast({calibrate:"Kalibrierung gestartet – der Drucker schiebt kurz Etiketten vor",feed:"Ein Etikett vorgeschoben",config:"Konfigurationsetikett wird gedruckt"}[a]||"Fortgesetzt")});
 /* 2.0.4: vereinfachte Ansicht – Vorschub und Konfigurationsetikett im ⋯-Menü; Entfernen nur in der erweiterten Ansicht */
 /* 2.0.5: Vorschub/Konfigurationsetikett als ganze Knöpfe, wenn sie in die Zeile passen – sonst im ⋯-Menü */
@@ -1013,7 +1004,7 @@ let NAV_TIP={el:null,t:0};
 function navTip(t){let b=$("nav-tip");if(!t){if(b)b.hidden=true;return}
  if(!b){b=document.createElement("div");b.id="nav-tip";b.setAttribute("role","tooltip");document.body.appendChild(b)}
  let html="";if(t.dataset.g!=null){const g=+t.dataset.g,nb=$("nb-"+g),k=NAV_KEY.indexOf(g);
-  const help=T(NAV_HELP[g]||"").split(" · ").filter(x=>!(navOff("sys-card")&&/CUPS/.test(x))).join(" · ");
+  const help=T(NAV_HELP[g]||"").split(" · ").filter(x=>!(navOff("sys-card")&&/CUPS|Windows/.test(x))).join(" · ");
   html=`<b>${esc(T(NAV[g][0]))}</b>${nb&&nb.title?`<span class="r ${nb.classList.contains("bad")?"bad":"warn"}">● ${esc(nb.title)}</span>`:""}<span>${esc(help)}</span>${k>=0?`<span class="k">Alt+${k+1}</span>`:""}`}
  else if(t.id==="nav-srch")html=`<b>${esc(T("Suchen"))}</b><span>${esc(T("Menü, Einstellungen, Drucker, PCs und Befehle"))}</span><span class="k">Strg+K · /</span>`;
  else if(t.id==="nav-ver")html=`<b>${esc(T("Über LinPrint"))}</b><span>${esc(T(NAV_HELP[navIdx("info-card")]||""))}</span>`;
@@ -1071,7 +1062,7 @@ async function renderUpdate(check){const e=$("upd");if(check)e.innerHTML='<p cla
   <span>Repository</span><span><code>${esc(u.repo)}</code></span><span>Geprüft</span><span>${esc((u.checked||"noch nie").replace("T"," "))}</span>
   <span>Kanal</span><span class="btns"><button class="${(S.update_channel||"stable")==="stable"?"pri":""}" onclick="${(S.update_channel||"stable")==="stable"?"":"setChannel('stable')"}">Stabil</button><button class="${S.update_channel==="test"?"pri":""}" onclick="${S.update_channel==="test"?"":"setChannel('test')"}">Test</button>
    ${u.prerelease?` <span class="tag">Vorabversion</span>`:""}</span></div>
-  ${u.error?`<div class="alert bad" style="margin-top:10px">${esc(u.error)}</div>`:""}${u.info?`<div class="alert ok" style="margin-top:10px">${esc(u.info)}</div>`:""}
+  ${u.error?`<div class="alert bad" style="margin-top:10px">${esc(u.error)}</div>`:""}${u.info?`<div class="alert ${u.switch_test?"":"ok"}" style="margin-top:10px">${esc(T(u.info))}${u.switch_test?`<div class="btns" style="margin-top:8px"><button class="pri" onclick="setChannel('test')">${esc(T("Zum Kanal „Test“ wechseln"))}</button></div>`:""}</div>`:""}${updMsi(u)}
   ${u.available?`<div class="alert" style="margin-top:10px">Version ${esc(u.latest)} ist verfügbar.</div>${u.notes?`<h4>Änderungen</h4><div class="notes">${mdLite(u.notes)}</div>`:""}
    <div style="margin-top:10px"><button class="pri" id="upd-btn" onclick="doUpdate()">Jetzt aktualisieren</button></div>`:(u.latest&&!u.error&&!u.info?`<div class="alert ok" style="margin-top:10px">LinPrint ist aktuell.</div>`:"")}
   ${updCurrent(u)}
@@ -1079,6 +1070,9 @@ async function renderUpdate(check){const e=$("upd");if(check)e.innerHTML='<p cla
    <p class="hint">Zum Beispiel zuerst auf eine Zwischenversion statt direkt auf die neueste – oder zurück auf eine ältere Version.</p>
    <div class="btns"><button onclick="loadVersions()" id="v-load">Verfügbare Versionen anzeigen</button></div><div id="v-list"></div></div>${updHist(u)}`;return u}
 /* 2.1.1 (Punkt 7): „Was ist neu“ auch für die installierte Version – nicht nur, wenn ein Update ansteht */
+/* 2.1.5 (Punkt 31): Windows – Dienst-Starter, Tray und Hilfsprogramme kommen nur mit der .msi */
+function updMsi(u){return u.msi?`<div class="alert warn" style="margin-top:10px"><b>${esc(T("Neue .msi empfohlen"))}</b><br>${esc(T("LinPrint {0} läuft, die Hilfsprogramme stammen aber noch aus Version {1}. Die neue .msi einfach darüber installieren – Einstellungen bleiben erhalten.").replace("{0}",u.current).replace("{1}",u.msi.installed))}
+ <div class="btns" style="margin-top:8px"><a class="btn" href="${esc(u.msi.url)}" target="_blank" rel="noopener">${ic("download")} ${esc(T("Zum Download auf GitHub"))}</a></div></div>`:""}
 function updCurrent(u){const w=u.current_whats_new||[];if(!w.length&&!u.current_notes)return"";
  return `<details class="upd-cur" style="margin-top:12px"${u.available?"":" open"}><summary><b>${esc(T("Was ist neu in {0}").replace("{0}",u.current))}</b> <span class="small">(${esc(T("installiert"))})</span></summary>
   ${w.length?`<ul>${w.map(x=>`<li>${esc(T(x))}</li>`).join("")}</ul>`:""}
@@ -1093,7 +1087,8 @@ async function loadVersions(){const box=$("v-list");box.innerHTML='<p class="emp
  let r;try{r=await api("/ui/api/update/releases")}catch(e){box.innerHTML=`<div class="alert bad">${esc(e.message)}</div>`;return}
  if(!r.releases.length){box.innerHTML='<p class="hint">Auf GitHub ist noch keine Version veröffentlicht.</p>';return}
  const cmp=(a,b)=>{const x=a.split(".").map(Number),y=b.split(".").map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)-(y[i]||0)}return 0};
- VREL=r.releases;$("v-load").style.display="none";
+ VREL=r.releases;if(!r.releases.some(v=>cmp(v.tag,r.current)!==0)){box.innerHTML=`<p class="hint">${esc(T("Es gibt in diesem Kanal keine andere Version als die installierte."))}</p>`;return}   /* 2.1.5 */
+ $("v-load").style.display="none";
  box.innerHTML=`<label>Version<select id="v-sel" onchange="showVer()">${r.releases.map(v=>{const c=cmp(v.tag,r.current);
   return `<option value="${esc(v.tag)}"${c===0?" disabled":""}>${esc(v.tag)} · ${esc(v.date)} · ${c===0?"installiert":c>0?"neuer":"älter (Downgrade)"}${v.prerelease?" · Vorabversion":""}</option>`}).join("")}</select></label>
   <p class="small" style="color:var(--mute)">${esc(T(r.channel==="test"?"Test-Kanal: alle Versionen, auch Vorabversionen.":"Stabiler Kanal: nur stabile Versionen. Vorabversionen im Test-Kanal."))}</p>
@@ -1119,7 +1114,9 @@ async function updCheckDlg(){const ch=T((S.update_channel||"stable")==="test"?"T
  else if(u.available){h=`<div class="alert warn"><b>${esc(T("Update {0} verfügbar").replace("{0}",u.latest))}</b> · ${esc(T("installiert"))}: ${esc(u.current)}</div>`+
   (u.notes?`<pre class="small" style="white-space:pre-wrap;max-height:200px;overflow:auto;margin:10px 0 0">${esc(String(u.notes).slice(0,900))}</pre>`:"");
   $("ucd-ft").insertAdjacentHTML("beforeend",`<button class="pri" onclick="$('cf-dlg').close();doUpdate()">${esc(T("Installieren …"))}</button>`)}
+ else if(u.switch_test)h=`<div class="alert">${esc(T(u.info))}<div class="btns" style="margin-top:8px"><button class="pri" onclick="setChannel('test').then(updCheckDlg)">${esc(T("Zum Kanal „Test“ wechseln"))}</button></div></div>`;
  else h=`<div class="alert ok"><b>${esc(T("LinPrint {0} ist aktuell").replace("{0}",u.current))}</b></div>`;
+ h+=updMsi(u);
  $("ucd").innerHTML=h+`<p class="small" style="margin-top:10px">${esc(T("Kanal"))}: ${esc(ch)}${when?" · "+esc(T("geprüft"))+" "+esc(when):""}</p>`}
 /* 2.0.5: Fortschritt langer Vorgänge im eigenen Fenster – schliessbar, läuft weiter; oben eine Pille zum Wiederöffnen */
 function progDlg(title){let d=$("prog-dlg");if(!d){d=document.createElement("dialog");d.id="prog-dlg";d.className="cf";document.body.appendChild(d)}
@@ -1407,11 +1404,92 @@ async function zAction(a){if(["cancel","reset"].includes(a)&&!await cfAsk("Befeh
 async function zSave(){if(!await cfAsk("Druckereinstellungen speichern",T("Die Einstellungen werden an {0} gesendet und im Drucker dauerhaft gespeichert.").replace("{0}",ZN),"Speichern"))return;try{await api("/ui/api/zebra/settings",{name:ZN,darkness:$("z-dark").value,speed:$("z-speed").value,method:$("z-method").value,media:$("z-media").value,width:$("z-width").value,length:$("z-len").value});toast("Einstellungen gespeichert")}catch(e){toast(e.message,false)}}
 async function zSend(){try{const r=await api("/ui/api/zebra/send",{name:ZN,zpl:$("z-cmd").value});const o=$("z-out");o.style.display="block";o.textContent=r.reply||"(keine Antwort)"}catch(e){toast(e.message,false)}}
 // ---- Suche ----
-async function startSearch(){try{await api("/ui/api/discover",{subnets:$("s-net").value});poll()}catch(e){toast(e.message,false)}}
-async function poll(){clearTimeout(pollT);D=await api("/ui/api/discover");const bar=$("s-bar");
- $("s-btn").disabled=D.running;bar.style.display=D.running?"block":"none";bar.firstChild.style.width=(D.total?Math.round(100*D.progress/D.total):5)+"%";
- renderResults(D.results,D.running?`Suche läuft in ${esc(D.networks.join(", "))} und an USB …`:(D.finished?`${D.results.length} Gerät(e) gefunden.`:""));
- renderSimpleSearch();if(D.error)toast(D.error,false);if(D.running)pollT=setTimeout(poll,800);else if(D.finished)load()}
+/* 2.1.5 (Punkt 27): Suche im eigenen Fenster wie ein Installer – suchen, auswählen, hinzufügen, fertig */
+let FS=null;
+async function startSearch(){
+ FS={view:"list",sel:{},name:{},extra:[],res:[],off:false};const d=$("fs-dlg");d.oncancel=e=>{e.preventDefault();fsClose()};
+ D={running:true,results:[],networks:[],progress:0,total:0,step:"usb"};fsRender();if(!d.open)d.showModal();
+ try{await api("/ui/api/discover",{subnets:$("s-net").value})}
+ catch(e){if(!/bereits eine Suche/.test(e.message)){D={running:false,finished:"x",results:[],networks:[],error:e.message};return fsRender()}}
+ poll()}
+async function poll(){clearTimeout(pollT);const f=FS;let x;try{x=await api("/ui/api/discover")}catch(e){x={...(D||{results:[],networks:[]}),running:false,finished:"x",error:e.message}}
+ if(f!==FS)return;D=x;$("s-btn").disabled=D.running;
+ renderResults(D.results,D.running?`${esc(T("Suche läuft …"))}`:(D.finished?`${D.results.length} Gerät(e) gefunden.`:""));
+ if(FS)fsRender();if(D.running)pollT=setTimeout(poll,600);else if(D.finished)load()}
+async function fsClose(){if(FS&&FS.view==="add")return;const run=D&&D.running;clearTimeout(pollT);FS=null;$("fs-dlg").close();$("s-btn").disabled=false;
+ if(run){try{await api("/ui/api/discover/cancel",{})}catch(e){}poll()}}
+const fsList=()=>[...D.results,...FS.extra.filter(e=>!D.results.some(d=>d.key===e.key))];
+const fsUris=d=>{const u=d.uris||{};return u.ipps||u.ipp||""};
+/* Haken möglich: Etikettendrucker direkt; Büro-Drucker nur mit eingeschaltetem CUPS und IPP. Alles andere über „Einrichten …“ */
+const fsKind=d=>d.configured?"":d.label&&d.suggest==="raw"?"raw":d.office&&S.lpadmin&&S.cups_enabled&&fsUris(d)?"cups":"";
+function fsName(d,i){if(FS.name[d.key]!=null)return FS.name[d.key];
+ const used=new Set([...allNames(),...Object.entries(FS.name).filter(x=>x[0]!==d.key).map(x=>x[1])].map(x=>x.toLowerCase())),b=d.suggested_name||"Drucker";
+ let n=b,k=2;while(used.has(n.toLowerCase()))n=b+"_"+k++;return FS.name[d.key]=n}
+function fsRow(d){const k=fsKind(d);if(k&&FS.sel[d.key]===undefined)FS.sel[d.key]=k==="raw";
+ const on=k&&FS.sel[d.key],J1=J(d.key),ad=d.ip||d.device||(d.conn==="usb"?"USB":""),how=d.device||/^usb/.test(d.conn||"")?"USB":T("Netzwerk");
+ return `<div class="fs-r${d.configured?" off":""}"><label class="fs-m">${k?`<input type="checkbox"${on?" checked":""} onchange="fsSel(${J1},this.checked)">`:`<span class="fs-i">${ic(d.configured?"check":"printer")}</span>`}
+  <span class="fs-t"><b>${esc(d.title)}</b><span class="small">${esc(ad===how?how:how+" · "+ad)}${d.configured?` · ${esc(T("bereits eingerichtet"))}: ${esc(d.configured)}`:""}</span></span></label>
+  ${on?`<label class="fs-n"><span class="small">${esc(T("Name"))}</span><input maxlength="60" autocomplete="off" spellcheck="false" value="${esc(fsName(d))}" data-k="${esc(d.key)}" oninput="FS.name[this.dataset.k]=this.value;fsFoot()"></label>`:""}
+  ${!k&&!d.configured?`<button onclick="fsSetup(${J1})">${esc(T("Einrichten …"))}</button>`:""}</div>`}
+function fsSel(k,v){FS.sel[k]=v;fsRender(true)}
+function fsSetup(k){const d=fsList().find(x=>x.key===k);fsClose();openAdd(d)}
+const fsPicked=()=>fsList().filter(d=>fsKind(d)&&FS.sel[d.key]);
+function fsBar(p,title,sub,cls){return `<div class="fs-p ${cls||""}"><div class="up-h"><b>${esc(title)}</b><span>${p==null?"":p+" %"}</span></div><div class="up-bar"><div style="width:${p==null?100:p}%"></div></div><div class="small">${esc(sub)}</div></div>`}
+function fsPct(){if(!D.running)return 100;const p=D.total?Math.floor(96*Math.min(1,D.progress/D.total)):2;FS.pct=Math.max(FS.pct||2,p);return FS.pct}
+/* Kopf mit Schritten wie im Installer */
+function fsHead(n){const st=["Suchen","Auswählen","Hinzufügen","Fertig"];
+ return `<div class="fs-h"><h3>${esc(T("Drucker suchen"))}</h3><ol>${st.map((x,i)=>`<li class="${i<n?"ok":i===n?"on":""}">${esc(T(x))}</li>`).join("")}</ol></div>`}
+/* Nur neu zeichnen, wenn sich etwas geändert hat – sonst verliert das Namensfeld beim Tippen den Cursor */
+function fsRender(force){if(!FS||FS.view!=="list")return;const d=$("fs-dlg"),l=fsList(),sig=JSON.stringify([l.map(x=>[x.key,x.title,x.configured,x.suggest]),D.running,D.error,FS.sel]);
+ if(!$("fs-top"))d.innerHTML=`<div id="fs-top"></div><div class="bd"><div id="fs-bar"></div><div id="fs-l"></div></div><div class="ft" id="fs-ft"></div>`;
+ $("fs-top").innerHTML=fsHead(D.running?0:1);
+ const nets=(D.networks||[]).join(", "),z=l.filter(x=>x.label),neu=z.filter(x=>!x.configured).length,
+  step=D.step==="usb"?T("USB-Anschlüsse werden geprüft"):D.step==="info"?T("Modelle werden abgefragt"):T("Netzwerk {0} wird geprüft").replace("{0}",nets||"…");
+ const fin=neu===1?T("1 neuer Etikettendrucker gefunden"):neu?T("{0} neue Etikettendrucker gefunden").replace("{0}",neu):T(z.length?"Keine weiteren Etikettendrucker gefunden":"Kein Etikettendrucker gefunden");
+ $("fs-bar").innerHTML=D.error?`<div class="alert bad">${esc(T("Suche fehlgeschlagen"))}: ${esc(T(D.error))}</div>`:D.running?fsBar(fsPct(),T("Drucker werden gesucht"),step):fsBar(null,fin,nets?T("Durchsucht: {0} und USB").replace("{0}",nets):T("Durchsucht: USB"),neu?"ok":"");
+ if(!force&&sig===FS.sig)return fsFoot();FS.sig=sig;
+ const of=l.filter(x=>!x.label&&x.office),ot=l.filter(x=>!x.label&&!x.office),
+  open={};document.querySelectorAll("#fs-l details").forEach(e=>open[e.id]=e.open);
+ const grp=(id,t,a)=>a.length?`<details id="${id}"${open[id]?" open":""}><summary>${esc(T(t))} (${a.length})</summary>${a.map(fsRow).join("")}</details>`:"";
+ const more=`<div class="row fs-ip"><label>${esc(T("IP-Adresse des Druckers"))}<input id="fs-ip" inputmode="decimal" autocomplete="off" placeholder="192.168.1.50" value="${esc(($("fs-ip")||{}).value||"")}" onkeydown="if(event.key==='Enter')fsProbe()"></label>
+   <button id="fs-pb" onclick="fsProbe()">${esc(T("Prüfen"))}</button><button onclick="fsClose();openAdd({suggest:'raw'})">${esc(T("Manuell hinzufügen…"))}</button></div><div class="small" id="fs-pm"></div>`;
+ const none=!D.running&&!z.length?`<ul class="fs-tip"><li>${esc(T("Ist der Drucker eingeschaltet?"))}</li><li>${esc(T("Ist er am gleichen Netzwerk oder per USB angeschlossen?"))}</li><li>${esc(T("Ist er in einem anderen Netz, die IP-Adresse unten eingeben."))}</li></ul>`:"";
+ const ae=document.activeElement,fk=ae&&ae.dataset?ae.dataset.k:null,fp=fk?ae.selectionStart:0;
+ $("fs-l").innerHTML=z.map(fsRow).join("")+none+grp("fs-of","Büro-/Dokumentdrucker",of)+grp("fs-ot","Andere Geräte",ot)+(D.running?"":`<details id="fs-mo"${open["fs-mo"]||(!z.length&&open["fs-mo"]===undefined)?" open":""}><summary>${esc(T("Drucker nicht dabei?"))}</summary>${more}</details>`);
+ if(fk){const e=[...document.querySelectorAll("#fs-l input[data-k]")].find(x=>x.dataset.k===fk);if(e){e.focus();e.setSelectionRange(fp,fp)}}
+ fsFoot()}
+function fsFoot(){if(!FS||FS.view!=="list")return;const p=fsPicked(),nm=p.map(d=>fsName(d).trim()),low=nm.map(x=>x.toLowerCase()),have=allNames().map(x=>x.toLowerCase());
+ const bad=nm.some(x=>!x)?T("Name fehlt"):low.some((x,i)=>low.indexOf(x)!==i||have.includes(x))?T("Jeder Drucker braucht einen eigenen Namen"):"";
+ const h=`<span class="small fs-e">${esc(bad)}</span>`+(D.running?`<button onclick="fsClose()">${esc(T("Abbrechen"))}</button>`
+   :`<button onclick="fsClose()">${esc(T("Schliessen"))}</button><button onclick="startSearch()">${ic("refresh")} ${esc(T("Nochmals suchen"))}</button>`)
+  +(p.length||!D.running?`<button class="pri" ${p.length&&!bad&&!D.running?"":"disabled"} onclick="fsAdd()">${esc(p.length===1?T("1 Drucker hinzufügen"):p.length?T("{0} Drucker hinzufügen").replace("{0}",p.length):T("Hinzufügen"))}</button>`:"");
+ if($("fs-ft").dataset.h!==h){$("fs-ft").dataset.h=h;$("fs-ft").innerHTML=h}}
+async function fsProbe(){const ip=$("fs-ip").value.trim(),m=$("fs-pm"),b=$("fs-pb");if(!ip)return;b.disabled=true;m.textContent=T("Prüfe …");const f=FS;
+ try{const d=(await api("/ui/api/probe",{ip})).device;if(f!==FS)return;
+  if(!d.reachable)m.textContent=T("Drucker nicht erreichbar – eingeschaltet? Netzwerkkabel? IP richtig?");
+  else{FS.extra=[...FS.extra.filter(x=>x.key!==d.key),d];fsRender(true);const n=$("fs-pm");if(n)n.textContent=T("Gefunden: {0}").replace("{0}",d.title)}}
+ catch(e){m.textContent=e.message}finally{const x=$("fs-pb");if(x)x.disabled=false}}
+async function fsAdd(){const todo=fsPicked().map(d=>({d,kind:fsKind(d),name:fsName(d).trim(),st:""}));if(!todo.length)return;FS.view="add";FS.res=todo;let i=0;
+ for(const t of todo){t.st="run";fsAddView(i/todo.length*100,t);
+  try{const def=t.kind==="raw"&&!S.defaults.label&&!todo.some(x=>x.def)?"label":"";
+   if(t.kind==="raw"){const r=await api("/ui/api/printers/add",{name:t.name,conn:t.d.device?"usb":"network",ip:t.d.ip||"",port:t.d.raw_port||9100,device:t.d.device||"",usb_id:t.d.usb_id||"",model:t.d.model||"",language:"zpl",dpi:"auto",set_default:def});
+    t.msg=r.printer.dpi+" dpi";t.def=def}
+   else{const r=await api("/ui/api/cups/add",{name:t.name,uri:fsUris(t.d),model:"everywhere",description:t.d.title||"",location:"",set_default:""});t.name=r.name||t.name}
+   t.st="ok"}catch(e){t.st="bad";t.msg=e.message}
+  i++}
+ fsAddView(100,null);FS.view="done";try{await load()}catch(e){}fsDone()}
+const fsStat=t=>`<div class="fs-r"><span class="fs-i ${t.st}">${t.st==="ok"?ic("check"):t.st==="bad"?ic("x"):t.st==="run"?"…":ic("printer")}</span><span class="fs-t"><b>${esc(t.name)}</b><span class="small">${esc(t.d.title)}${t.msg?" · "+esc(T(t.msg)):""}</span></span>`;
+function fsAddView(p,t){$("fs-top").innerHTML=fsHead(2);$("fs-bar").innerHTML=fsBar(Math.round(p),T("Drucker werden hinzugefügt"),t?t.name:"");$("fs-l").innerHTML=FS.res.map(x=>fsStat(x)+"</div>").join("");
+ $("fs-ft").dataset.h="";$("fs-ft").innerHTML=`<button class="pri" disabled>${esc(T("Bitte warten …"))}</button>`}
+function fsDone(){if(!FS)return;const ok=FS.res.filter(t=>t.st==="ok"),bad=FS.res.length-ok.length,raw=ok.filter(t=>t.kind==="raw");
+ $("fs-top").innerHTML=fsHead(3);
+ $("fs-bar").innerHTML=fsBar(null,bad?T("{0} von {1} Druckern hinzugefügt").replace("{0}",ok.length).replace("{1}",FS.res.length):T(ok.length===1?"Drucker hinzugefügt":"Alle Drucker hinzugefügt"),bad?T("Fehler stehen beim Drucker."):T("LinPrint kann jetzt drucken."),bad?"bad":"ok");
+ $("fs-l").innerHTML=FS.res.map(t=>fsStat(t)+(t.st==="ok"&&t.kind==="raw"?`<button onclick="fsTest(${J(t.name)},this)">${esc(T("Testetikett"))}</button>`:"")+"</div>").join("")
+  +(raw.length?`<label class="fs-d">${esc(T("Standard-Etikettendrucker"))}<select onchange="fsDef(this)">${opts(S.defaults.label,esc(T("– keiner –")),false)}</select></label>`:"");
+ $("fs-ft").innerHTML=`${bad?`<button onclick="fsRetry()">${esc(T("Fehlgeschlagene nochmals versuchen"))}</button>`:`<button onclick="startSearch()">${esc(T("Weitere suchen"))}</button>`}<button class="pri focus" onclick="fsClose()">${esc(T("Fertig"))}</button>`}
+function fsRetry(){const ok=new Set(FS.res.filter(t=>t.st==="ok").map(t=>t.d.key));ok.forEach(k=>FS.sel[k]=false);FS.view="list";$("fs-ft").dataset.h="";poll();fsRender(true)}
+async function fsTest(n,b){b.disabled=true;try{await api("/ui/api/test",{printer:n,type:"zpl"});b.textContent=T("Gesendet")+" ✓"}catch(e){toast(e.message,false)}b.disabled=false}
+async function fsDef(e){try{await api("/ui/api/defaults",{label:e.value});toast(T("Gespeichert"));load()}catch(x){toast(x.message,false)}}
 function renderResults(list,head){RES=list;if(!head&&!list.length){$("s-res").innerHTML="";return}
  /* 2.0.9: Etikettendrucker und Büro-/Dokumentdrucker klar getrennt (Zebra erschien in der CUPS-Suche) */
  const row=(d)=>{const i=RES.indexOf(d);return `<tr><td><b>${esc(d.title)}</b>${d.label?'<span class="badge lab">Zebra/Etikett</span>':""}${d.office?`<span class="badge">${esc(d.office)} · ${esc(T("Büro"))}</span>`:""}<div class="small">${esc(d.name&&d.name!==d.title?d.name:"")} ${esc(d.host||"")}</div></td>
@@ -1461,7 +1539,7 @@ async function submitAdd(){const k=radio("kind"),b=$("f-ok");
   if(k==="raw"){const r=await api("/ui/api/printers/add",{name:$("f-name").value,conn:radio("conn"),ip:$("f-ip").value,port:$("f-port").value,device:$("f-dev").value,
    usb_id:ADD.usb_id||"",model:ADD.model||"",language:$("f-lang").value,dpi:$("f-dpi").value,set_default:def});toast(`✓ ${T("Drucker hinzugefügt")} – ${r.printer.name||$("f-name").value} (${r.printer.dpi} dpi)`)}
   else{const r=await api("/ui/api/cups/add",{name:$("f-name").value,uri:$("f-uri").value,model:$("f-model").value,description:$("f-desc").value,location:$("f-loc").value,set_default:def});toast("Angelegt als "+r.name)}
-  dlg.close();await load();if(D&&D.results.length)poll()}catch(e){toast(e.message,false)}finally{b.disabled=false;b.textContent="Hinzufügen"}}
+  dlg.close();await load();if(D&&D.results.length&&!D.running)poll()}catch(e){toast(e.message,false)}finally{b.disabled=false;b.textContent="Hinzufügen"}}
 /* ================= 2.0.2: Navigation, Glocke, Funktionen, Info, Web-Konsole ================= */
 IC.trash='<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>';
 IC.bell='<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>';
@@ -2028,4 +2106,4 @@ function ui202(){whatsNew();ntRender();if(!document.activeElement.closest("#fx")
  if(document.body.classList.contains("pages")!==pgOn())pgShow(location.hash.slice(1)||"g0")}
 
 showTheme();load().then(()=>{loadLogs();loadAudit().catch(()=>{});loadStats().catch(()=>{});renderUpdate(false).catch(()=>{});poll().catch(()=>{})}).catch(e=>toast(e.message,false));
-setInterval(()=>{if(document.hidden)return;/* 2.0.7: im Hintergrund nicht abfragen */if(!dlg.open&&!zdlg.open&&!adlg.open&&!sdlg.open&&!pdlg.open&&!$("cf-dlg").open&&!document.activeElement.closest("#queue,#jobs,form,.card input,.card select,#con"))load().catch(()=>{})},8000);
+setInterval(()=>{if(document.hidden)return;/* 2.0.7: im Hintergrund nicht abfragen */if(!dlg.open&&!zdlg.open&&!adlg.open&&!sdlg.open&&!pdlg.open&&!$("cf-dlg").open&&!$("fs-dlg").open&&!document.activeElement.closest("#queue,#jobs,form,.card input,.card select,#con"))load().catch(()=>{})},8000);

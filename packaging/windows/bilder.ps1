@@ -18,7 +18,7 @@ function Foto($name, $h) {
   $r = New-Object W+R
   if ($h) { [void][W]::GetWindowRect($h, [ref]$r) } else { $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $r.Ri = $s.Width; $r.B = $s.Height }
   $b = New-Object Drawing.Bitmap ($r.Ri - $r.L), ($r.B - $r.T)
-  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $b.Save("dist\bilder\$name.png"); Write-Host "BILD $name $($b.Width)x$($b.Height) $(if ($h) { [W]::Texte($h) })"
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $b.Save("dist\bilder\$name.png"); Write-Host "BILD $name $($b.Width)x$($b.Height) $(if ($h) { [W]::Texte($h) -replace "\w{4}-\w{4}-\w{4}-\w{4}", "***" })"
 }
 $msi = (Get-ChildItem dist\LinPrint-*-x64.msi)[0].FullName
 Start-Process msiexec.exe -ArgumentList "/i", "`"$msi`""
@@ -35,4 +35,4 @@ Foto "8-desktop" $null
 Write-Host "BILD Prozesse: $((Get-Process LinPrintTray, msiexec -ErrorAction Ignore).Name -join ', ')"
 Taste "%f"; Start-Sleep 12; Foto "9-nach-fertig" $null
 Write-Host "BILD Fenster danach: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.Name + ': ' + $_.MainWindowTitle }) -join ' | ')"
-$h = [W]::FindWindow([NullString]::Value, "LinPrint – Zugangsdaten"); if ($h -ne [IntPtr]::Zero) { Write-Host "BILD Zugangsdaten-Fenster: $(([W]::Texte($h)) -replace 'Passwort:\s+\S+', 'Passwort: ***')" }
+$h = [W]::FindWindow([NullString]::Value, "LinPrint – Zugangsdaten"); if ($h -ne [IntPtr]::Zero) { Foto "10-zugangsdaten" $h; Write-Host "BILD Zugangsdaten-Fenster: $(([W]::Texte($h)) -replace "\w{4}-\w{4}-\w{4}-\w{4}", "***")" }

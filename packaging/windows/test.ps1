@@ -81,6 +81,20 @@ Stop-Process -Id (LpPid) -Force
 Ok "Rollback eines defekten Updates" (Wait-For 90 { (Up) -eq $ver -and -not (Test-Path "$root\update-pending.json") })
 Ok "Rollback im Verlauf" (Wait-For 20 { (Get-Content "$root\update-history.json" -Raw) -match "rollback" })
 
+# 2.1.5: Zugangsdaten mit altem Passwort verschwinden beim Start, ein Downgrade unter die Version der .msi bleibt
+"LinPrint`nBenutzer:  admin`nPasswort:  Alt1-Alt1-Alt1-Alt1" | Set-Content "$root\linprint-zugang.txt" -Encoding utf8
+$p1 = LpPid; & $cli -q service restart | Out-Host
+Ok "Alte Zugangsdaten gelöscht" (Wait-For 60 { (Up) -and (LpPid) -ne $p1 -and -not (Test-Path "$root\linprint-zugang.txt") })
+Copy-Item "$root\linprint.py" dist\linprint-neu.py -Force
+$aus = & $cli -q update --version 2.1.4 --yes 2>&1 | Out-String; Write-Host $aus
+if ($aus -match "403|429|GitHub nicht erreichbar") { Write-Host "--    GitHub begrenzt Abfragen – Downgrade ohne Download geprüft"
+  (Get-Content dist\linprint-neu.py -Raw -Encoding utf8) -replace '(?m)^VERSION = "[^"]+"', 'VERSION = "2.1.4"' | Set-Content "$root\linprint.py" -Encoding utf8NoBOM; Restart-Service LinPrint }
+Ok "Downgrade auf 2.1.4 (echte Datei von GitHub)" (Wait-For 90 { (Up) -eq "2.1.4" })
+Start-Sleep 15; Restart-Service LinPrint
+Ok "Downgrade bleibt nach dem Neustart" (Wait-For 60 { (Up) -eq "2.1.4" })
+Copy-Item dist\linprint-neu.py "$root\linprint.py" -Force; Restart-Service LinPrint
+Ok "Wieder auf $ver" (Wait-For 60 { (Up) -eq $ver })
+
 # Nochmals installieren (Reparatur/gleiche Version) behält Einstellungen; danach entfernen
 $t0 = Get-Date; Stop-Service LinPrint; Ok "Dienst beendet sich sauber" (((Get-Date) - $t0).TotalSeconds -lt 12) "$([int]((Get-Date)-$t0).TotalSeconds) s"
 Start-Service LinPrint; Ok "Dienst startet wieder" (Wait-For 60 { Up })

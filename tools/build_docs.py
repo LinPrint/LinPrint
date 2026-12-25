@@ -347,6 +347,7 @@ def it():
                  ["Anmelden", "Startmenü → LinPrint Zugangsdaten anzeigen (Administratorrechte), dann http://localhost:33600"],
                  ["Zebra", "Am besten per Netzwerk. Per USB über den ZDesigner-Treiber geht nur Drucken – kein Status, kein Erkennen der Rolle."],
                  ["Büro-Drucker", "In Windows für alle Benutzer einrichten; nur für einen Benutzer verbundene Drucker sieht der Dienst nicht."],
+                 ["Update", "Weboberfläche → Update, Kanal „Test“. Dienst-Starter, Tray und Hilfsprogramme kommen nur mit der .msi: bei „Neue .msi empfohlen“ darüber installieren."],
                  ["Prüfen", "Eingabeaufforderung als Administrator: " + c("linprint doctor") + ", " + c("linprint service restart")
                   + ". Logs: " + c("C:\\ProgramData\\LinPrint\\logs")],
                  ["Entfernen", "Einstellungen → Apps → LinPrint. Einstellungen bleiben in " + c("C:\\ProgramData\\LinPrint") + "."]]))
@@ -381,7 +382,7 @@ def pi():
     h.append(s(6, "Im Browser öffnen") + '<p><code>https://192.168.1.50:33601</code> (bzw. <code>https://linprint-empfang.local:33601</code>). '
              'Die Statusseite erscheint; mit „Anmelden“ in die Verwaltung. Die Zertifikatswarnung beim ersten Aufruf ist normal – '
              'siehe Schritt 8.</p>' + shot("login", "Anmeldung."))
-    h.append(s(7, "Drucker einrichten") + '<p>Drucker → Drucker suchen → „Hinzufügen…“. Für HP/Brother zuerst unter '
+    h.append(s(7, "Drucker einrichten") + '<p>Drucker → Drucker suchen, gefundene Zebra markieren und hinzufügen. Für HP/Brother zuerst unter '
              'Büro-/Dokumentdrucker CUPS installieren. Danach Arbeitsplätze anlegen.</p>' + shot("search", "Drucker suchen."))
     h.append(s(8, "Zertifikat auf die PCs") + '<p>Diagnose → Zertifikat verteilen: am besten zuerst „Auf eigene Zertifizierungsstelle umstellen…“, '
              'dann per RMM/GPO verteilen oder auf jedem PC die Seite <code>https://IP:33601/zertifikat</code> öffnen.</p>'

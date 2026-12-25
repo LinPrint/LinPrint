@@ -182,15 +182,185 @@ Console._kill = _console_kill
 _linux_http_get = _http_get
 
 
+NO_WINDOWS_RELEASE = "Für Windows gibt es im Kanal „Stabil“ noch keine Version. Vorabversionen für Windows kommen über den Kanal „Test“."
+
+
 def _http_get(url, limit=10 * 1024 * 1024, accept="*/*"):
-    data = _linux_http_get(url, limit, accept)
+    """GitHub-Antworten auf die Windows-Dateien reduzieren. Releases ohne Windows-Datei (nur Raspberry Pi) zählen
+    nicht: „latest“ ist deshalb das neueste stabile Release mit Windows-Datei, sonst 404 wie „kein Release“."""
     if "api.github.com" not in url or "/releases" not in url:
-        return data
-    js = json.loads(data)
-    for rel in (js if isinstance(js, list) else [js]):
-        rel["assets"] = [dict(a, name=a["name"].replace("linprint-windows.py", "linprint.py")) for a in rel.get("assets", [])
-                         if str(a.get("name", "")).startswith("linprint-windows.py")]
-    return json.dumps(js).encode("utf-8")
+        return _linux_http_get(url, limit, accept)
+    latest = url.endswith("/releases/latest")
+    js = json.loads(_linux_http_get(url[:-len("/latest")] + "?per_page=40" if latest else url, limit, accept))
+    rels = []
+    for rel in js if isinstance(js, list) else [js]:
+        a = [dict(a, name=a["name"].replace("linprint-windows.py", "linprint.py")) for a in rel.get("assets", [])
+             if str(a.get("name", "")).startswith("linprint-windows.py")]
+        if a:
+            rels.append(dict(rel, assets=a))
+    if latest:
+        rels = [r for r in rels if not r.get("draft") and not r.get("prerelease")]
+        if not rels:
+            raise urllib.error.HTTPError(url, 404, "kein Release für Windows", None, None)
+        return json.dumps(max(rels, key=lambda r: _vtuple((r.get("tag_name") or "").lstrip("vV")))).encode("utf-8")
+    return json.dumps(rels).encode("utf-8")
+
+
+_linux_check_update = check_update
+
+
+def check_update(cfg):
+    """2.1.5 (Punkt 29): verständlich sagen, wenn es im stabilen Kanal noch nichts für Windows gibt."""
+    u = _linux_check_update(cfg)
+    u["switch_test"] = bool(update_channel(cfg) != "test" and not u.get("latest") and not u.get("error")
+                            and cfg.get("update", "repo", "").strip())
+    if u["switch_test"]:
+        u["info"] = NO_WINDOWS_RELEASE
+    return u
+
+
+# 2.1.5 (Punkt 31): Das Update in der Weboberfläche ersetzt nur linprint.py. Dienst-Starter, Tray, Hilfsprogramme und
+# Python kommen mit der .msi – hier steht, welche .msi diese Version mindestens braucht.
+MSI_MIN = "2.1.5"
+
+
+def msi_outdated():
+    """Version der installierten .msi, wenn sie für dieses LinPrint zu alt ist, sonst leer."""
+    v = file_version(os.path.join(INSTALL_DIR, "app", "linprint.py"))
+    return v if v != "?" and _vtuple(v) < _vtuple(MSI_MIN) else ""
+
+
+def update_platform_info(cfg):
+    old, repo = msi_outdated(), cfg.get("update", "repo", "").strip().strip("/")
+    return {"msi": {"installed": old, "url": f"https://github.com/{repo}/releases/tag/v{VERSION}"}} if old and repo else {}
+
+
+def _msi_notice():
+    old = msi_outdated()
+    if old:
+        NOTICES.add("Neue .msi empfohlen", f"LinPrint {VERSION} läuft, die Hilfsprogramme stammen aber noch aus Version {old}. "
+                    "Die neue .msi einfach darüber installieren – Einstellungen bleiben erhalten.", "#upd-card")
+
+
+# --- Texte (2.1.5, Punkt 28): Windows kennt kein CUPS und kein sudo ----------------------------------------
+_WIN_TEXT = [
+    ("LinPrint druckt danach nicht mehr auf Büro-/Dokumentdrucker. CUPS bleibt installiert – die Warteschlangen bleiben erhalten und lassen sich jederzeit wieder einschalten.",
+     "LinPrint druckt danach nicht mehr auf Büro-/Dokumentdrucker. Die Drucker bleiben in Windows eingerichtet."),
+    ("LinPrint druckt nur auf Etikettendrucker. CUPS ist installiert.", "LinPrint druckt nur auf Etikettendrucker."),
+    ("Noch kein Büro-/Dokumentdrucker. HP und Brother werden bei der Suche als Vorschlag angezeigt.",
+     "Noch kein Büro-/Dokumentdrucker. Drucker in den Windows-Einstellungen für alle Benutzer einrichten – danach erscheinen sie hier."),
+    ("{0} ist ein Büro-/Dokumentdrucker. Dafür braucht LinPrint CUPS – unter Drucker → Büro-/Dokumentdrucker einschalten bzw. installieren.",
+     "{0} ist ein Büro-/Dokumentdrucker. In den Windows-Einstellungen einrichten und hier unter Drucker → Büro-Drucker einschalten."),
+    ("PDF-Druck braucht einen normalen Drucker (CUPS) – Etikettendrucker drucken keine PDF.",
+     "PDF-Druck braucht einen normalen Drucker – Etikettendrucker drucken keine PDF."),
+    ("Kein Gerät unter /dev/usb/lp*. Drucker eingeschaltet und per USB verbunden?",
+     "Kein USB-Drucker gefunden. Drucker eingeschaltet, per USB verbunden und ZDesigner-Treiber installiert?"),
+    ("sudo linprint backup restore /opt/linprint/backups/…", r"linprint backup restore C:\\ProgramData\\LinPrint\\backups\\…"),
+    ("Die CUPS-Warteschlange wird gelöscht.", "Den Drucker in den Windows-Einstellungen entfernen."),
+    ("CUPS bewahrt Dokumente auf", "Windows bewahrt Dokumente auf"),
+    ("Büro-Drucker (CUPS) meldet einen Fehler", "Büro-Drucker meldet einen Fehler"),
+    ("Büro-Drucker (CUPS)", "Büro-Drucker (Windows)"), ("Büro-/Dokumentdrucker (CUPS)", "Büro-/Dokumentdrucker (Windows)"),
+    ("Büro (CUPS)", "Büro (Windows)"), ("Büro · CUPS", "Büro · Windows"), ("USB (CUPS)", "USB"),
+    ("benötigt root-Rechte", "braucht Administratorrechte"), ("braucht Root-Rechte", "braucht Administratorrechte"),
+    ("mit sudo ausführen", "als Administrator ausführen"), ("sudo linprint", "linprint"),
+]
+
+
+def win_text(t):
+    for a, b in _WIN_TEXT:
+        t = t.replace(a, b)
+    return t
+
+
+# Eigene Übersetzungen für die Sätze, die unter Windows anders lauten
+_WIN_I18N = {
+    "LinPrint druckt danach nicht mehr auf Büro-/Dokumentdrucker. Die Drucker bleiben in Windows eingerichtet.": (
+        "LinPrint will no longer print to office/document printers. The printers stay set up in Windows.",
+        "LinPrint n’imprimera plus sur les imprimantes de bureau/documents. Les imprimantes restent configurées dans Windows.",
+        "LinPrint non stamperà più su stampanti da ufficio/documenti. Le stampanti restano configurate in Windows."),
+    "Büro-/Dokumentdrucker sind ausgeschaltet – LinPrint druckt nur auf Etikettendrucker.": (
+        "Office/document printers are off – LinPrint only prints to label printers.",
+        "Les imprimantes de bureau/documents sont désactivées – LinPrint n’imprime que sur les imprimantes d’étiquettes.",
+        "Le stampanti da ufficio/documenti sono disattivate – LinPrint stampa solo su stampanti per etichette."),
+    "Noch kein Büro-/Dokumentdrucker. Drucker in den Windows-Einstellungen für alle Benutzer einrichten – danach erscheinen sie hier.": (
+        "No office/document printer yet. Set up the printer for all users in the Windows settings – it will then appear here.",
+        "Aucune imprimante de bureau/documents. Configurez-la pour tous les utilisateurs dans les paramètres Windows – elle apparaîtra ensuite ici.",
+        "Nessuna stampante da ufficio/documenti. Configurarla per tutti gli utenti nelle impostazioni di Windows – poi apparirà qui."),
+    "{0} ist ein Büro-/Dokumentdrucker. In den Windows-Einstellungen einrichten und hier unter Drucker → Büro-Drucker einschalten.": (
+        "{0} is an office/document printer. Set it up in the Windows settings and enable it here under Printers → Office printers.",
+        "{0} est une imprimante de bureau/documents. Configurez-la dans les paramètres Windows, puis activez-la ici sous Imprimantes → Imprimantes de bureau.",
+        "{0} è una stampante da ufficio/documenti. Configurarla nelle impostazioni di Windows e attivarla qui in Stampanti → Stampanti da ufficio."),
+    "PDF-Druck braucht einen normalen Drucker – Etikettendrucker drucken keine PDF.": (
+        "PDF printing needs a normal printer – label printers do not print PDFs.",
+        "L’impression PDF nécessite une imprimante normale – les imprimantes d’étiquettes n’impriment pas les PDF.",
+        "La stampa PDF richiede una stampante normale – le stampanti per etichette non stampano PDF."),
+    "Kein USB-Drucker gefunden. Drucker eingeschaltet, per USB verbunden und ZDesigner-Treiber installiert?": (
+        "No USB printer found. Is it switched on, connected via USB and the ZDesigner driver installed?",
+        "Aucune imprimante USB trouvée. Est-elle allumée, connectée en USB et le pilote ZDesigner installé ?",
+        "Nessuna stampante USB trovata. È accesa, collegata via USB e con il driver ZDesigner installato?"),
+    "Büro-Drucker meldet einen Fehler": ("Office printer reports an error", "L’imprimante de bureau signale une erreur", "La stampante da ufficio segnala un errore"),
+    NO_WINDOWS_RELEASE: (
+        "There is no Windows version in the “Stable” channel yet. Windows pre-releases come through the “Test” channel.",
+        "Il n’y a pas encore de version Windows dans le canal « Stable ». Les préversions Windows arrivent par le canal « Test ».",
+        "Nel canale «Stabile» non c’è ancora una versione per Windows. Le versioni preliminari arrivano dal canale «Test»."),
+}
+for _i, _l in enumerate(("en", "fr", "it")):
+    I18N_BUILTIN[_l] = {win_text(k): win_text(v).replace("CUPS", "Windows") for k, v in I18N_BUILTIN.get(_l, {}).items()}
+    I18N_BUILTIN[_l].update({k: v[_i] for k, v in _WIN_I18N.items()})
+
+
+_ABOUT_WIN = "auf einem Windows-PC oder Server."
+_WIN_TEXT.append(("auf einem Raspberry Pi, ohne Windows-Druckserver.", _ABOUT_WIN))
+_WIN_UI = [   # Knöpfe, die es unter Windows nicht gibt (CUPS installieren/entfernen, Warteschlangen anlegen)
+    (r"""<button class="del" onclick="(?:\$\('cf-dlg'\)\.close\(\);)?cupsRemove\(\)">.*?</button>""", ""),
+    (r"""<button class="pri" onclick='openAdd\(\{suggest:"cups"\}\)'>.*?</button>""", ""),
+    (r"""<div class="hint">\$\{esc\(T\("Wird CUPS gar nicht mehr gebraucht.*?</div>""", ""),
+    (r"""<label>(<input type="radio" name="kind" value="cups")""", r"""<label style="display:none">\1"""),
+]
+for _a, _b in _WIN_UI:
+    WEB_UI, _n = re.subn(_a, _b, WEB_UI)
+    if not _n:
+        log.debug("Windows-Anpassung ohne Treffer: %s", _a)
+for _k, _v in list(globals().items()):   # alle festen Seiten und Texte (Anmeldung, Zertifikat, Info …)
+    if isinstance(_v, str) and _k.isupper() and _k not in ("GUARD_SRC", "NO_WINDOWS_RELEASE"):
+        globals()[_k] = win_text(_v)
+FEATURES[:] = [tuple(win_text(x) if isinstance(x, str) else x for x in f) for f in FEATURES]
+FEATURE_KEYS.update({f[0]: f for f in FEATURES})
+for _k, _v in list(CONFIG_DOCS.items()):
+    CONFIG_DOCS[_k] = tuple(win_text(x).replace("über CUPS", "von Windows") if isinstance(x, str) else x for x in _v)
+PrintError.__str__ = lambda self: win_text(Exception.__str__(self))
+_linux_security_checks = security_checks
+
+
+def security_checks(cfg):
+    return [{k: win_text(v) if isinstance(v, str) else v for k, v in c.items()} for c in _linux_security_checks(cfg)]
+
+
+def sudo_hint():
+    return ""
+
+
+def print(*args, **kw):   # noqa: A001 – Ausgaben in der Eingabeaufforderung ohne „sudo“ und „CUPS“
+    import builtins
+    builtins.print(*(win_text(a) if isinstance(a, str) else a for a in args), **kw)
+
+
+_argparse_help = argparse.ArgumentParser.format_help
+argparse.ArgumentParser.format_help = lambda self: win_text(_argparse_help(self))
+_linux_main = main
+
+
+def main(*args, **kw):
+    try:
+        return _linux_main(*args, **kw)
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            raise SystemExit(win_text(e.code)) from None
+        raise
+
+
+# Solange Windows eine Vorschau ist, gibt es neue Versionen nur im Kanal „Test“ (nur Vorgabe für neue Installationen)
+DEFAULTS["update"]["channel"] = "test"
 
 
 # --- Erster Start und jeder Dienststart -------------------------------------------------------------------
@@ -276,6 +446,8 @@ def serve(cfg, debug=False):
             _first_start(cfg)
         except Exception as e:
             log.error("Ersteinrichtung: %s", e)
+        access_file_cleanup(cfg)   # Passwort schon vor 2.1.5 geändert: erste Zugangsdaten nicht mehr anzeigen
+        _msi_notice()
         threading.Thread(target=_wait_for_stop, name="stop", daemon=True).start()
         threading.Thread(target=_service_loop, args=(cfg,), name="windows", daemon=True).start()
     return _linux_serve(cfg, debug=debug)
@@ -286,7 +458,7 @@ _linux_doctor = doctor
 
 def doctor(cfg):
     """Diagnose: Linux-Prüfungen weglassen, dafür Dienst, Hilfsprogramme und Rechte unter Windows prüfen."""
-    out = [dict(c, level="ok" if c["level"] == "info" else c["level"], detail=str(c["detail"]).replace("sudo linprint", "linprint"))
+    out = [dict(c, level="ok" if c["level"] == "info" else c["level"], detail=win_text(str(c["detail"])))
            for c in _linux_doctor(cfg)
            if c["check"] not in ("systemd", "Dienst-Benutzer", "Bonjour-Suche", "CUPS", "Dienst")]
     en, ac = service_state()
@@ -305,6 +477,11 @@ def cmd_uninstall(cfg, args):
     raise SystemExit("LinPrint unter Windows entfernen: Einstellungen → Apps → LinPrint → Deinstallieren. "
                      f"Einstellungen und Statistik bleiben in {cfg.root}.")
 
+
+WHATS_NEW["2.1.5"] = WHATS_NEW["2.1.5"][:2] + [
+    "Windows: Zugangsdaten mit Kopieren-Knöpfen, Texte ohne „CUPS“ und „sudo“",
+    "Windows: klare Meldung, wenn es im Kanal keine Version gibt · Downgrade bleibt bestehen · Hinweis auf eine neue .msi",
+]
 
 # Übersetzungen, die nur Windows braucht (die gemeinsame Liste gehört zur Linux-Datei)
 for _l, _t in {"en": ("Tray icon", "LinPrint icon next to the clock with quick actions (Windows)"),

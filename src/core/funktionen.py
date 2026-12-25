@@ -5,6 +5,11 @@
 # Kurz und verständlich – erscheint nach einem Update einmal im Fenster „Was ist neu“
 WHATS_NEW = {
 #@plattform? neu.py
+    "2.1.5": [
+        "Drucker suchen in eigenem Fenster: Treffer erscheinen sofort, mehrere markieren und auf einmal hinzufügen",
+        "Nach dem Ändern des Passworts werden die ersten Zugangsdaten gelöscht",
+        "Diagnose (linprint doctor) stürzt ohne avahi-utils nicht mehr ab",
+    ],
     "2.1.3": [
         "Handy: letzte Druckaufträge kompakt – eine Zeile pro Auftrag, nach Tagen gruppiert, Einzelheiten beim Antippen",
         "Handy: Statistik „Arbeitsplätze / PCs“ als übersichtliche Karten, nichts wird mehr umgebrochen oder überlagert",
