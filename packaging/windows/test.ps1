@@ -15,7 +15,7 @@ net user lptest "Xy-12345-Test!" /add | Out-Null
 icacls $root /setowner lptest | Out-Null
 
 # Frischer Windows-Server: Visual-C++-Laufzeit fehlt (ab 2.1.5 geprüft – sonst kein Zertifikat, kein HTTPS, kein SVG-Druck)
-$vc = @(Get-ChildItem C:\Windows\System32\vcruntime140*.dll, C:\Windows\System32\msvcp140*.dll -ErrorAction Ignore)
+$vc = @(Get-ChildItem C:\Windows\System32\vcruntime140*.dll, C:\Windows\System32\msvcp140*.dll -ErrorAction Ignore | Where-Object Name -notmatch "_clr0400")   # _clr0400 gehört zu .NET
 foreach ($d in $vc) { takeown /f $d.FullName | Out-Null; icacls $d.FullName /grant "*S-1-5-32-544:F" | Out-Null; Rename-Item $d.FullName "$($d.Name).weg" }
 Ok "Ohne Visual-C++-Laufzeit" (-not (Test-Path C:\Windows\System32\vcruntime140.dll)) "$($vc.Count) Dateien beiseite"
 
