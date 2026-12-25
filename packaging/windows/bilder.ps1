@@ -20,6 +20,7 @@ function Foto($name, $h) {
   $b = New-Object Drawing.Bitmap ($r.Ri - $r.L), ($r.B - $r.T)
   $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $b.Save("dist\bilder\$name.png"); Write-Host "BILD $name $($b.Width)x$($b.Height) $(if ($h) { [W]::Texte($h) -replace "\w{4}-\w{4}-\w{4}-\w{4}", "***" })"
 }
+Remove-Item C:\ProgramData\LinPrint -Recurse -Force -ErrorAction Ignore   # wie eine ganz neue Installation
 $msi = (Get-ChildItem dist\LinPrint-*-x64.msi)[0].FullName
 Start-Process msiexec.exe -ArgumentList "/i", "`"$msi`""
 function Fenster { for ($i = 0; $i -lt 60; $i++) { $h = [W]::FindWindow("MsiDialogCloseClass", [NullString]::Value); if ($h -ne [IntPtr]::Zero) { return $h }; Start-Sleep -Milliseconds 500 }; return $null }
@@ -36,3 +37,13 @@ Write-Host "BILD Prozesse: $((Get-Process LinPrintTray, msiexec -ErrorAction Ign
 Taste "%f"; Start-Sleep 12; Foto "9-nach-fertig" $null
 Write-Host "BILD Fenster danach: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.Name + ': ' + $_.MainWindowTitle }) -join ' | ')"
 $h = [W]::FindWindow([NullString]::Value, "LinPrint – Zugangsdaten"); if ($h -ne [IntPtr]::Zero) { Foto "10-zugangsdaten" $h; Write-Host "BILD Zugangsdaten-Fenster: $(([W]::Texte($h)) -replace "\w{4}-\w{4}-\w{4}-\w{4}", "***")" }
+# Knöpfe „Kopieren“ wirklich drücken und die Zwischenablage mit der Datei vergleichen
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$A = [Windows.Automation.AutomationElement]; $soll = Get-Content C:\ProgramData\LinPrint\linprint-zugang.txt -Raw -ErrorAction Ignore
+foreach ($n in "Adresse", "Benutzer", "Passwort") {
+  $b = $A::FromHandle($h).FindFirst("Descendants", (New-Object Windows.Automation.PropertyCondition($A::NameProperty, "$n kopieren")))
+  if (-not $b) { Write-Host "::error::Knopf „$n kopieren“ fehlt"; continue }
+  $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1
+  $w = [regex]::Match($soll, "${n}:\s+(\S+)").Groups[1].Value
+  if ($w -and (Get-Clipboard) -eq $w) { Write-Host "BILD $n kopieren: ok" } else { Write-Host "::error::$n kopieren stimmt nicht" }
+}

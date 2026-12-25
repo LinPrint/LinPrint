@@ -215,9 +215,11 @@ class Tray : ApplicationContext
         try
         {
             string f = Path.Combine(dir, "linprint-zugang.txt");
-            Directory.GetFiles(dir);   // ohne Administratorrechte: Zugriff verweigert
-            if (File.Exists(f)) t = File.ReadAllText(f);
             string ini = Path.Combine(dir, "linprint.ini");
+            Directory.GetFiles(dir);   // ohne Administratorrechte: Zugriff verweigert
+            // Gleich nach der Installation legt der Dienst das Konto erst an → kurz warten statt „wurde geändert“ zu melden
+            for (int i = 0; i < 60 && !File.Exists(f) && !(File.Exists(ini) && Regex.IsMatch(File.ReadAllText(ini), @"(?m)^web_password_hash\s*=\s*\S")); i++) Thread.Sleep(500);
+            if (File.Exists(f)) t = File.ReadAllText(f);
             if (File.Exists(ini)) { var m = Regex.Match(File.ReadAllText(ini), @"(?m)^web_user\s*=\s*(\S+)"); if (m.Success) user = m.Groups[1].Value; }
         }
         catch (UnauthorizedAccessException)
