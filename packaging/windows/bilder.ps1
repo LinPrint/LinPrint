@@ -40,10 +40,10 @@ $h = [W]::FindWindow([NullString]::Value, "LinPrint – Zugangsdaten"); if ($h -
 # Knöpfe „Kopieren“ wirklich drücken und die Zwischenablage mit der Datei vergleichen
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [Windows.Automation.AutomationElement]; $soll = Get-Content C:\ProgramData\LinPrint\linprint-zugang.txt -Raw -ErrorAction Ignore
+$knopf = $A::FromHandle($h).FindAll("Descendants", (New-Object Windows.Automation.PropertyCondition($A::NameProperty, "Kopieren")))
+if ($knopf.Count -eq 0) { $A::FromHandle($h).FindAll("Descendants", [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { Write-Host "BILD UIA: $($_.Current.ClassName) [$($_.Current.Name -replace "\w{4}-\w{4}-\w{4}-\w{4}", "***")]" } }
+$ist = foreach ($b in $knopf) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1; Get-Clipboard }
 foreach ($n in "Adresse", "Benutzer", "Passwort") {
-  $b = $A::FromHandle($h).FindFirst("Descendants", (New-Object Windows.Automation.PropertyCondition($A::NameProperty, "$n kopieren")))
-  if (-not $b) { Write-Host "::error::Knopf „$n kopieren“ fehlt"; continue }
-  $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1
   $w = [regex]::Match($soll, "${n}:\s+(\S+)").Groups[1].Value
-  if ($w -and (Get-Clipboard) -eq $w) { Write-Host "BILD $n kopieren: ok" } else { Write-Host "::error::$n kopieren stimmt nicht" }
+  if ($w -and $ist -contains $w) { Write-Host "BILD kopieren ok: $n" } else { Write-Host "::error::kopieren stimmt nicht: $n ($($knopf.Count) Knöpfe)" }
 }
